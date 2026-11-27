@@ -1,0 +1,83 @@
+// SQLite storage using Node's built-in driver (no native build step needed).
+const { DatabaseSync } = require('node:sqlite');
+const crypto = require('node:crypto');
+
+function open(file) {
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL,
+      salt TEXT NOT NULL, hash TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS characters (
+      user_id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+      data TEXT NOT NULL, clan_id INTEGER, updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat (
+      id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, channel TEXT NOT NULL,
+      name TEXT NOT NULL, text TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS clans (
+      id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+      tag TEXT UNIQUE COLLATE NOCASE NOT NULL, leader TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS market (
+      id INTEGER PRIMARY KEY, seller TEXT NOT NULL, item TEXT NOT NULL,
+      qty INTEGER NOT NULL, price INTEGER NOT NULL, created INTEGER NOT NULL);
+  `);
+
+  const q = {
+    insertUser: db.prepare('INSERT INTO users (username, salt, hash, created) VALUES (?, ?, ?, ?)'),
+    userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
+    insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, created) VALUES (?, ?, ?)'),
+    sessionUser: db.prepare('SELECT user_id FROM sessions WHERE token_hash = ?'),
+    deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
+    charByUser: db.prepare('SELECT * FROM characters WHERE user_id = ?'),
+    charByName: db.prepare('SELECT * FROM characters WHERE name = ?'),
+    insertChar: db.prepare('INSERT INTO characters (user_id, name, data, updated) VALUES (?, ?, ?, ?)'),
+    saveChar: db.prepare('UPDATE characters SET data = ?, clan_id = ?, updated = ? WHERE user_id = ?'),
+    insertChat: db.prepare('INSERT INTO chat (ts, channel, name, text) VALUES (?, ?, ?, ?)'),
+    recentChat: db.prepare('SELECT ts, channel, name, text FROM chat WHERE channel = ? ORDER BY id DESC LIMIT ?'),
+    insertClan: db.prepare('INSERT INTO clans (name, tag, leader, created) VALUES (?, ?, ?, ?)'),
+    clanById: db.prepare('SELECT * FROM clans WHERE id = ?'),
+    listClans: db.prepare(`SELECT c.id, c.name, c.tag, c.leader, COUNT(ch.user_id) AS members
+      FROM clans c LEFT JOIN characters ch ON ch.clan_id = c.id GROUP BY c.id ORDER BY members DESC, c.id LIMIT 50`),
+    clanMembers: db.prepare('SELECT name FROM characters WHERE clan_id = ? ORDER BY name'),
+    deleteClan: db.prepare('DELETE FROM clans WHERE id = ?'),
+    setClanLeader: db.prepare('UPDATE clans SET leader = ? WHERE id = ?'),
+    insertListing: db.prepare('INSERT INTO market (seller, item, qty, price, created) VALUES (?, ?, ?, ?, ?)'),
+    listingById: db.prepare('SELECT * FROM market WHERE id = ?'),
+    deleteListing: db.prepare('DELETE FROM market WHERE id = ?'),
+    listings: db.prepare('SELECT * FROM market ORDER BY id DESC LIMIT 100'),
+    listingsBySeller: db.prepare('SELECT COUNT(*) AS n FROM market WHERE seller = ?'),
+  };
+
+  function tx(fn) {
+    db.exec('BEGIN');
+    try { const r = fn(); db.exec('COMMIT'); return r; }
+    catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+
+  return { db, q, tx, close: () => db.close() };
+}
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function checkPassword(password, salt, hash) {
+  const h = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(hash, 'hex');
+  return h.length === expected.length && crypto.timingSafeEqual(h, expected);
+}
+
+function newToken() {
+  const token = crypto.randomBytes(32).toString('base64url');
+  return { token, tokenHash: hashToken(token) };
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+module.exports = { open, hashPassword, checkPassword, newToken, hashToken };

@@ -1,0 +1,13 @@
+{
+  "name": "hollowmere",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hollowmere (working title): an original online turn-based mobile RPG",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node --no-warnings server/server.js",
+    "test": "node --no-warnings --test tests/*.test.js"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": { "ws": "8.18.0" }
+}
