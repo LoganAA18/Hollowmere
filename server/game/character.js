@@ -1,4 +1,4 @@
-const { RACES, CLASSES, ITEMS } = require('./data');
+const { RACES, LEGACY_RACES, CLASSES, ITEMS } = require('./data');
 
 const STAT_KEYS = ['hp', 'mp', 'str', 'int', 'agi', 'def'];
 const MAX_INVENTORY = 40;
@@ -114,9 +114,16 @@ function rest(ch) {
   ch.hp = s.hp; ch.mp = s.mp;
 }
 
+// Loads a saved character, moving any v0.1 race id onto the current race list.
+function load(json) {
+  const ch = JSON.parse(json);
+  if (!RACES[ch.race]) ch.race = LEGACY_RACES[ch.race] || 'human';
+  return ch;
+}
+
 // What other players and the client are allowed to see.
 function publicView(ch) {
-  return { name: ch.name, race: RACES[ch.race].name, title: title(ch), level: ch.level };
+  return { name: ch.name, race: RACES[ch.race].name, raceId: ch.race, title: title(ch), level: ch.level };
 }
 
 function selfView(ch) {
@@ -132,6 +139,6 @@ class GameError extends Error {}
 
 module.exports = {
   createCharacter, stats, title, gainXp, xpForLevel, addItem, removeItem,
-  equip, unequip, rest, clampVitals, publicView, selfView, validName,
+  equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
   GameError, MAX_PETS,
 };
