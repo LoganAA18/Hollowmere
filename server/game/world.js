@@ -24,7 +24,7 @@ class World {
     if (old) { old.send({ t: 'kicked', reason: 'You signed in somewhere else.' }); old.close && old.close(); }
     const row = this.store.q.charByUser.get(userId);
     const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0 };
-    if (row) { p.ch = JSON.parse(row.data); p.clanId = row.clan_id; }
+    if (row) { p.ch = C.load(row.data); p.clanId = row.clan_id; }
     this.online.set(userId, p);
     this.sendState(p);
     if (p.ch) this.broadcastOnline();
@@ -67,6 +67,7 @@ class World {
   staticContent() {
     return {
       town: TOWN,
+      races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name })),
       zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, blurb: z.blurb })),
       items: ITEMS,
       shop: SHOP,
@@ -109,7 +110,7 @@ class World {
     }
     const row = this.store.q.charByName.get(name);
     if (!row) return false;
-    const ch = JSON.parse(row.data);
+    const ch = C.load(row.data);
     fn(ch);
     this.store.q.saveChar.run(JSON.stringify(ch), row.clan_id ?? null, this.now(), row.user_id);
     return true;
