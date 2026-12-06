@@ -810,7 +810,7 @@ class Sheet:
             r += 1
 
 
-def build():
+def build(png_name='town.png', tsj_name='town.tsj'):
     rnd = random.Random(7)
     sh = Sheet()
     terrains = []
@@ -883,7 +883,10 @@ def build():
         if stamp:
             stamps.append({'name': name, 'x': c, 'y': r, 'w': w, 'h': h})
     os.makedirs(OUT_DIR, exist_ok=True)
-    img.save(os.path.join(OUT_DIR, 'town.png'))
+    img.save(os.path.join(OUT_DIR, png_name))
+    if not tsj_name:
+        print(f'{png_name} written')
+        return
 
     tiles = []
     for tid in sorted(set(sh.solid) | set(sh.props)):
@@ -895,7 +898,7 @@ def build():
         tiles.append({'id': tid, 'properties': props})
     tsj = {
         'type': 'tileset', 'version': '1.10', 'tiledversion': '1.10.2',
-        'name': 'town', 'image': 'town.png',
+        'name': 'town', 'image': png_name,
         'imagewidth': COLS * T, 'imageheight': rows * T,
         'tilewidth': T, 'tileheight': T, 'columns': COLS, 'tilecount': COLS * rows,
         'margin': 0, 'spacing': 0,
@@ -905,10 +908,12 @@ def build():
         ],
         'tiles': tiles,
     }
-    with open(os.path.join(OUT_DIR, 'town.tsj'), 'w') as f:
+    with open(os.path.join(OUT_DIR, tsj_name), 'w') as f:
         json.dump(tsj, f, indent=1)
     print(f'town.png {COLS * T}x{rows * T}, {len(stamps)} stamps, {len(sh.solid)} solid tiles')
 
 
 if __name__ == '__main__':
-    build()
+    import sys
+    # placeholder art only (the detailed set is make_town_tiles_hd.py)
+    build(*(sys.argv[1:3] or ['town_v1.png', '']))
