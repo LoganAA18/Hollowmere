@@ -106,6 +106,90 @@ def gargoyle(cv, x, y, face_right=True):
     cv.set(x + 3 * d, y, R['gold'][3])                       # a glint of an eye
 
 
+def hall_interior(aw, ah, idx, rnd, entrance=False):
+    """What you see through an arcade arch: a lit back wall, a flagstone floor,
+    a trader's goods (crates, sacks, barrels or a cloth stall) and lantern light."""
+    st, wd, pl, gd = R['stone'], R['wood'], R['plaster'], R['gold']
+    g = [[st[2]] * aw for _ in range(ah)]
+    floor = ah - 8
+    for y in range(ah):
+        for x in range(aw):
+            if y >= floor:                                   # flagstone floor, lighter toward the front
+                c = st[3] if y > floor + 3 else st[2]
+                if (x + (y // 3) * 4) % 8 == 0 or y == floor:
+                    c = st[1]
+            else:                                            # back wall: stone blocks in the shade
+                c = st[2]
+                if (y % 5 == 4) or ((x + (y // 5) * 5) % 10 == 0):
+                    c = st[1]
+            g[y][x] = c
+    for y in range(min(5, ah)):                              # the vault is darkest at the top
+        for x in range(aw):
+            g[y][x] = INK[1] if y < 3 else st[1]
+    if entrance:
+        return g
+    lx = aw // 2
+    for y in range(6, 18):                                   # lantern glow on the back wall
+        for x in range(aw):
+            d = ((x - lx) / 7) ** 2 + ((y - 9) / 6) ** 2
+            if d < 1 and y < floor:
+                g[y][x] = st[3] if d < .5 else st[2] if g[y][x] == st[1] else g[y][x]
+    g[6][lx] = R['iron'][2]; g[7][lx] = R['iron'][2]
+    g[8][lx] = R['flame'][5]; g[9][lx] = R['flame'][4]; g[8][lx - 1] = R['iron'][1]; g[8][lx + 1] = R['iron'][1]
+
+    def box(x0, y0, w, h, ramp, lid=True):
+        for y in range(h):
+            for x in range(w):
+                c = ramp[3]
+                if y == 0 and lid: c = ramp[5]
+                elif x == 0: c = ramp[4]
+                elif x == w - 1 or y == h - 1: c = ramp[1]
+                elif y == h // 2: c = ramp[2]
+                if 0 <= y0 + y < ah and 0 <= x0 + x < aw:
+                    g[y0 + y][x0 + x] = c
+
+    def sack(x0, y0, ramp):
+        for y in range(7):
+            half = (2 if y == 0 else 3) if y < 2 else 4
+            for x in range(-half, half):
+                c = ramp[4] if x < -1 else ramp[3] if x < 2 else ramp[2]
+                if y == 6: c = ramp[1]
+                if 0 <= y0 + y < ah and 0 <= x0 + x < aw:
+                    g[y0 + y][x0 + x] = c
+        g[y0 + 1][x0] = R['wood'][1]                          # tied neck
+
+    kind = idx % 4
+    base = floor + 4
+    if kind == 0:                                            # crates stacked, sack in front
+        box(2, base - 9, 9, 9, wd); box(4, base - 16, 7, 7, wd); sack(16, base - 6, pl)
+    elif kind == 1:                                          # cloth merchant: rolls on a table
+        for x in range(2, aw - 2):
+            g[base - 7][x] = wd[4]; g[base - 6][x] = wd[2]
+        for x in (3, aw - 4):
+            for y in range(base - 5, base + 1): g[y][x] = wd[1]
+        for k, rp in enumerate((R['red'], R['blue'], R['gold'], R['green'])):
+            for y in range(base - 11, base - 7):
+                for x in range(3 + k * 5, 7 + k * 5):
+                    if x < aw - 2:
+                        g[y][x] = rp[4] if y == base - 11 else rp[3] if x < 5 + k * 5 else rp[2]
+    elif kind == 2:                                          # barrels
+        for bx in (4, 13):
+            for y in range(base - 10, base):
+                for x in range(bx - 4, bx + 4):
+                    c = wd[4] if x < bx - 1 else wd[3] if x < bx + 2 else wd[2]
+                    if y in (base - 8, base - 3): c = R['iron'][2]
+                    if y == base - 10: c = wd[5]
+                    g[y][x] = c
+        sack(21, base - 6, pl)
+    else:                                                    # fruit and veg baskets
+        for bx, rp in ((5, R['red']), (13, R['gold']), (20, R['green'])):
+            for y in range(base - 6, base):
+                for x in range(bx - 3, bx + 4):
+                    if 0 <= x < aw:
+                        g[y][x] = wd[3] if y > base - 4 else (rp[4] if (x + y) % 2 else rp[3])
+    return g
+
+
 def town_hall(rnd):
     W, H = 6 * T, 6 * T
     cv = Canvas(W, H)
@@ -185,14 +269,7 @@ def town_hall(rnd):
     for i in range(n):
         ax = int(x0 + gap + i * (aw + gap))
         ah = found_y - (arc_y + 6)
-        inside = [[INK[0]] * aw for _ in range(ah)]
-        if i != n // 2:                                      # goods in the market hall: crates, sacks, barrels
-            for k in range(3):
-                gx = 2 + k * 7 + goods_rnd.randint(-1, 1)
-                col = (R['wood'], R['plaster'], R['wood'])[k]
-                for vy in range(ah - 9, ah):
-                    for vx in range(gx, min(aw - 1, gx + 6)):
-                        inside[vy][vx] = col[2] if vx == gx or vy == ah - 9 else col[1]
+        inside = hall_interior(aw, ah, i, goods_rnd, entrance=(i == n // 2))
         arch(cv, ax, arc_y + 6, aw, ah, st, inside)
         if i == n // 2:                                      # the entrance: doors set back in the arch
             hd.door(cv, ax + 3, found_y - 20, aw - 6, 20, double=True)
