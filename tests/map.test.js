@@ -7,8 +7,8 @@ const HM = require('../client/engine/tilemap.js');
 const root = path.join(__dirname, '..');
 function loadTown() {
   const json = JSON.parse(fs.readFileSync(path.join(root, 'client/maps/reedhaven.json'), 'utf8'));
-  const tsj = JSON.parse(fs.readFileSync(path.join(root, 'client/tiles/town.tsj'), 'utf8'));
-  json.tilesets = json.tilesets.map(t => (t.source ? { ...tsj, firstgid: t.firstgid, source: t.source } : t));
+  const tsjOf = src => JSON.parse(fs.readFileSync(path.resolve(root, 'client/maps', src), 'utf8'));
+  json.tilesets = json.tilesets.map(t => (t.source ? { ...tsjOf(t.source), firstgid: t.firstgid, source: t.source } : t));
   return new HM.TileMap(json);
 }
 const seq = (...v) => { let i = 0; return () => v[i++ % v.length]; };

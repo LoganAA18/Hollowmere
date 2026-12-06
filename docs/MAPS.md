@@ -158,3 +158,18 @@ map.npcs(); map.spawn(); map.findPath(sx, sy, tx, ty);
 
 Tile ids in layer data follow Tiled rules: `0` is empty, otherwise
 `firstgid + tile index`, and the top three bits are flip flags.
+
+## Painted ground (organic roads and ponds)
+
+Paths and ponds built from the town tiles follow the tile grid. To get curved,
+hand-drawn-looking ground, run the painter after you change a map's layout:
+
+    python3 tools/art/paint_ground.py client/maps/<map>.json
+
+It reads the **Ground** and **Paths** layers as the layout (grass, dirt, cobble,
+plaza, water), paints the whole ground as one picture with curved edges, wobbly
+widths, overhanging grass and layered shorelines, then cuts it into tiles
+(`client/tiles/<map>_ground.png/.tsj`) on a **Painted ground** layer. The layout
+layers are kept but hidden: show them in the editor to change roads, then run the
+painter again. Water cells are written to the **Collision** layer so they still
+block walking.
