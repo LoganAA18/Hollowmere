@@ -1081,26 +1081,6 @@
    ]
   },
   {
-   "id": 112,
-   "properties": [
-    {
-     "name": "solid",
-     "type": "bool",
-     "value": true
-    }
-   ]
-  },
-  {
-   "id": 113,
-   "properties": [
-    {
-     "name": "solid",
-     "type": "bool",
-     "value": true
-    }
-   ]
-  },
-  {
    "id": 114,
    "properties": [
     {
@@ -1112,26 +1092,6 @@
   },
   {
    "id": 115,
-   "properties": [
-    {
-     "name": "solid",
-     "type": "bool",
-     "value": true
-    }
-   ]
-  },
-  {
-   "id": 116,
-   "properties": [
-    {
-     "name": "solid",
-     "type": "bool",
-     "value": true
-    }
-   ]
-  },
-  {
-   "id": 117,
    "properties": [
     {
      "name": "solid",
