@@ -128,6 +128,9 @@ addObj({ name: 'Market Board', type: 'place', x: 43, y: 24, width: 2, height: 1,
 addObj({ name: 'Trader', type: 'place', x: 33, y: 25, width: 1, height: 1,
   properties: [{ name: 'action', type: 'string', value: 'shop' }, { name: 'text', type: 'string', value: 'Browse the stall' }] });
 
+addObj({ name: 'Town Gate', type: 'place', x: 22, y: 37, width: 3, height: 1,
+  properties: [{ name: 'action', type: 'string', value: 'exit' }, { name: 'text', type: 'string', value: 'Leave town' }] });
+
 // square
 place(bld, 'Fountain', 22, 17);
 for (const [x, y] of [[17, 15], [29, 15], [17, 23], [29, 23], [20, 11], [26, 11]]) place(decor, 'Lamp post', x, y - 1);
@@ -164,7 +167,7 @@ npc('Wren', 8, 20, 'fae', 'The inn has warm beds and warmer gossip.');
 
 addObj({ name: 'Reedhaven streets', type: 'encounter', x: 2, y: 3, width: 44, height: 29, properties: [
   { name: 'chance', type: 'float', value: 0 },
-  { name: 'rareNpcs', type: 'string', value: 'wandering_bard:3, lost_cat:1' }] });
+  { name: 'rareNpcs', type: 'string', value: 'wandering_bard:1, lost_cat:0.5' }] });
 addObj({ name: 'Fenbrook Meadow', type: 'encounter', x: 34, y: 33, width: 12, height: 2, properties: [
   { name: 'chance', type: 'float', value: 15 },
   { name: 'monsters', type: 'string', value: 'sludgepup:50, reedskulk:35, mirebeetle:15' },

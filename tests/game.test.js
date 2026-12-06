@@ -170,3 +170,95 @@ test('network: two players sign up, see each other, and chat', async () => {
     app.close();
   }
 });
+
+// ---------- walking on maps ----------
+function walker(name, rng = () => 0.99) {
+  const store = DB.open(':memory:');
+  let t = 1000;
+  const world = new World(store, { rng, now: () => (t += 1000) });
+  const mk = (username) => {
+    const id = Number(store.q.insertUser.run(username, 's', 'h', Date.now()).lastInsertRowid);
+    const inbox = [];
+    world.connect(id, m => inbox.push(m));
+    const c = { id, inbox, last: tt => [...inbox].reverse().find(m => m.t === tt), do: m => world.handle(id, m) };
+    c.do({ t: 'char.create', name: username, race: 'vael', cls: 'warden' });
+    return c;
+  };
+  return { world, mk: () => mk(name), mk2: n => mk(n) };
+}
+
+test('players start on the town map and walk tile by tile; walls and jumps are refused', () => {
+  const { world, mk } = walker('Ashe');
+  const a = mk();
+  const st = a.last('map.state');
+  assert.equal(st.map, 'reedhaven');
+  const map = world.maps.get('reedhaven');
+  assert.equal(map.isSolid(st.x, st.y), false);
+  a.do({ t: 'map.step', x: st.x, y: st.y - 1 });
+  assert.equal(world.online.get(a.id).ch.pos.y, st.y - 1);
+  a.do({ t: 'map.step', x: st.x, y: st.y + 5 });          // too far
+  assert.deepEqual(a.last('map.pos'), { t: 'map.pos', x: st.x, y: st.y - 1 });
+  // walk into the town hall wall from its door tile
+  const hall = map.objects('place').find(o => o.name === 'Town Hall');
+  const r = map.objectTiles(hall);
+  world.online.get(a.id).ch.pos = { map: 'reedhaven', x: r.x, y: r.y };
+  a.do({ t: 'map.step', x: r.x, y: r.y - 1 });
+  assert.equal(world.online.get(a.id).ch.pos.y, r.y);
+  a.do({ t: 'map.use' });
+  assert.deepEqual(a.last('map.use'), { t: 'map.use', action: 'townhall', name: 'Town Hall', target: null });
+});
+
+test('other players on the map see you arrive, move and leave', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk();
+  const b = mk2('Bryn');
+  assert.ok(b.last('map.state').players.some(p => p.name === 'Ashe'));
+  assert.equal(a.last('map.moved').player.name, 'Bryn');
+  const { x, y } = world.online.get(b.id).ch.pos;
+  b.do({ t: 'map.step', x, y: y - 1 });
+  assert.equal(a.last('map.moved').player.y, y - 1);
+  world.disconnect(b.id, world.online.get(b.id).send);
+  assert.equal(a.last('map.left').name, 'Bryn');
+});
+
+test('stepping in a spawn zone can start a real fight at the zone level', () => {
+  // rolls: rare npc miss (0.5), monster hit (0.01), pick first (0), level max (0.99)
+  const rolls = [0.5, 0.01, 0, 0.99];
+  let i = 0;
+  const { world, mk } = walker('Ashe', () => (i < rolls.length ? rolls[i++] : 0.5));
+  const a = mk();
+  const p = world.online.get(a.id);
+  p.ch.pos = { map: 'reedhaven', x: 40, y: 34 };
+  i = 0;
+  a.do({ t: 'map.step', x: 40, y: 33 });
+  const st = a.last('state');
+  assert.ok(st.battle, 'a fight started');
+  assert.equal(st.battle.monster.id, 'sludgepup');
+  assert.equal(st.battle.monster.level, 3);
+  assert.equal(st.battle.place, 'Fenbrook Meadow');
+  assert.ok(st.battle.monster.maxHp > 22, 'level 3 sludgepup is tougher than level 1');
+  a.do({ t: 'map.step', x: 40, y: 34 });
+  assert.equal(a.last('error').message, "You're in a fight!");
+});
+
+test('a rare visitor can turn up and leave a gift', () => {
+  const { world, mk } = walker('Ashe', () => 0);
+  const a = mk();
+  const p = world.online.get(a.id);
+  p.ch.pos = { map: 'reedhaven', x: 40, y: 34 };
+  const before = p.ch.inventory.tonic || 0;
+  a.do({ t: 'map.step', x: 40, y: 33 });
+  const ev = a.last('map.event');
+  assert.equal(ev.id, 'wandering_merchant');
+  assert.equal(p.ch.inventory.tonic, before + 1);
+});
+
+test('a new account without a character can say hello', () => {
+  const store = DB.open(':memory:');
+  const world = new World(store);
+  const id = Number(store.q.insertUser.run('newbie', 's', 'h', Date.now()).lastInsertRowid);
+  const inbox = [];
+  world.connect(id, m => inbox.push(m));
+  world.handle(id, { t: 'hello' });
+  assert.ok(!inbox.some(m => m.t === 'error'), JSON.stringify(inbox.filter(m => m.t === 'error')));
+});

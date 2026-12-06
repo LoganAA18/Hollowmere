@@ -1,6 +1,8 @@
 // The game world: holds online players, handles every client message, and
 // persists characters. Network-agnostic so it can be tested directly.
-const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS } = require('./data');
+const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, RARE_NPCS } = require('./data');
+const { Maps, DEFAULT_MAP, spriteFor } = require('./maps');
+const { props: mapProps } = require('../../client/engine/tilemap.js');
 const C = require('./character');
 const Combat = require('./combat');
 
@@ -9,10 +11,15 @@ const CHAT_HISTORY = 40;
 const CHAT_COOLDOWN_MS = 800;
 const CLAN_COST = 100;
 const MAX_LISTINGS = 10;
+// Walking: a small burst of steps is fine (network hiccups), but not faster
+// than about one tile every 140ms on average.
+const STEP_BURST = 4;
+const STEP_MS = 140;
 
 class World {
-  constructor(store, { rng = Math.random, now = Date.now } = {}) {
+  constructor(store, { rng = Math.random, now = Date.now, maps = new Maps() } = {}) {
     this.store = store;
+    this.maps = maps;
     this.rng = rng;
     this.now = now;
     this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat }
@@ -23,11 +30,11 @@ class World {
     const old = this.online.get(userId);
     if (old) { old.send({ t: 'kicked', reason: 'You signed in somewhere else.' }); old.close && old.close(); }
     const row = this.store.q.charByUser.get(userId);
-    const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0 };
-    if (row) { p.ch = JSON.parse(row.data); p.clanId = row.clan_id; }
+    const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0, stepTokens: STEP_BURST, stepAt: 0 };
+    if (row) { p.ch = JSON.parse(row.data); p.clanId = row.clan_id; this.ensurePos(p); }
     this.online.set(userId, p);
     this.sendState(p);
-    if (p.ch) this.broadcastOnline();
+    if (p.ch) { this.broadcastOnline(); this.mapJoin(p); }
     return p;
   }
 
@@ -37,7 +44,7 @@ class World {
     if (p.battle) p.battle = null; // walking away from a fight just ends it
     this.save(p);
     this.online.delete(userId);
-    if (p.ch) this.broadcastOnline();
+    if (p.ch) { this.broadcastOnline(); this.mapBroadcast(p, { t: 'map.left', name: p.ch.name }); }
   }
 
   // Save everyone and stop writing (used on shutdown).
@@ -115,6 +122,48 @@ class World {
     return true;
   }
 
+  // ---- maps ----
+  // Make sure the character stands on a real, walkable tile of a real map.
+  ensurePos(p) {
+    const pos = p.ch.pos;
+    const map = pos && this.maps.get(pos.map);
+    if (map && Number.isInteger(pos.x) && Number.isInteger(pos.y) && !map.isSolid(pos.x, pos.y)) return map;
+    return this.toSpawn(p, DEFAULT_MAP);
+  }
+  toSpawn(p, mapId) {
+    const map = this.maps.get(mapId) || this.maps.get(DEFAULT_MAP);
+    const s = map.spawn();
+    p.ch.pos = { map: mapId, x: s.x, y: s.y };
+    return map;
+  }
+  mapPlayer(p) {
+    return { name: p.ch.name, sprite: spriteFor(p.ch.race), level: p.ch.level, x: p.ch.pos.x, y: p.ch.pos.y,
+      clan: p.clanId ? this.clanTag(p.clanId) : null };
+  }
+  sameMap(p) {
+    return [...this.online.values()].filter(o => o !== p && o.ch && o.ch.pos && o.ch.pos.map === p.ch.pos.map);
+  }
+  mapBroadcast(p, msg) { for (const o of this.sameMap(p)) o.send(msg); }
+  // Tell the player which map they are on and who else is there; tell the others they arrived.
+  mapJoin(p) {
+    this.ensurePos(p);
+    p.send({ t: 'map.state', map: p.ch.pos.map, x: p.ch.pos.x, y: p.ch.pos.y, sprite: spriteFor(p.ch.race),
+      players: this.sameMap(p).map(o => this.mapPlayer(o)) });
+    this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
+  }
+  // Something happened while walking (rare NPC etc.).
+  rareVisit(p, id) {
+    const n = RARE_NPCS[id];
+    const out = { t: 'map.event', kind: 'npc', id, name: n ? n.name : id.replace(/_/g, ' '), text: n ? n.text : '', sprite: n ? n.sprite : null };
+    if (n) {
+      const s = C.stats(p.ch);
+      if (n.heal) { p.ch.hp = Math.min(s.hp, p.ch.hp + Math.ceil(s.hp * n.heal)); p.ch.mp = Math.min(s.mp, p.ch.mp + Math.ceil(s.mp * n.heal)); }
+      if (n.gold) p.ch.gold += n.gold;
+      if (n.gift && C.addItem(p.ch, n.gift[0], n.gift[1])) out.gift = n.gift;
+    }
+    p.send(out);
+  }
+
   // ---- inbound ----
   handle(userId, msg) {
     const p = this.online.get(userId);
@@ -126,7 +175,8 @@ class World {
       if (!p.ch && !['char.create', 'content', 'hello'].includes(msg.t)) throw new C.GameError('Create a character first.');
       if (p.battle && !p.battle.over && BLOCKED_IN_BATTLE.has(msg.t)) throw new C.GameError("You're in a fight!");
       const reply = fn.call(this, p, msg);
-      this.save(p);
+      // plain footsteps aren't worth a database write; position is saved with the next real change or on sign-out
+      if (!(msg.t === 'map.step' && reply === false)) this.save(p);
       if (reply !== false) this.sendState(p);
     } catch (e) {
       if (e instanceof C.GameError) p.send({ t: 'error', message: e.message, ref: msg && msg.t });
@@ -135,7 +185,7 @@ class World {
   }
 }
 
-const BLOCKED_IN_BATTLE = new Set(['fight.start', 'town.rest', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'market.list', 'market.buy', 'market.cancel']);
 
 function int(v, min, max, label) {
@@ -151,12 +201,14 @@ const HANDLERS = {
     if (p.ch) throw new C.GameError('You already have a character.');
     const ch = C.createCharacter(String(name || '').trim(), race, cls);
     if (this.store.q.charByName.get(ch.name)) throw new C.GameError('That name is taken.');
-    this.store.q.insertChar.run(p.userId, ch.name, JSON.stringify(ch), this.now());
     p.ch = ch;
+    this.ensurePos(p);
+    this.store.q.insertChar.run(p.userId, ch.name, JSON.stringify(ch), this.now());
     p.send({ t: 'content', content: this.staticContent() });
     p.send({ t: 'chat.history', channel: 'global', messages: this.chatHistory('global') });
     this.broadcastOnline();
     this.systemChat(`${ch.name} the ${RACES[race].name} ${CLASSES[cls].name} has arrived in ${TOWN.name}.`);
+    this.mapJoin(p);
   },
 
   hello(p) {
@@ -164,6 +216,42 @@ const HANDLERS = {
     p.send({ t: 'chat.history', channel: 'global', messages: this.chatHistory('global') });
     if (p.clanId) p.send({ t: 'chat.history', channel: `clan:${p.clanId}`, messages: this.chatHistory(`clan:${p.clanId}`) });
     p.send({ t: 'online', players: this.onlineList() });
+    if (p.ch) this.mapJoin(p);
+    return false;
+  },
+
+  // ---- walking on maps ----
+  'map.enter'(p) { if (p.ch) this.mapJoin(p); return false; },
+
+  // One step to a neighbouring tile. The client moves right away; if the server
+  // disagrees it sends map.pos and the client snaps back.
+  'map.step'(p, { x, y }) {
+    const map = this.ensurePos(p), pos = p.ch.pos;
+    const t = this.now();
+    p.stepTokens = Math.min(STEP_BURST, p.stepTokens + (t - p.stepAt) / STEP_MS); p.stepAt = t;
+    const reject = () => { p.send({ t: 'map.pos', x: pos.x, y: pos.y }); return false; };
+    if (!Number.isInteger(x) || !Number.isInteger(y)) return reject();
+    if (Math.abs(x - pos.x) + Math.abs(y - pos.y) !== 1) return reject();
+    if (p.stepTokens < 1) return reject();
+    if (map.isSolid(x, y)) return reject();
+    p.stepTokens -= 1;
+    pos.x = x; pos.y = y;
+    this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
+    const ev = map.rollStep(x, y, this.rng);
+    if (ev && ev.kind === 'npc') { this.rareVisit(p, ev.npc); return; }
+    if (ev && ev.kind === 'monster' && p.ch.hp > 0) {
+      const b = Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
+      if (b) { p.battle = b; return; }
+    }
+    return false;
+  },
+
+  // Use the door / board / stall the player is standing on.
+  'map.use'(p) {
+    const map = this.ensurePos(p);
+    const place = map.placeAt(p.ch.pos.x, p.ch.pos.y);
+    if (!place) throw new C.GameError('There is nothing here to use.');
+    p.send({ t: 'map.use', action: place.action, name: place.name, target: mapProps(place.obj).target || null });
     return false;
   },
 
@@ -257,6 +345,11 @@ const HANDLERS = {
   'fight.act'(p, { action }) {
     if (!p.battle || p.battle.over) throw new C.GameError("You're not in a fight.");
     Combat.act(p.ch, p.battle, action, this.rng);
+    if (p.battle.over && p.battle.result === 'defeat' && p.ch.pos) {
+      this.toSpawn(p, p.ch.pos.map);
+      p.send({ t: 'map.pos', x: p.ch.pos.x, y: p.ch.pos.y });
+      this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
+    }
     if (p.battle.over && p.battle.result === 'victory' && MONSTERS[p.battle.monster.id].boss) {
       this.systemChat(`${p.ch.name} has defeated the ${p.battle.monster.name}!`);
     }

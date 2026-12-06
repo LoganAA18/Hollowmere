@@ -100,10 +100,10 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     const send = msg => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
     const player = world.connect(userId, send);
     player.close = () => ws.close();
-    let tokens = 10, last = Date.now();
+    let tokens = 20, last = Date.now();
     ws.on('message', raw => {
-      // simple token bucket: 10 messages, refills 5 per second
-      const t = Date.now(); tokens = Math.min(10, tokens + (t - last) / 200); last = t;
+      // simple token bucket: 20 messages, refills 12 per second (walking sends a message per step)
+      const t = Date.now(); tokens = Math.min(20, tokens + (t - last) / 80); last = t;
       if (tokens < 1) return send({ t: 'error', message: 'Too fast.' });
       tokens -= 1;
       let msg; try { msg = JSON.parse(raw); } catch { return; }

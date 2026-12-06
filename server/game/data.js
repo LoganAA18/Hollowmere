@@ -128,4 +128,13 @@ const TOWN = {
   blurb: 'A lamp-lit market town built on stilts above the fen.',
 };
 
-module.exports = { RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN };
+// Rare visitors that can turn up when a player steps on a map tile (see the
+// rareNpcs setting on spawn zones in the map editor). gift: [itemId, qty] or gold.
+const RARE_NPCS = {
+  wandering_bard: { name: 'Wandering Bard', sprite: 'elf', text: 'A bard tips her hat and plays a few bars of an old fen ballad. You feel lighter.', heal: 0.25 },
+  lost_cat: { name: 'Lost Cat', sprite: null, text: 'A grey cat winds around your ankles, then drops a coin at your feet and vanishes.', gold: 5 },
+  wandering_merchant: { name: 'Wandering Merchant', sprite: 'dwarf', text: '"Spare tonic? Take it, friend. Times are hard for everyone."', gift: ['tonic', 1] },
+  masked_stranger: { name: 'Masked Stranger', sprite: 'revenant', text: 'A masked figure watches you from the reeds, then is simply gone.' },
+};
+
+module.exports = { RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN, RARE_NPCS };
