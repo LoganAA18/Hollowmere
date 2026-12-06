@@ -3401,16 +3401,6 @@
    ]
   },
   {
-   "id": 360,
-   "properties": [
-    {
-     "name": "solid",
-     "type": "bool",
-     "value": true
-    }
-   ]
-  },
-  {
    "id": 361,
    "properties": [
     {

@@ -23,6 +23,7 @@ ROOT = os.path.join(os.path.dirname(__file__), '..', '..')
 OUT_DIR = os.path.join(ROOT, 'client', 'tiles')
 
 OUTLINE = (42, 30, 22, 255)
+SHADOW_ALPHAS = {0}   # alpha values that don't count toward a tile being solid (v3 adds its shadow)
 
 
 def hexc(s, a=255):
@@ -801,7 +802,8 @@ class Sheet:
                             if solid is True:
                                 self.solid.add(tid)
                             elif solid == 'auto':
-                                n = sum(1 for yy in range(T) for xx in range(T) if cv.px[x * T + xx, y * T + yy][3])
+                                n = sum(1 for yy in range(T) for xx in range(T)
+                                        if cv.px[x * T + xx, y * T + yy][3] not in SHADOW_ALPHAS)
                                 if n > T * T * .25:
                                     self.solid.add(tid)
                             if terrain:
