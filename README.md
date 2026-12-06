@@ -16,6 +16,16 @@ the fen outside the town of Reedhaven.
 - Player market (items held in escrow, sellers paid even when offline)
 - Installable to a phone home screen (PWA)
 
+## Maps and the map editor
+Towns and zones are hand-built from pixel tiles in layers, with buildings
+placed as stamps, plus doors, NPCs and monster spawn zones. Maps use the open
+Tiled JSON format. With the server running:
+
+- Map editor: http://localhost:8080/editor/
+- Walk around the test town: http://localhost:8080/play/
+
+See [docs/MAPS.md](docs/MAPS.md) for the format and how to add your own art.
+
 ## Run it
 Needs Node.js 22.13 or newer.
 
@@ -33,5 +43,8 @@ Settings: `PORT` (default 8080), `DB_FILE` (default `data/hollowmere.db`).
 - `server/game/combat.js`    turn-based battle rules
 - `server/game/world.js`     online players and every in-game command
 - `client/`           the phone app (plain HTML/CSS/JS, no build step)
+- `client/engine/tilemap.js`  map engine (drawing, walls, encounters), shared with Node
+- `client/editor/`, `client/play/`  map editor and walk-around preview
+- `client/maps/`, `client/tiles/`   maps and tile sheets
 
 All rules run on the server, so players can't cheat by editing the app.

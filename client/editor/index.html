@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1a17">
+  <title>Hollowmere Map Editor</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header id="bar">
+    <div class="group">
+      <b class="brand">Map Editor</b>
+      <details class="menu">
+        <summary>File</summary>
+        <div class="menu-list">
+          <button data-cmd="new">New map…</button>
+          <button data-cmd="openTown">Open test town</button>
+          <button data-cmd="openFile">Open map file (.json / .tmj)…</button>
+          <hr>
+          <button data-cmd="exportMap">Download map (.json)</button>
+          <button data-cmd="exportTileset">Download current tileset (.tsj)</button>
+          <button data-cmd="exportPng">Download map picture (.png)</button>
+        </div>
+      </details>
+      <button data-cmd="undo" title="Undo (Ctrl+Z)">↶</button>
+      <button data-cmd="redo" title="Redo (Ctrl+Y)">↷</button>
+    </div>
+    <div class="group tools" role="toolbar" aria-label="Tools">
+      <button data-tool="brush" title="Paint tiles (B)">🖌 Paint</button>
+      <button data-tool="erase" title="Erase (E)">⌫ Erase</button>
+      <button data-tool="fill" title="Fill an area (F)">▧ Fill</button>
+      <button data-tool="terrain" title="Paint paths, roads, water with blended edges (T)">≈ Terrain</button>
+      <button data-tool="pick" title="Copy a tile from the map (I)">⊙ Pick</button>
+      <span class="sep"></span>
+      <button data-tool="select" title="Select and move objects (V)">↖ Select</button>
+      <button data-tool="zone" title="Draw a monster / encounter zone (Z)">⚔ Spawn zone</button>
+      <button data-tool="npc" title="Place an NPC (N)">☺ NPC</button>
+      <button data-tool="place" title="Draw a door / place players can enter (D)">⌂ Door</button>
+      <button data-tool="spawn" title="Set where players start (S)">⚑ Start</button>
+      <button data-tool="pan" title="Move the view (H, or hold Space)">✋ Pan</button>
+    </div>
+    <div class="group">
+      <button data-cmd="zoomOut" title="Zoom out">−</button>
+      <span id="zoomLabel">100%</span>
+      <button data-cmd="zoomIn" title="Zoom in">+</button>
+      <label class="tog"><input type="checkbox" id="optGrid" checked> Grid</label>
+      <label class="tog"><input type="checkbox" id="optSolid"> Walls</label>
+      <label class="tog"><input type="checkbox" id="optZones" checked> Zones</label>
+      <button data-cmd="play" class="primary" title="Walk around this map">▶ Play</button>
+    </div>
+  </header>
+
+  <aside id="left">
+    <section>
+      <h3>Tiles</h3>
+      <div class="row">
+        <select id="tilesetSel" aria-label="Tileset"></select>
+        <button data-cmd="uploadTileset" title="Add your own tile sheet (PNG)">＋ Upload</button>
+      </div>
+      <div class="row small">
+        <label class="tog"><input type="checkbox" id="optSolidEdit"> Mark walls (tap tiles to block/unblock)</label>
+      </div>
+      <div id="paletteWrap"><canvas id="palette"></canvas></div>
+      <div class="row small muted" id="brushInfo">Drag across tiles to pick a block.</div>
+      <div class="row"><button data-cmd="saveStamp">Save selection as building/stamp</button></div>
+    </section>
+    <section>
+      <h3>Buildings &amp; props</h3>
+      <div id="stamps" class="chips"></div>
+    </section>
+    <section id="terrainSec">
+      <h3>Terrain</h3>
+      <div id="terrains" class="chips"></div>
+      <p class="small muted">Paint with the Terrain tool. Edges blend into grass automatically. Right-click (or Erase) removes.</p>
+    </section>
+  </aside>
+
+  <main id="stage">
+    <canvas id="view"></canvas>
+    <div id="status"></div>
+  </main>
+
+  <aside id="right">
+    <section>
+      <h3>Layers</h3>
+      <div id="layers"></div>
+      <div class="row">
+        <button data-cmd="addLayer">＋ Tiles</button>
+        <button data-cmd="addObjLayer">＋ Objects</button>
+        <button data-cmd="layerUp" title="Move up">▲</button>
+        <button data-cmd="layerDown" title="Move down">▼</button>
+        <button data-cmd="renameLayer">Rename</button>
+        <button data-cmd="deleteLayer" class="danger">Delete</button>
+      </div>
+    </section>
+    <section>
+      <h3 id="propsTitle">Map</h3>
+      <div id="props"></div>
+    </section>
+    <section>
+      <h3>Help</h3>
+      <ul class="small muted help">
+        <li>Pick tiles or a building on the left, then paint on the map.</li>
+        <li><b>Paint</b> on the Buildings layer for houses, Ground for grass, Paths for roads.</li>
+        <li><b>Spawn zone</b>: drag a box (even one tile). Set monsters and how often they appear.</li>
+        <li><b>NPC</b>: tap to place a character who stays there.</li>
+        <li><b>Door</b>: drag a box in front of a door so players can enter.</li>
+        <li>Mouse wheel zooms, Space-drag or two fingers pan. Ctrl+Z undoes.</li>
+        <li>Work saves in this browser automatically. Use File → Download to keep a copy.</li>
+      </ul>
+    </section>
+  </aside>
+
+  <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+  <input type="file" id="fileMap" accept=".json,.tmj,application/json" hidden>
+  <input type="file" id="fileImg" accept="image/png,image/*" hidden>
+
+  <script src="../engine/tilemap.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>
