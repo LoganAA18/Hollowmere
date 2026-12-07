@@ -28,6 +28,31 @@ function startBattle(ch, zoneId, rng = Math.random) {
   };
 }
 
+// A monster met on a map tile at a chosen level. Stats scale 15% per level
+// above (or below) the creature's normal level.
+function startEncounter(ch, monsterId, level, placeName, rng = Math.random) {
+  const m = MONSTERS[monsterId];
+  if (!m) return null;
+  if (ch.hp <= 0) return null;
+  level = Math.max(1, Math.min(99, Math.round(level || m.level)));
+  const f = scaleFor(m, level);
+  const hp = Math.max(1, Math.round(m.hp * f));
+  return {
+    zone: null, place: placeName,
+    monster: { id: monsterId, name: m.name, level, hp, maxHp: hp, boss: !!m.boss },
+    guard: false, tameBonus: 0, over: false, result: null,
+    log: [`A wild ${m.name} (Lv ${level}) jumps out in ${placeName}!`],
+  };
+}
+function scaleFor(m, level) { return Math.max(0.5, 1 + 0.15 * ((level || m.level) - m.level)); }
+// Monster stats for a battle, scaled to the battle's level.
+function monsterStats(bm) {
+  const m = MONSTERS[bm.id], f = scaleFor(m, bm.level);
+  if (f === 1) return m;
+  return { ...m, str: Math.round(m.str * f), def: Math.round(m.def * f), agi: Math.round(m.agi * f),
+    xp: Math.round(m.xp * f), gold: [Math.round(m.gold[0] * f), Math.round(m.gold[1] * f)] };
+}
+
 function damage(atk, def, power, rng, ignoreDef = false) {
   const base = atk * power - (ignoreDef ? 0 : def * 0.5);
   const spread = 0.85 + rng() * 0.3;
@@ -40,7 +65,7 @@ function petStrike(ch, b, rng) {
   if (!pet) return;
   const m = MONSTERS[pet.id];
   const atk = m.str * 0.6 * (1 + 0.08 * (ch.level - 1));
-  const dmg = damage(atk, MONSTERS[b.monster.id].def, 1, rng);
+  const dmg = damage(atk, monsterStats(b.monster).def, 1, rng);
   b.monster.hp = Math.max(0, b.monster.hp - dmg);
   b.log.push(`${pet.nickname} strikes for ${dmg}.`);
 }
@@ -58,7 +83,7 @@ function tameChance(ch, b) {
 function act(ch, b, action, rng = Math.random) {
   if (b.over) throw new C.GameError('This fight is over.');
   const s = C.stats(ch);
-  const mdef = MONSTERS[b.monster.id];
+  const mdef = monsterStats(b.monster);
   const cls = CLASSES[ch.cls];
 
   switch (action && action.type) {
@@ -137,7 +162,7 @@ function act(ch, b, action, rng = Math.random) {
 }
 
 function win(ch, b, rng) {
-  const m = MONSTERS[b.monster.id];
+  const m = monsterStats(b.monster);
   const gold = m.gold[0] + Math.floor(rng() * (m.gold[1] - m.gold[0] + 1));
   ch.gold += gold;
   ch.wins += 1;
@@ -152,4 +177,4 @@ function win(ch, b, rng) {
   return b;
 }
 
-module.exports = { startBattle, act, tameChance, pickWeighted };
+module.exports = { startBattle, startEncounter, monsterStats, act, tameChance, pickWeighted };

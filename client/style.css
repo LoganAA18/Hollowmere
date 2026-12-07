@@ -116,3 +116,17 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .stat b { display: block; font-size: 20px; } .stat span { font-size: 12px; color: var(--muted); }
 .conn { position: fixed; top: 0; left: 0; right: 0; background: var(--danger); color: #fff; text-align: center; font-size: 13px; padding: 4px; z-index: 40; }
 .dock { position: sticky; bottom: calc(68px + var(--safe-b)); background: var(--bg); padding: 8px 0; box-shadow: 0 -12px 12px -4px var(--bg); }
+
+/* walkable town map */
+.townmap { position: relative; margin: -16px -16px 0; height: min(64vh, 620px); background: #11100e; border-bottom: 1px solid var(--line); overflow: hidden; }
+.mapcanvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; }
+.maphud { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
+.chip { pointer-events: auto; background: rgba(27,26,23,.88); border: 1px solid var(--line); color: var(--gold); border-radius: 10px; padding: 5px 10px; font: 14px Georgia, serif; }
+.chip:empty { display: none; }
+.placebar { position: absolute; left: 12px; bottom: 12px; display: flex; max-width: calc(100% - 170px); }
+.placebar .btn { box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+.placebar[hidden] { display: none; }
+.pad { position: absolute; right: 10px; bottom: 64px; display: grid; grid-template: 42px 42px 42px / 42px 42px 42px; gap: 2px; opacity: .85; }
+.pad button { padding: 0; background: rgba(27,26,23,.85); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 15px; }
+.pad [data-d=up] { grid-area: 1 / 2; } .pad [data-d=left] { grid-area: 2 / 1; } .pad [data-d=right] { grid-area: 2 / 3; } .pad [data-d=down] { grid-area: 3 / 2; }
+@media (hover: hover) and (pointer: fine) { .pad { display: none; } }

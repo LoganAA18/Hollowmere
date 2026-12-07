@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#1b1a17">
+  <title>Hollowmere – Map preview</title>
+  <link rel="stylesheet" href="play.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="hud">
+    <div id="where"></div>
+    <div class="hud-btns">
+ <button id="mapBtn" class="chip">Map</button>
+      <a id="editLink" class="chip" href="../editor/">Edit map</a>
+    </div>
+  </div>
+  <div id="prompt" hidden><span id="promptText"></span><button id="promptBtn">Enter</button></div>
+  <div id="dialog" hidden><b id="dlgName"></b><p id="dlgText"></p><button id="dlgClose">OK</button></div>
+  <div id="log" aria-live="polite"></div>
+  <div id="pad" aria-hidden="true">
+    <button data-d="up">▲</button><button data-d="left">◀</button><button data-d="right">▶</button><button data-d="down">▼</button>
+  </div>
+  <script src="../engine/tilemap.js"></script>
+  <script src="../engine/mapview.js"></script>
+  <script src="play.js"></script>
+</body>
+</html>

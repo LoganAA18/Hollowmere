@@ -39,6 +39,7 @@
     tab: 'town', socialTab: 'chat', chatChannel: 'global', chatDraft: '',
     createPick: { race: null, cls: null, name: '' },
     sheet: null,
+    map: { id: null, obj: null, loading: null, pending: null, place: null },
   };
   function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
   function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
@@ -100,6 +101,12 @@
       }
       case 'market': S.market = m.listings; render(); break;
       case 'clans': S.clans = m.clans; render(); break;
+      case 'map.state': onMapState(m); break;
+      case 'map.moved': if (MV && S.map.obj) MV.upsertPlayer(m.player); break;
+      case 'map.left': if (MV) MV.removePlayer(m.name); break;
+      case 'map.pos': if (MV) MV.correct(m.x, m.y); updatePlaceBar(); break;
+      case 'map.event': S.sheet = { visitor: m }; render(); break;
+      case 'map.use': openPlace(m); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
     }
@@ -218,16 +225,84 @@
       h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
   }
 
-  // ---------- town ----------
+  // ---------- town (walkable map) ----------
+  // One map view lives for the whole session; the Town tab re-attaches its canvas.
+  let MV = null, mapEl = null;
+  function mapView() {
+    if (MV) return MV;
+    const canvas = h('canvas', { class: 'mapcanvas', 'aria-label': 'Town map. Use arrow keys or tap to walk.' });
+    const placeBar = h('div', { class: 'placebar', id: 'placebar', hidden: true });
+    const pad = h('div', { class: 'pad', 'aria-hidden': 'true' }, ['up', 'left', 'right', 'down'].map(d => {
+      const b = h('button', { 'data-d': d }, { up: '▲', down: '▼', left: '◀', right: '▶' }[d]);
+      b.addEventListener('pointerdown', e => { e.preventDefault(); MV.press(d); b.setPointerCapture(e.pointerId); });
+      for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => MV.release(d));
+      return b;
+    }));
+    const mapBtn = h('button', { class: 'chip', onclick: () => { MV.setOverview(!MV.overview); mapBtn.textContent = MV.overview ? 'Close map' : 'Map'; } }, 'Map');
+    mapEl = h('div', { class: 'townmap' }, canvas, h('div', { class: 'maphud' }, h('span', { class: 'chip', id: 'mapwhere' }, ''), mapBtn), placeBar, pad);
+    MV = new HMMapView(canvas, {
+      spriteBase: 'sprites/map/',
+      onStep: (x, y) => send({ t: 'map.step', x, y }),
+      onArrive: () => updatePlaceBar(),
+      onTalk: n => { S.sheet = { npc: n }; render(); },
+      onAction: () => { if (S.map.place) send({ t: 'map.use' }); },
+    });
+    window.__hmGame = { mv: MV };   // handy for testing in the console
+    return MV;
+  }
+  async function onMapState(m) {
+    mapView();
+    S.map.pending = m;
+    if (S.map.id !== m.map || !S.map.obj) {
+      if (S.map.loading === m.map) return;
+      S.map.loading = m.map;
+      try {
+        const obj = await HMMap.load(`maps/${m.map}.json`);
+        S.map.obj = obj; S.map.id = m.map; MV.setMap(obj);
+      } catch (e) { toast('Could not load the town map.', true); return; }
+      finally { S.map.loading = null; }
+    }
+    const p = S.map.pending;
+    MV.setHero({ x: p.x, y: p.y, sprite: p.sprite, name: S.me ? S.me.name : 'You' });
+    MV.setPlayers(p.players || []);
+    updatePlaceBar();
+    if (S.tab === 'town') render();
+  }
+  function updatePlaceBar() {
+    const bar = document.getElementById('placebar');
+    if (!MV || !MV.hero || !S.map.obj) return;
+    const pl = S.map.obj.placeAt(MV.hero.x, MV.hero.y);
+    S.map.place = pl;
+    const where = document.getElementById('mapwhere');
+    if (where) where.textContent = HMMap.props(S.map.obj.json).name || (S.content && S.content.town.name) || '';
+    if (!bar) return;
+    bar.replaceChildren();
+    if (pl) {
+      bar.append(h('button', { class: 'btn primary', onclick: () => send({ t: 'map.use' }) }, pl.text || `Enter ${pl.name}`));
+      bar.hidden = false;
+    } else bar.hidden = true;
+  }
+  // The server confirmed we are standing at a door: open what it leads to.
+  function openPlace(m) {
+    switch (m.action) {
+      case 'inn': S.sheet = 'inn'; break;
+      case 'shop': S.sheet = 'shop'; break;
+      case 'market': S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); break;
+      case 'clanhall': S.tab = 'social'; S.socialTab = 'clan'; send({ t: 'clan.list' }); break;
+      case 'exit': S.tab = 'explore'; break;
+      default: S.sheet = { info: m.name };
+    }
+    render();
+  }
+
   function townView() {
-    const t = S.content.town, m = S.me;
-    const restCost = 2 * m.level;
-    return h('div', null,
-      h('h2', null, t.name), h('p', { class: 'muted' }, t.blurb),
-      h('div', { class: 'section-title' }, 'Places'),
+    const t = S.content.town;
+    const mv = mapView();
+    const view = h('div', null,
+      mapEl,
+      h('div', { class: 'section-title' }, 'Quick menu'),
       h('div', { class: 'list' },
-        place('The Wick & Willow Inn', m.hp <= 0 ? 'The innkeeper patches you up for free.' : `Rest to full HP and MP for ${restCost} gold.`,
-          h('button', { class: 'btn sm', onclick: () => send({ t: 'town.rest' }) }, 'Rest')),
+        place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.sheet = 'inn'; render(); } }, 'Rest')),
         place("Odd Marten's Stall", 'Supplies, simple gear, and he buys anything.',
           h('button', { class: 'btn sm', onclick: () => { S.sheet = 'shop'; render(); } }, 'Trade')),
         place('Market Board', 'Buy from and sell to other players.',
@@ -236,8 +311,10 @@
           h('button', { class: 'btn sm', onclick: () => { S.tab = 'social'; S.socialTab = 'clan'; send({ t: 'clan.list' }); render(); } }, 'Visit')),
         place('Town Gate', 'Head out into the fen.',
           h('button', { class: 'btn sm primary', onclick: () => { S.tab = 'explore'; render(); } }, 'Leave'))),
-      h('div', { class: 'section-title' }, `In town now (${S.online.length})`),
-      h('p', { class: 'muted small' }, S.online.map(p => p.name).join(', ') || 'Just you.'));
+      h('p', { class: 'muted small', style: 'margin-top:10px' }, `${t.name}: ${S.online.length} online.`));
+    mv.paused = !!S.sheet;
+    requestAnimationFrame(() => { mv.resize(); mv.start(); updatePlaceBar(); });
+    return view;
   }
   function place(name, desc, action) {
     return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, name), h('span', { class: 'muted small' }, desc)), h('div', { class: 'actions' }, action));
@@ -266,14 +343,14 @@
     return h('div', null,
       h('div', { class: 'card foe' },
         h('div', { class: 'portrait' + (b.monster.boss ? ' boss' : '') }, b.monster.name[0]),
-        h('h2', null, b.monster.name), h('p', { class: 'muted small' }, `Level ${b.monster.level} · ${zoneName(b.zone)}`),
+        h('h2', null, b.monster.name), h('p', { class: 'muted small' }, `Level ${b.monster.level} · ${b.place || zoneName(b.zone)}`),
         bar('hp', b.monster.hp, b.monster.maxHp, 'HP'),
         pet ? h('p', { class: 'small muted', style: 'margin-top:10px' }, `Fighting beside you: ${pet.nickname}`) : null),
       h('div', { class: 'log', id: 'blog' }, b.log.map(line => h('p', null, line))),
       b.over
         ? h('div', { class: 'btnrow dock' },
-            h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, 'Back to town'),
-            h('button', { class: 'btn primary', disabled: m.hp <= 0, onclick: () => { send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); } }, 'Hunt again'))
+            h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town'),
+            b.zone ? h('button', { class: 'btn primary', disabled: m.hp <= 0, onclick: () => { send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); } }, 'Hunt again') : null)
         : h('div', { class: 'actions-grid dock' },
             h('button', { class: 'btn primary', onclick: () => act({ type: 'attack' }) }, 'Attack'),
             h('button', { class: 'btn', disabled: m.mp < skill.mp, onclick: () => act({ type: 'skill' }) }, `${skill.name} (${skill.mp} MP)`),
@@ -413,9 +490,24 @@
     if (S.sheet === 'shop') body = shopSheet();
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
     else if (S.sheet.listItem) body = sellSheet(S.sheet.listItem, close);
+    else if (S.sheet === 'inn') body = innSheet(close);
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
+    else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
+    else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
+    else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
       h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, 'Close')));
+  }
+
+  function innSheet() {
+    const m = S.me, cost = 2 * m.level;
+    return h('div', null, h('h2', null, 'The Lantern Inn'),
+      h('p', { class: 'muted' }, m.hp <= 0 ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
+      h('button', { class: 'btn primary block', onclick: () => send({ t: 'town.rest' }) }, 'Rest'));
+  }
+  function visitorSheet(v) {
+    const gift = v.gift ? `You received ${v.gift[1]} × ${item(v.gift[0]).name}.` : null;
+    return h('div', null, h('p', { class: 'muted small' }, 'A rare visitor!'), h('h2', null, v.name), h('p', null, v.text), gift ? h('p', { class: 'gold' }, gift) : null);
   }
 
   function shopSheet() {
