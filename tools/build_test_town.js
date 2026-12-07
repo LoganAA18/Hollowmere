@@ -91,7 +91,7 @@ for (const m of [paintTerrain(paths, terrain('Cobble road'), cobbleRects), paint
 
 // plaza inlay around the fountain (plain plaza tiles, Decor layer)
 const plazaIds = [8, 9];
-for (let y = 17; y <= 22; y++) for (let x = 19; x <= 28; x++) decor.data[y * W + x] = 1 + plazaIds[(x + y) % 2];
+for (let y = 17; y <= 23; y++) for (let x = 19; x <= 27; x++) decor.data[y * W + x] = 1 + plazaIds[(x + y) % 2];
 
 // ---------- buildings
 const objects = [];
@@ -132,7 +132,7 @@ addObj({ name: 'Town Gate', type: 'place', x: 22, y: 37, width: 3, height: 1,
   properties: [{ name: 'action', type: 'string', value: 'exit' }, { name: 'text', type: 'string', value: 'Leave town' }] });
 
 // square
-place(bld, 'Fountain', 22, 17);
+place(bld, 'Fountain', 22, 19);  // centred in the 9x7 plaza (x 19-27, y 17-23)
 for (const [x, y] of [[17, 15], [29, 15], [17, 23], [29, 23], [20, 11], [26, 11]]) place(decor, 'Lamp post', x, y - 1);
 place(bld, 'Bench', 19, 23); place(bld, 'Bench', 26, 23);
 place(bld, 'Well', 6, 29);

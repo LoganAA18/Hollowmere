@@ -290,5 +290,20 @@ def town_hall(rnd):
 
 base.town_hall = v3.wrap(town_hall, colours=26)
 
+# The clan hall's roof was the same green as the grass and vanished into it.
+R['roof_clan'] = v3.gramp(352, 7, 6, .55, .20, .84, .32)      # deep wine-red shingles
+
+
+def clan_hall(rnd):
+    keep = R['roof_green']
+    R['roof_green'] = R['roof_clan']
+    try:
+        return hd.clan_hall(rnd)
+    finally:
+        R['roof_green'] = keep
+
+
+base.clan_hall = v3.wrap(clan_hall, colours=22)
+
 if __name__ == '__main__':
     base.build('town.png', 'town.tsj')
