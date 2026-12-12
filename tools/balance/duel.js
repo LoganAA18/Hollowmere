@@ -53,7 +53,7 @@ function addEffect(f, e, src) {
   if (turns <= 0) return;
   const entry = { id: e.id, turns, src };
   if (e.id === 'bleed') entry.power = Math.round(src.st.atk * 0.35);
-  if (e.id === 'burn') entry.power = Math.round(src.st.matk * 0.3);
+  if (e.id === 'burn') entry.power = Math.round(Math.max(src.st.matk * 0.3, src.st.atk * 0.35));
   if (e.id === 'poison') entry.power = Math.round(src.st.atk * 0.3);
   if (e.root) entry.root = true;
   if (e.id === 'regen') entry.pct = e.pct || 0.06;
@@ -130,6 +130,7 @@ function useSkill(a, t, id, rng) {
   if (sk.spendCombo) { extra *= 1 + (sk.spendCombo * a.combo) / sk.power; a.combo = 0; }
   // In a duel there is one target: multi-target skills hit it once per pick (hits for chain/random count once).
   let dealt = 0;
+  if (sk.consumeBurn) { const bu = take(t, 'burn'); if (bu) { const d = Math.round(bu.power * bu.turns * sk.consumeBurn * extra); hurt(t, d); dealt += d; } }
   if (sk.consumePoison) { const po = take(t, 'poison'); if (po && po.power) { const d = Math.round(po.power * po.turns * sk.consumePoison * extra); hurt(t, d); dealt += d; } }
   if (sk.consumeBleed) { const bl = take(t, 'bleed'); if (bl) { const d = Math.round(bl.power * bl.turns * sk.consumeBleed * extra); hurt(t, d); dealt += d; } }
   if (sk.power) {
@@ -179,7 +180,7 @@ function choose(a, t) {
       if (sk.critBonus || sk.sureCrit) p *= 1.2;
       v += atk * p;
     }
-    for (const [key, id] of [['consumeBleed', 'bleed'], ['consumePoison', 'poison']]) if (sk[key]) { const d = t.effects.find(e => e.id === id); if (d && d.power) v += d.power * d.turns * sk[key]; }
+    for (const [key, id] of [['consumeBleed', 'bleed'], ['consumePoison', 'poison'], ['consumeBurn', 'burn']]) if (sk[key]) { const d = t.effects.find(e => e.id === id); if (d && d.power) v += d.power * d.turns * sk[key]; }
     for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) if (!has(t, e.id)) v += atk * ({ stun: 0.8, freeze: 1.6, slow: 0.3, weaken: 0.6, daze: 0.5, mark: 0.9, sunder: 0.8, exposed: 0.3, bleed: 0.35 * e.turns, burn: 0.3 * e.turns, poison: 0.3 * e.turns }[e.id] || 0.3) * (e.chance ?? 1);
     if (sk.heal) { const amt = a.st.hp * sk.heal.pct + C.effective(a.st.spi) * sk.heal.spi; v += hpFrac < 0.35 ? amt * 3 : hpFrac < 0.55 ? amt * 1.2 : hpFrac < 0.75 ? amt * 0.3 : 0; }
     if (sk.drain && sk.power) v += atk * sk.power * sk.drain * (hpFrac < 0.7 ? 1.5 : 0.3);

@@ -84,6 +84,7 @@ function chooseAction(ch, b) {
       if (sk.critBonus || sk.sureCrit) p *= 1.2;
       v += atk * p;
     }
+    if (sk.consumeBurn) v += live.reduce((a, f) => { const bu = f.effects.find(e => e.id === 'burn'); return a + (bu ? bu.power * bu.turns * 2 : 0); }, 0);
     if (sk.consumePoison) v += live.reduce((a, f) => { const po = f.effects.find(e => e.id === 'poison'); return a + (po && po.power ? po.power * po.turns * 2 : 0); }, 0);
     if (sk.consumeBleed) v += live.reduce((a, f) => { const bl = f.effects.find(e => e.id === 'bleed'); return a + (bl ? bl.power * bl.turns * 2 : 0); }, 0);
     for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) {
