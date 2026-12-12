@@ -1,6 +1,6 @@
 // Turn-based combat. Pure functions over a battle object; the server holds the
 // battle so clients can't cheat. `rng` is injectable for tests.
-const { MONSTERS, ZONES, CLASSES, ITEMS } = require('./data');
+const { MONSTERS, ZONES, CLASSES, ITEMS, RACES, DEFEAT, REST_SPOTS } = require('./data');
 const C = require('./character');
 
 function pickWeighted(list, rng) {
@@ -48,8 +48,8 @@ function petStrike(ch, b, rng) {
 function tameChance(ch, b) {
   const m = MONSTERS[b.monster.id];
   const hpFrac = b.monster.hp / b.monster.maxHp;
-  const cls = CLASSES[ch.cls];
-  let p = m.tameRate * (1 - hpFrac * 0.85) + b.tameBonus + (cls.tameBonus || 0);
+  const cls = ch.cls && CLASSES[ch.cls];
+  let p = m.tameRate * (1 - hpFrac * 0.85) + b.tameBonus + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
   return Math.max(0, Math.min(0.95, p));
 }
 
@@ -59,23 +59,24 @@ function act(ch, b, action, rng = Math.random) {
   if (b.over) throw new C.GameError('This fight is over.');
   const s = C.stats(ch);
   const mdef = MONSTERS[b.monster.id];
-  const cls = CLASSES[ch.cls];
 
   switch (action && action.type) {
     case 'attack': {
-      const dmg = damage(s.str, mdef.def, 1, rng);
+      let dmg = damage(s.atk, mdef.def, 1, rng);
+      const crit = rng() < s.crit;
+      if (crit) dmg = Math.round(dmg * 1.5);
       b.monster.hp = Math.max(0, b.monster.hp - dmg);
-      b.log.push(`You hit the ${b.monster.name} for ${dmg}.`);
+      b.log.push(`${crit ? 'Critical! ' : ''}You hit the ${b.monster.name} for ${dmg}.`);
       break;
     }
     case 'skill': {
-      const sk = cls.skill;
+      const sk = C.skill(ch);
       if (ch.mp < sk.mp) throw new C.GameError('Not enough MP.');
       ch.mp -= sk.mp;
       const hits = sk.hits || 1;
       let total = 0;
       for (let i = 0; i < hits; i++) {
-        const atk = sk.magic ? s.int : s.str;
+        const atk = sk.magic ? s.matk : s.atk;
         total += damage(atk, mdef.def, sk.power, rng, !!sk.magic);
       }
       b.monster.hp = Math.max(0, b.monster.hp - total);
@@ -109,7 +110,7 @@ function act(ch, b, action, rng = Math.random) {
       break;
     }
     case 'flee': {
-      const p = Math.min(0.9, 0.5 + (s.agi - mdef.agi) * 0.05);
+      const p = Math.min(0.9, Math.max(0.1, 0.5 + (s.spd - mdef.agi) * 0.05));
       if (rng() < p) { b.log.push('You slip away into the reeds.'); b.over = true; b.result = 'fled'; return b; }
       b.log.push("You can't get away!");
       break;
@@ -122,18 +123,25 @@ function act(ch, b, action, rng = Math.random) {
   if (b.monster.hp <= 0) return win(ch, b, rng);
 
   // Monster turn
-  const atk = mdef.str;
-  let dmg = damage(atk, s.def, 1, rng, !!mdef.magic && rng() < 0.5);
+  if (rng() < s.dodge) { b.log.push(`You dodge the ${b.monster.name}'s attack!`); return b; }
+  const magicHit = !!mdef.magic && rng() < 0.5;
+  let dmg = damage(mdef.str, magicHit ? s.mdef : s.def, 1, rng);
   if (b.guard) { dmg = Math.max(1, Math.floor(dmg / 2)); b.guard = false; }
   ch.hp = Math.max(0, ch.hp - dmg);
   b.log.push(`The ${b.monster.name} hits you for ${dmg}.`);
-  if (ch.hp <= 0) {
-    const lost = Math.floor(ch.gold * 0.1);
-    ch.gold -= lost;
-    b.log.push(`You collapse. A ferryman drags you back to town. You lost ${lost} gold.`);
-    b.over = true; b.result = 'defeat';
-  }
+  if (ch.hp <= 0) defeat(ch, b);
   return b;
+}
+
+// Losing costs some gold and XP, then you wake at the last place you rested.
+function defeat(ch, b) {
+  const gold = Math.floor(ch.gold * DEFEAT.goldLoss);
+  ch.gold -= gold;
+  const xp = C.loseXp(ch, DEFEAT.xpLoss);
+  C.rest(ch);
+  ch.zone = null;
+  b.log.push(`You collapse. You wake at ${REST_SPOTS[ch.restSpot].name}, short ${gold} gold and ${xp} XP.`);
+  b.over = true; b.result = 'defeat';
 }
 
 function win(ch, b, rng) {
@@ -141,13 +149,15 @@ function win(ch, b, rng) {
   const gold = m.gold[0] + Math.floor(rng() * (m.gold[1] - m.gold[0] + 1));
   ch.gold += gold;
   ch.wins += 1;
-  b.log.push(`The ${m.name} falls. +${m.xp} XP, +${gold} gold.`);
+  const xp = Math.round(m.xp * (RACES[ch.race].xpMult || 1));
+  b.log.push(`The ${m.name} falls. +${xp} XP, +${gold} gold.`);
   const loot = [];
+  const dropMult = C.stats(ch).dropMult;
   for (const [id, chance] of m.drops) {
-    if (rng() < chance && C.addItem(ch, id, 1)) loot.push(id);
+    if (rng() < Math.min(0.95, chance * dropMult) && C.addItem(ch, id, 1)) loot.push(id);
   }
   if (loot.length) b.log.push(`Found: ${loot.map(id => ITEMS[id].name).join(', ')}.`);
-  b.log.push(...C.gainXp(ch, m.xp));
+  b.log.push(...C.gainXp(ch, xp));
   b.over = true; b.result = 'victory'; b.loot = loot;
   return b;
 }

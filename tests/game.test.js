@@ -22,25 +22,148 @@ function setup() {
 }
 
 test('character creation validates and gives starting kit', () => {
-  const ch = C.createCharacter('Ashe', 'human', 'warden');
+  const ch = C.createCharacter('Ashe', 'human');
   assert.equal(ch.level, 1);
+  assert.equal(ch.cls, null);
+  assert.equal(C.title(ch), 'Novice');
   assert.equal(ch.inventory.tonic, 3);
   assert.equal(ch.hp, C.stats(ch).hp);
-  assert.throws(() => C.createCharacter('x', 'human', 'warden'), C.GameError);
-  assert.throws(() => C.createCharacter('Okay', 'gnome', 'warden'), C.GameError);
+  assert.throws(() => C.createCharacter('x', 'human'), C.GameError);
+  assert.throws(() => C.createCharacter('Okay', 'gnome'), C.GameError);
 });
 
-test('leveling up and class evolution at level 10', () => {
-  const ch = C.createCharacter('Bram', 'orc', 'duelist');
-  let total = 0; for (let l = 1; l < 10; l++) total += C.xpForLevel(l);
-  const log = C.gainXp(ch, total);
-  assert.equal(ch.level, 10);
-  assert.equal(C.title(ch), 'Bladedancer');
-  assert.ok(log.some(l => l.includes('Bladedancer')));
+function levelTo(ch, level) {
+  let total = 0; for (let l = ch.level; l < level; l++) total += C.xpForLevel(l);
+  return C.gainXp(ch, total);
+}
+
+test('every race starts with the same number of bonus points', () => {
+  const { RACES } = require('../server/game/data');
+  for (const [id, r] of Object.entries(RACES)) {
+    assert.equal(Object.values(r.bonus).reduce((a, b) => a + b, 0), 6, id);
+  }
+});
+
+test('leveling gives 5 stat points per level; points respect the cap', () => {
+  const ch = C.createCharacter('Bram', 'orc');
+  const log = levelTo(ch, 5);
+  assert.equal(ch.level, 5);
+  assert.equal(ch.points, 20);
+  assert.ok(log.some(l => l.includes('+5 stat points')));
+  C.spendPoints(ch, { str: 15, vit: 5 });
+  assert.equal(ch.points, 0);
+  assert.equal(C.baseStats(ch).str, 5 + 15 + 4);
+  assert.throws(() => C.spendPoints(ch, { str: 1 }), /only have 0/);
+  ch.points = 500;
+  assert.throws(() => C.spendPoints(ch, { str: 200 }), /can only reach 150/);
+  C.spendPoints(ch, { str: 130 }); // 5 start + 145 own = 150, allowed
+  assert.equal(ch.alloc.str, 145);
+});
+
+test('soft cap: points past 100 count for half', () => {
+  assert.equal(C.effective(80), 80);
+  assert.equal(C.effective(100), 100);
+  assert.equal(C.effective(150), 125);
+});
+
+test('dodge and crit never pass their limits', () => {
+  const ch = C.createCharacter('Swift', 'elf');
+  ch.alloc.agi = 145; ch.alloc.luk = 145; ch.level = 100;
+  const s = C.stats(ch);
+  assert.ok(s.dodge <= 0.40 && s.crit <= 0.50);
+});
+
+test('class at Lv10, path at Lv25, evolutions at 50/75/100 with promotion bonuses', () => {
+  const ch = C.createCharacter('Ward', 'human');
+  levelTo(ch, 9);
+  assert.throws(() => C.chooseClass(ch, 'warden'), /level 10/);
+  const log10 = levelTo(ch, 10);
+  assert.ok(log10.some(l => l.includes('choose a class')));
+  const before = C.baseStats(ch);
+  C.chooseClass(ch, 'warden');
+  assert.equal(C.title(ch), 'Warden Trainee');
+  const after = C.baseStats(ch);
+  const gained = C.STAT_KEYS.reduce((a, k) => a + after[k] - before[k], 0);
+  assert.equal(gained, 5);
+  assert.throws(() => C.choosePath(ch, 'guardian'), /level 25/);
+  levelTo(ch, 25);
+  C.choosePath(ch, 'guardian');
+  assert.equal(C.title(ch), 'Bulwark');
+  assert.equal(ch.freeReset, true);
+  levelTo(ch, 50); assert.equal(C.title(ch), 'Bastion');
+  levelTo(ch, 75); assert.equal(C.title(ch), 'Aegis');
+  const log = levelTo(ch, 100);
+  assert.equal(C.title(ch), 'Last Wall');
+  assert.ok(log.some(l => l.includes('Last Wall')));
+  const promo = C.promotionBonus(ch);
+  assert.equal(C.STAT_KEYS.reduce((a, k) => a + promo[k], 0), 75);
+  assert.equal(ch.points, 495);
+});
+
+test('race names for path forms (Dwarf Guardian = Stoneguard)', () => {
+  const ch = C.createCharacter('Grum', 'dwarf');
+  levelTo(ch, 25); C.chooseClass(ch, 'warden'); C.choosePath(ch, 'guardian');
+  assert.equal(C.title(ch), 'Stoneguard');
+});
+
+test('stat reset: free once after path choice, then needs a draught', () => {
+  const ch = C.createCharacter('Rhea', 'fae');
+  levelTo(ch, 25); C.chooseClass(ch, 'arcanist'); C.choosePath(ch, 'mender');
+  C.spendPoints(ch, { int: 50, spi: 70 });
+  assert.equal(C.resetPoints(ch), 'free');
+  assert.equal(ch.points, 120);
+  C.spendPoints(ch, { spi: 10 });
+  assert.throws(() => C.resetPoints(ch), /enough/);
+  C.addItem(ch, 'unwinding');
+  assert.equal(C.resetPoints(ch), 'item');
+  assert.equal(ch.inventory.unwinding, undefined);
+});
+
+test('old v0.1 saves load with their class and unspent points', () => {
+  const old = { name: 'Oldie', race: 'grimhide', cls: 'duelist', level: 12, xp: 5, gold: 40, hp: 99, mp: 9,
+    inventory: {}, equipment: { weapon: null, armor: null }, pets: [], activePet: null, zone: null, wins: 3 };
+  const ch = C.load(JSON.stringify(old));
+  assert.equal(ch.race, 'orc');
+  assert.equal(ch.points, 55);
+  assert.equal(C.title(ch), 'Duelist Trainee');
+  assert.ok(ch.hp <= C.stats(ch).hp);
+});
+
+test('losing a fight costs gold and XP and wakes you at your rest spot', () => {
+  const ch = C.createCharacter('Unlucky', 'human');
+  ch.gold = 100; ch.xp = 10;
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0);
+  ch.hp = 1;
+  Combat.act(ch, b, { type: 'attack' }, () => 0.99); // no crit, no dodge, monster survives? force:
+  if (!b.over) { ch.hp = 1; Combat.act(ch, b, { type: 'attack' }, () => 0.99); }
+  assert.equal(b.result, 'defeat');
+  assert.equal(ch.gold, 90);
+  assert.equal(ch.xp, 10 - Math.floor(C.xpForLevel(1) * 0.05));
+  assert.equal(ch.level, 1);
+  assert.equal(ch.hp, C.stats(ch).hp);
+  assert.ok(b.log.some(l => l.includes('Wick & Willow')));
+});
+
+test('world: stat points, class choice and path choice over the network API', () => {
+  const { mk, world } = setup();
+  const a = mk('alice');
+  a.do({ t: 'char.create', name: 'Alia', race: 'elf' });
+  const p = world.online.get(a.id);
+  levelTo(p.ch, 10);
+  a.do({ t: 'stats.spend', alloc: { agi: 10 } });
+  assert.equal(a.last('state').me.alloc.agi, 10);
+  assert.equal(a.last('state').me.canChooseClass, true);
+  a.do({ t: 'class.choose', cls: 'duelist' });
+  assert.equal(a.last('state').me.title, 'Duelist Trainee');
+  levelTo(p.ch, 25);
+  a.do({ t: 'path.choose', path: 'bladedancer' });
+  assert.equal(a.last('state').me.title, 'Leafdancer');
+  a.do({ t: 'stats.reset' });
+  assert.equal(a.last('state').me.alloc.agi, 0);
 });
 
 test('combat: attacking until victory gives xp, gold and loot', () => {
-  const ch = C.createCharacter('Cor', 'orc', 'warden');
+  const ch = C.createCharacter('Cor', 'orc');
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0); // first monster: sludgepup
   assert.equal(b.monster.id, 'sludgepup');
   let guard = 0;
@@ -51,7 +174,7 @@ test('combat: attacking until victory gives xp, gold and loot', () => {
 });
 
 test('combat: taming a weakened creature adds a companion', () => {
-  const ch = C.createCharacter('Dax', 'human', 'stalker');
+  const ch = C.createCharacter('Dax', 'human');
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0);
   b.monster.hp = 1;
   Combat.act(ch, b, { type: 'tame' }, () => 0.1);
@@ -61,7 +184,7 @@ test('combat: taming a weakened creature adds a companion', () => {
 });
 
 test('zones are level gated', () => {
-  const ch = C.createCharacter('Eli', 'human', 'arcanist');
+  const ch = C.createCharacter('Eli', 'human');
   assert.throws(() => Combat.startBattle(ch, 'sunkenspire'), /level 8/);
 });
 
@@ -177,13 +300,14 @@ test('all eight races exist and each has a sprite', () => {
   assert.deepEqual(Object.keys(RACES), ['human', 'elf', 'dwarf', 'orc', 'dragonoid', 'fae', 'revenant', 'automaton']);
   for (const id of Object.keys(RACES)) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'client', 'sprites', 'races', `${id}.png`)), `${id} sprite`);
-    const ch = C.createCharacter('Tess', id, 'warden');
-    for (const v of Object.values(C.stats(ch))) assert.ok(v >= 1);
+    const ch = C.createCharacter('Tess', id);
+    for (const v of Object.values(C.stats(ch))) assert.ok(v > 0);
   }
 });
 
 test('saves with old v0.1 race ids still load', () => {
-  assert.equal(C.load(JSON.stringify({ race: 'grimhide' })).race, 'orc');
-  assert.equal(C.load(JSON.stringify({ race: 'cindrel' })).race, 'dragonoid');
-  assert.equal(C.load(JSON.stringify({ race: 'fae' })).race, 'fae');
+  const as = race => JSON.stringify({ ...C.createCharacter('Tess', 'human'), race });
+  assert.equal(C.load(as('grimhide')).race, 'orc');
+  assert.equal(C.load(as('cindrel')).race, 'dragonoid');
+  assert.equal(C.load(as('fae')).race, 'fae');
 });

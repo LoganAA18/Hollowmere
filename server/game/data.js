@@ -1,91 +1,172 @@
 // All game content lives here so it can be expanded without touching the engine.
 // Every name and description in this file is original to Hollowmere.
 
+// ---------------------------------------------------------------------------
+// TUNING: the numbers most likely to change while we balance the game.
+// ---------------------------------------------------------------------------
+const STAT_RULES = {
+  keys: ['str', 'agi', 'int', 'vit', 'spi', 'luk'],
+  names: { str: 'Strength', agi: 'Agility', int: 'Intellect', vit: 'Vitality', spi: 'Spirit', luk: 'Luck' },
+  start: 5,            // every stat starts here at level 1
+  pointsPerLevel: 5,   // points to spend on each level up (about 495 by Lv100)
+  cap: 150,            // most a stat can reach from its start + your own points
+  softCap: 100,        // past this total, each point counts for less...
+  softCapRate: 0.5,    // ...this much (0.5 = half)
+  maxDodge: 0.40,      // dodge chance never goes above this
+  maxCrit: 0.50,       // critical hit chance never goes above this
+};
+
+// Bonus stats for each promotion. They go on top of the cap.
+// stage 'class' bonuses follow your class's focus, 'path' bonuses your path's focus.
+const PROMOTIONS = [
+  { level: 10, bonus: 5, stage: 'class' },
+  { level: 25, bonus: 10, stage: 'path' },
+  { level: 50, bonus: 15, stage: 'path' },
+  { level: 75, bonus: 20, stage: 'path' },
+  { level: 100, bonus: 25, stage: 'path' },
+];
+const CLASS_LEVEL = 10;  // pick a class
+const PATH_LEVEL = 25;   // pick a path
+
+// What a lost fight costs. XP loss is a share of the XP needed for your next
+// level, and never takes you below the start of your current level.
+const DEFEAT = { goldLoss: 0.10, xpLoss: 0.05 };
+
+// Places where you can rest. You wake at the last one you used after losing a fight.
+const REST_SPOTS = {
+  reedhaven_inn: { name: 'the Wick & Willow Inn', town: 'Reedhaven' },
+};
+const DEFAULT_REST_SPOT = 'reedhaven_inn';
+
+// The item that refunds every spent stat point (one free reset comes with your path).
+const RESET_ITEM = 'unwinding';
+
+// ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
+// bonus = extra stat points on top of the starting 5 (6 points each, so races stay even).
+// ---------------------------------------------------------------------------
 const RACES = {
   human: {
     name: 'Human',
     blurb: 'River-town folk who settled the marsh. Adaptable and steady in all things.',
-    bonus: { hp: 4, str: 1, int: 1, agi: 1, def: 1 },
+    bonus: { str: 1, agi: 1, int: 1, vit: 1, spi: 1, luk: 1 },
+    perk: 'Quick learners: +10% XP from fights.', xpMult: 1.1,
   },
   elf: {
     name: 'Elf',
     blurb: 'Keen-eyed wanderers of the old groves. Light on their feet and quick of mind.',
-    bonus: { agi: 3, int: 1, hp: -2 },
+    bonus: { agi: 3, int: 2, spi: 1 },
   },
   dwarf: {
     name: 'Dwarf',
     blurb: 'Broad, bearded hill-smiths. Slow to move and slower to fall.',
-    bonus: { hp: 10, def: 3, agi: -1 },
+    bonus: { vit: 3, str: 2, luk: 1 },
   },
   orc: {
     name: 'Orc',
     blurb: 'Small, tusked and fierce. Orcs trust strength above all and hit hard.',
-    bonus: { str: 3, hp: 6, int: -1 },
+    bonus: { str: 4, vit: 2 },
   },
   dragonoid: {
     name: 'Dragonoid',
     blurb: 'Scaled folk with old fire in their blood. Hardy hides and heavy claws.',
-    bonus: { str: 2, def: 2, hp: 4, agi: -1 },
+    bonus: { str: 2, vit: 2, int: 2 },
   },
   fae: {
     name: 'Fae',
     blurb: 'Winged spirits of the reeds and lamplight. Fragile, but full of magic.',
-    bonus: { int: 3, mp: 6, agi: 1, hp: -4 },
+    bonus: { int: 2, spi: 2, luk: 2 },
   },
   revenant: {
     name: 'Revenant',
     blurb: 'The drowned dead who walked back out of the mere. They feel little pain.',
-    bonus: { def: 2, int: 2, mp: 4, hp: -2 },
+    bonus: { int: 3, spi: 2, vit: 1 },
   },
   automaton: {
     name: 'Automaton',
     blurb: 'Brass-and-oak walkers built by a forgotten guild. Sturdy as a city gate.',
-    bonus: { def: 4, hp: 8, agi: -2 },
+    bonus: { vit: 4, str: 1, int: 1 },
   },
 };
 
 // Race ids from v0.1, mapped to the closest current race so old saves still load.
 const LEGACY_RACES = { vael: 'human', thornkin: 'dwarf', cindrel: 'dragonoid', grimhide: 'orc' };
 
-// Each class starts at level 1 and evolves at level 10 into an advanced form.
+// Everyone starts as a Novice until they pick a class at level 10.
+const NOVICE = {
+  name: 'Novice',
+  skill: { id: 'steady', name: 'Steady Strike', mp: 3, power: 1.4, desc: 'A careful, heavier swing.' },
+  mods: { hp: 1, mp: 1 },
+};
+
+// Classes (picked at Lv10) and their two paths (picked at Lv25).
+// focus = how promotion bonus points are split between stats.
+// forms = titles at Lv 25, 50, 75, 100. raceForms swaps in a people's own names.
 const CLASSES = {
   warden: {
     name: 'Warden',
     blurb: 'Shield-bearer who holds the line and outlasts anything.',
-    base: { hp: 44, mp: 10, str: 6, int: 2, agi: 3, def: 7 },
-    growth: { hp: 9, mp: 1, str: 2, int: 0.5, agi: 1, def: 2 },
+    mods: { hp: 1.25, mp: 0.8 },
+    focus: { vit: 0.6, str: 0.4 },
     skill: { id: 'bulwark', name: 'Bulwark Strike', mp: 4, power: 1.3, guard: true,
       desc: 'A shield blow that also halves the next hit you take.' },
-    evolvesTo: { level: 10, name: 'Bastion' },
+    paths: {
+      guardian: { name: 'Guardian', blurb: 'An unbreakable wall for the party.', focus: { vit: 0.6, spi: 0.2, str: 0.2 },
+        forms: ['Bulwark', 'Bastion', 'Aegis', 'Last Wall'],
+        raceForms: { elf: ['Rootguard', 'Thornwall', 'Elderbark', 'Worldroot'], dwarf: ['Stoneguard', 'Granitewall', 'Mountainheart', 'Everstone'] } },
+      warbringer: { name: 'Warbringer', blurb: 'Heavy armor, heavier blows.', focus: { str: 0.5, vit: 0.5 },
+        forms: ['Ironclad', 'Warbringer', 'Siegebreaker', 'Earthsunder'],
+        raceForms: { elf: ['Silverthorn', 'Moonbreaker', 'Eclipse Knight', 'Moonfall'], dwarf: ['Hammerhand', 'Thunderforge', 'Stormanvil', 'Skyhammer'] } },
+    },
   },
   duelist: {
     name: 'Duelist',
     blurb: 'Twin-blade fighter who strikes fast and often.',
-    base: { hp: 34, mp: 12, str: 6, int: 3, agi: 7, def: 3 },
-    growth: { hp: 6, mp: 1.5, str: 2, int: 0.5, agi: 2, def: 1 },
+    mods: { hp: 1.05, mp: 0.9 },
+    focus: { agi: 0.6, str: 0.4 },
     skill: { id: 'flurry', name: 'Flurry', mp: 5, power: 0.75, hits: 3,
       desc: 'Three quick cuts in a single turn.' },
-    evolvesTo: { level: 10, name: 'Bladedancer' },
+    paths: {
+      bladedancer: { name: 'Bladedancer', blurb: 'Speed and many hits.', focus: { agi: 0.6, str: 0.3, luk: 0.1 },
+        forms: ['Whirlblade', 'Bladedancer', 'Stormblade', 'Edge Sovereign'],
+        raceForms: { elf: ['Leafdancer', 'Windsong', 'Galeblade', 'Thousand Leaves'], dwarf: ['Axespinner', 'Chainwhirl', 'Cinderstep', 'Starsteel Tempest'] } },
+      bloodreaver: { name: 'Bloodreaver', blurb: 'Bleeds and life-stealing strikes.', focus: { str: 0.6, agi: 0.3, vit: 0.1 },
+        forms: ['Cutthroat', 'Bloodreaver', 'Crimson Wraith', 'Sanguine Lord'],
+        raceForms: { elf: ['Nightshade', 'Thornreaver', 'Witherkin', 'Nightbloom'], dwarf: ['Berserker', 'Bloodbeard', 'Ragebear', 'Wrathborn'] } },
+    },
   },
   arcanist: {
     name: 'Arcanist',
     blurb: 'Scholar of the marsh-lights who bends them into fire and frost.',
-    base: { hp: 28, mp: 26, str: 2, int: 8, agi: 4, def: 2 },
-    growth: { hp: 5, mp: 3, str: 0.5, int: 2.5, agi: 1, def: 0.5 },
+    mods: { hp: 0.85, mp: 1.3 },
+    focus: { int: 0.7, spi: 0.3 },
     skill: { id: 'wisplance', name: 'Wisp Lance', mp: 6, power: 2.0, magic: true,
       desc: 'A spear of marsh-light that ignores armor.' },
-    evolvesTo: { level: 10, name: 'Lightbinder' },
+    paths: {
+      lightbinder: { name: 'Lightbinder', blurb: 'Raw spell damage.', focus: { int: 0.8, spi: 0.2 },
+        forms: ['Wispcaller', 'Lightbinder', 'Starweaver', 'Lumen Archon'],
+        raceForms: { elf: ['Moonwhisper', 'Frostmoon', 'Aurora Sage', 'Starborn Oracle'], dwarf: ['Runecarver', 'Gemcaller', 'Crystalseer', 'Deepcrown'] } },
+      mender: { name: 'Mender', blurb: 'Healing and protection.', focus: { spi: 0.6, int: 0.3, vit: 0.1 },
+        forms: ['Mender', 'Lifebinder', 'Dawnsinger', 'Everbloom'],
+        raceForms: { elf: ['Dewtender', 'Bloomweaver', 'Wellspring Chanter', 'Springheart'], dwarf: ['Brewmender', 'Hearthkeeper', 'Hearthsinger', 'Everhearth'] } },
+    },
   },
   stalker: {
     name: 'Stalker',
     blurb: 'Bow-hunter and beast-reader. Best at taming wild creatures.',
-    base: { hp: 32, mp: 14, str: 5, int: 4, agi: 6, def: 3 },
-    growth: { hp: 6, mp: 1.5, str: 1.5, int: 1, agi: 2, def: 1 },
+    mods: { hp: 1, mp: 1 },
+    focus: { agi: 0.4, str: 0.3, luk: 0.3 },
     skill: { id: 'pinshot', name: 'Pinning Shot', mp: 5, power: 1.5, tameBoost: true,
       desc: 'A precise arrow that makes the target easier to tame.' },
     tameBonus: 0.15,
-    evolvesTo: { level: 10, name: 'Beastcaller' },
+    paths: {
+      beastcaller: { name: 'Beastcaller', blurb: 'Stronger companions and taming.', focus: { luk: 0.4, spi: 0.3, agi: 0.3 },
+        forms: ['Trapper', 'Beastcaller', 'Wildlord', 'Wildheart'],
+        raceForms: { elf: ['Glade Tracker', 'Skycaller', 'Moonpack Ranger', 'Wildsoul'], dwarf: ['Cragtracker', 'Ramcaller', 'Burrowmaster', 'Mountainsoul'] } },
+      deadeye: { name: 'Deadeye', blurb: 'Long-range critical shots.', focus: { agi: 0.5, str: 0.3, luk: 0.2 },
+        forms: ['Sharpshot', 'Deadeye', 'Windpiercer', 'Starfall Archer'],
+        raceForms: { elf: ['Silverstring', 'Farsight', 'Galewing', 'Sunpiercer'], dwarf: ['Boltslinger', 'Brassight', 'Ballistar', 'Runeshot'] } },
+    },
   },
 };
 
@@ -106,6 +187,8 @@ const ITEMS = {
   wispwand: { name: 'Wisp Wand', type: 'weapon', stats: { int: 3 }, price: 45, desc: '+3 INT' },
   ironmace: { name: 'Bog Iron Mace', type: 'weapon', stats: { str: 4 }, price: 90, desc: '+4 STR' },
   hidevest: { name: 'Mudhide Vest', type: 'armor', stats: { def: 2, hp: 6 }, price: 35, desc: '+2 DEF, +6 HP' },
+  // special
+  unwinding: { name: 'Unwinding Draught', type: 'special', price: 300, desc: 'Returns every stat point you spent so you can place them again.' },
   ironmail: { name: 'Bog Iron Mail', type: 'armor', stats: { def: 4, hp: 12 }, price: 110, desc: '+4 DEF, +12 HP' },
 };
 
@@ -144,7 +227,7 @@ const ZONES = {
 };
 
 // The town NPC trader. Prices come from ITEMS; selling pays 40%.
-const SHOP = ['tonic', 'ether', 'lure', 'rustblade', 'reedbow', 'wispwand', 'hidevest'];
+const SHOP = ['tonic', 'ether', 'lure', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
 const SELL_RATE = 0.4;
 
 const TOWN = {
@@ -152,4 +235,6 @@ const TOWN = {
   blurb: 'A lamp-lit market town built on stilts above the fen.',
 };
 
-module.exports = { RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN };
+module.exports = {
+  STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE,
+  RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN };

@@ -37,7 +37,8 @@
     online: [], chat: { global: [], clan: [] }, unread: false,
     market: [], clans: [],
     tab: 'town', socialTab: 'chat', chatChannel: 'global', chatDraft: '',
-    createPick: { race: null, cls: null, name: '' },
+    createPick: { race: null, name: '' },
+    spend: {}, // stat points picked on the Hero page but not confirmed yet
     sheet: null,
   };
   function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -198,27 +199,21 @@
   // ---------- character creation ----------
   function createScreen() {
     const c = S.creation, pick = S.createPick;
-    const fmtBonus = b => Object.entries(b).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${k.toUpperCase()}`).join(', ');
+    const fmtBonus = b => Object.entries(b).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${(c.statNames && c.statNames[k]) || k.toUpperCase()}`).join(', ');
     const name = h('input', { value: pick.name, maxlength: 16, placeholder: 'Your name', autocapitalize: 'words',
       oninput: e => { pick.name = e.target.value; } });
-    const ready = pick.race && pick.cls;
+    const ready = pick.race;
     return h('div', { class: 'screen', style: 'padding-bottom:32px' },
       h('h1', { style: 'margin-top:20px' }, 'Who are you?'),
-      h('p', { class: 'muted' }, 'Pick a people and a path. Your path evolves at level 10.'),
+      h('p', { class: 'muted' }, `Pick your people. Everyone starts as a Novice and chooses a class at level ${c.classLevel || 10}.`),
       h('div', { class: 'section-title' }, 'People'),
       h('div', { class: 'race-grid' }, c.races.map(r => h('div', { class: 'card pick race', role: 'button', tabindex: 0, 'aria-pressed': pick.race === r.id,
         onclick: () => { pick.race = r.id; render(); } },
         h('div', { class: 'race-art' }, raceSprite(r.id)),
-        h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)))))),
-      h('div', { class: 'section-title' }, 'Path'),
-      c.classes.map(k => h('div', { class: 'card pick', role: 'button', tabindex: 0, 'aria-pressed': pick.cls === k.id,
-        onclick: () => { pick.cls = k.id; render(); } },
-        h('h3', null, k.name, h('span', { class: 'muted small' }, `  → ${k.evolves.name} at Lv ${k.evolves.level}`)),
-        h('p', { class: 'muted small' }, k.blurb),
-        h('span', { class: 'pill' }, `Skill: ${k.skill}`))),
+        h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)), r.perk ? h('p', { class: 'small' }, r.perk) : null)))),
       h('div', { class: 'section-title' }, 'Name'), name,
       h('button', { class: 'btn primary block', style: 'margin-top:16px', disabled: !ready,
-        onclick: () => send({ t: 'char.create', name: pick.name, race: pick.race, cls: pick.cls }) }, ready ? 'Begin' : 'Pick a people and a path'),
+        onclick: () => send({ t: 'char.create', name: pick.name, race: pick.race }) }, ready ? 'Begin' : 'Pick a people'),
       h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
   }
 
@@ -264,7 +259,7 @@
 
   function battleView() {
     const b = S.battle, m = S.me;
-    const skill = S.content.classes[m.cls].skill;
+    const skill = m.skill;
     const pet = m.pets.find(p => p.uid === m.activePet);
     const consumables = Object.entries(m.inventory).filter(([id]) => item(id).type === 'consumable');
     return h('div', null,
@@ -291,6 +286,7 @@
   function heroView() {
     const m = S.me, s = m.stats;
     const stat = (k, label) => h('div', { class: 'stat' }, h('b', null, s[k]), h('span', null, label));
+    const pct = v => `${Math.round(v * 100)}%`;
     const eq = slot => {
       const id = m.equipment[slot];
       return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('span', { class: 'muted small' }, slot === 'weapon' ? 'Weapon' : 'Armor'),
@@ -302,8 +298,14 @@
         h('div', null, h('h2', null, m.name),
           h('p', { class: 'muted' }, `Level ${m.level} ${raceName(m.race)} ${m.title}`), h('p', { class: 'muted small' }, `${m.wins} victories`))),
       bar('xp', m.xp, m.xpNext, 'XP to next level'),
-      h('div', { class: 'section-title' }, 'Stats'),
-      h('div', { class: 'stats' }, stat('str', 'Strength'), stat('int', 'Wits'), stat('agi', 'Agility'), stat('def', 'Defense'), stat('hp', 'Max HP'), stat('mp', 'Max MP')),
+      growthCards(),
+      h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
+      statAllocator(),
+      h('div', { class: 'section-title' }, 'In a fight'),
+      h('div', { class: 'stats' }, stat('hp', 'Max HP'), stat('mp', 'Max MP'), stat('atk', 'Attack'), stat('matk', 'Spell power'),
+        stat('def', 'Defense'), stat('mdef', 'Magic defense'), stat('spd', 'Speed'),
+        h('div', { class: 'stat' }, h('b', null, pct(s.dodge)), h('span', null, 'Dodge')),
+        h('div', { class: 'stat' }, h('b', null, pct(s.crit)), h('span', null, 'Critical'))),
       h('div', { class: 'section-title' }, 'Equipped'),
       h('div', { class: 'list' }, eq('weapon'), eq('armor')),
       h('div', { class: 'section-title' }, `Companions (${m.pets.length}/6)`),
@@ -314,6 +316,57 @@
           h('button', { class: 'btn sm', onclick: () => { S.sheet = { pet: p.uid }; render(); } }, 'More')))))
         : h('p', { class: 'muted small' }, 'Weaken a creature in a fight, then choose Tame. Lower HP means a better chance.'),
       h('button', { class: 'btn block', style: 'margin-top:24px', onclick: logout }, 'Sign out'));
+  }
+
+  // ---------- growth: stat points, class, path ----------
+  const pendingTotal = () => Object.values(S.spend).reduce((a, b) => a + b, 0);
+  function statAllocator() {
+    const m = S.me, R = S.content.rules.stats;
+    const left = m.points - pendingTotal();
+    const rows = R.keys.map(k => {
+      const add = S.spend[k] || 0;
+      const own = R.start + (m.alloc[k] || 0) + add;
+      const atCap = own >= R.cap;
+      return h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${R.names[k]}  ${m.stats[k] + add}`, add ? h('span', { class: 'gold' }, `  (+${add})`) : null),
+          h('span', { class: 'muted small' }, `${STAT_HELP[k]} · your points ${own}/${R.cap}${m.stats[k] + add > R.softCap ? ' · past soft cap' : ''}`)),
+        m.points ? h('div', { class: 'actions' },
+          h('button', { class: 'btn sm', disabled: !add, 'aria-label': `Remove a point from ${R.names[k]}`, onclick: () => { S.spend[k] = add - 1; if (!S.spend[k]) delete S.spend[k]; render(); } }, '−'),
+          h('button', { class: 'btn sm', disabled: left <= 0 || atCap, 'aria-label': `Add a point to ${R.names[k]}`, onclick: () => { S.spend[k] = add + 1; render(); } }, '+')) : null);
+    });
+    const spent = R.keys.some(k => m.alloc[k]);
+    const hasDraught = (m.inventory[S.content.rules.resetItem] || 0) > 0;
+    return h('div', null,
+      h('div', { class: 'list' }, rows),
+      pendingTotal() ? h('div', { class: 'btnrow', style: 'margin-top:8px' },
+        h('button', { class: 'btn', onclick: () => { S.spend = {}; render(); } }, 'Undo'),
+        h('button', { class: 'btn primary', onclick: () => { send({ t: 'stats.spend', alloc: S.spend }); S.spend = {}; } }, `Confirm ${pendingTotal()} points`)) : null,
+      spent ? h('p', { class: 'muted small', style: 'margin-top:8px' },
+        m.freeReset ? 'You have one free stat reset. ' : hasDraught ? '' : `Reset all points with an ${item(S.content.rules.resetItem).name} from the trader. `,
+        (m.freeReset || hasDraught) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'stats.reset' }) }, m.freeReset ? 'Use free reset' : 'Drink to reset') : null) : null);
+  }
+  const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, defense', spi: 'healing, magic defense, mana', luk: 'drops, taming, crits' };
+  const focusText = f => Object.entries(f).sort((a, b) => b[1] - a[1]).map(([k]) => S.content.rules.stats.names[k]).join(', ');
+  function growthCards() {
+    const m = S.me;
+    if (m.canChooseClass) return h('div', null,
+      h('div', { class: 'section-title' }, 'Choose your class'),
+      h('p', { class: 'muted small' }, 'This is for good. Each class gives bonus stats now and at every promotion.'),
+      S.content.classes.map(k => h('div', { class: 'card' },
+        h('h3', null, k.name), h('p', { class: 'muted small' }, k.blurb),
+        h('p', { class: 'small' }, `Bonus stats go to: ${focusText(k.focus)} · Skill: ${k.skill.name}`),
+        h('button', { class: 'btn sm primary', onclick: () => send({ t: 'class.choose', cls: k.id }) }, `Become a ${k.name}`))));
+    if (m.canChoosePath) {
+      const k = S.content.classes.find(c => c.id === m.cls);
+      return h('div', null,
+        h('div', { class: 'section-title' }, 'Choose your path'),
+        h('p', { class: 'muted small' }, 'Your path decides your looks and titles at 25, 50, 75 and 100. You also get one free stat reset.'),
+        k.paths.map(pt => h('div', { class: 'card' },
+          h('h3', null, pt.name), h('p', { class: 'muted small' }, pt.blurb),
+          h('p', { class: 'small' }, `${(pt.raceForms[m.race] || pt.forms).join(' → ')} · Bonus stats: ${focusText(pt.focus)}`),
+          h('button', { class: 'btn sm primary', onclick: () => send({ t: 'path.choose', path: pt.id }) }, `Walk the ${pt.name} path`))));
+    }
+    return null;
   }
 
   // ---------- bag ----------

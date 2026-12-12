@@ -1,6 +1,7 @@
-const { RACES, LEGACY_RACES, CLASSES, ITEMS } = require('./data');
+const D = require('./data');
+const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, STAT_RULES: R, PROMOTIONS } = D;
 
-const STAT_KEYS = ['hp', 'mp', 'str', 'int', 'agi', 'def'];
+const STAT_KEYS = R.keys;
 const MAX_INVENTORY = 40;
 const MAX_PETS = 6;
 
@@ -13,44 +14,113 @@ function validName(name) {
   return typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{2,15}$/.test(name);
 }
 
-function createCharacter(name, raceId, classId) {
+const zeroStats = () => Object.fromEntries(STAT_KEYS.map(k => [k, 0]));
+
+// Everyone starts as a Novice. Class is picked at Lv10, path at Lv25.
+function createCharacter(name, raceId) {
   if (!validName(name)) throw new GameError('Names are 3 to 16 letters, numbers or underscores, starting with a letter.');
   if (!RACES[raceId]) throw new GameError('Unknown race.');
-  if (!CLASSES[classId]) throw new GameError('Unknown class.');
   const ch = {
-    name, race: raceId, cls: classId,
+    name, race: raceId, cls: null, path: null,
     level: 1, xp: 0, gold: 25,
     hp: 0, mp: 0,
+    alloc: zeroStats(), points: 0, freeReset: false,
     inventory: { tonic: 3 },
     equipment: { weapon: null, armor: null },
     pets: [], activePet: null,
-    zone: null,
+    zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
   };
-  const s = stats(ch);
-  ch.hp = s.hp; ch.mp = s.mp;
+  rest(ch);
   return ch;
 }
 
-// Full computed stats: class base + growth per level + race bonus + gear.
-function stats(ch) {
-  const c = CLASSES[ch.cls];
-  const r = RACES[ch.race];
-  const out = {};
-  for (const k of STAT_KEYS) {
-    out[k] = c.base[k] + c.growth[k] * (ch.level - 1) + (r.bonus[k] || 0);
+// Splits `amount` points across stats by weight, as whole numbers.
+function split(amount, focus) {
+  const out = zeroStats();
+  const entries = Object.entries(focus);
+  let given = 0;
+  const rema = entries.map(([k, w]) => { const exact = amount * w; out[k] += Math.floor(exact); given += Math.floor(exact); return [k, exact - Math.floor(exact)]; });
+  rema.sort((a, b) => b[1] - a[1]);
+  for (let i = 0; given < amount; i++, given++) out[rema[i % rema.length][0]] += 1;
+  return out;
+}
+
+// Bonus stats from every promotion this character has earned so far.
+function promotionBonus(ch) {
+  const out = zeroStats();
+  const cls = ch.cls && CLASSES[ch.cls];
+  const path = cls && ch.path && cls.paths[ch.path];
+  for (const p of PROMOTIONS) {
+    if (ch.level < p.level) continue;
+    const focus = p.stage === 'class' ? cls && cls.focus : path && path.focus;
+    if (!focus) continue;
+    const b = split(p.bonus, focus);
+    for (const k of STAT_KEYS) out[k] += b[k];
   }
+  return out;
+}
+
+// Points past the soft cap count for less.
+function effective(v) {
+  return v <= R.softCap ? v : R.softCap + (v - R.softCap) * R.softCapRate;
+}
+
+// The six stats as shown to the player (before the soft cap), with where they came from.
+function baseStats(ch) {
+  const race = RACES[ch.race].bonus;
+  const promo = promotionBonus(ch);
+  const out = {};
+  for (const k of STAT_KEYS) out[k] = R.start + (ch.alloc[k] || 0) + (race[k] || 0) + promo[k];
   for (const slot of ['weapon', 'armor']) {
     const id = ch.equipment[slot];
-    if (id && ITEMS[id]) for (const [k, v] of Object.entries(ITEMS[id].stats)) out[k] += v;
+    if (id && ITEMS[id]) for (const [k, v] of Object.entries(ITEMS[id].stats)) if (k in out) out[k] += v;
   }
-  for (const k of STAT_KEYS) out[k] = Math.max(1, Math.floor(out[k]));
+  return out;
+}
+
+// Full computed stats: the six stats plus everything fights use.
+function stats(ch) {
+  const base = baseStats(ch);
+  const e = Object.fromEntries(STAT_KEYS.map(k => [k, effective(base[k])]));
+  const mods = ch.cls ? CLASSES[ch.cls].mods : NOVICE.mods;
+  const L = ch.level;
+  const gear = { hp: 0, mp: 0, def: 0 };
+  for (const slot of ['weapon', 'armor']) {
+    const id = ch.equipment[slot];
+    if (id && ITEMS[id]) for (const [k, v] of Object.entries(ITEMS[id].stats)) if (k in gear) gear[k] += v;
+  }
+  const out = {
+    ...base,
+    hp: (20 + 4 * L + 4 * e.vit) * mods.hp + gear.hp,
+    mp: (5 + L + 2 * e.int + 2 * e.spi) * mods.mp + gear.mp,
+    atk: e.str + 0.5 * L,                    // weapon damage
+    matk: 1.1 * e.int + 0.5 * L,             // spell damage
+    def: 0.5 * e.vit + 0.3 * L + gear.def,   // cuts weapon damage taken
+    mdef: 0.6 * e.spi + 0.3 * L,             // cuts spell damage taken
+    spd: e.agi + 0.2 * L,                    // turn order and fleeing
+  };
+  for (const k of ['hp', 'mp', 'atk', 'matk', 'def', 'mdef', 'spd']) out[k] = Math.max(1, Math.floor(out[k]));
+  // chances are 0..1
+  out.dodge = Math.min(R.maxDodge, 0.002 * e.agi + 0.0005 * e.luk);
+  out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk);
+  out.dropMult = 1 + 0.004 * e.luk;
+  out.tameBonus = 0.001 * e.luk;
   return out;
 }
 
 function title(ch) {
-  const c = CLASSES[ch.cls];
-  return ch.level >= c.evolvesTo.level ? c.evolvesTo.name : c.name;
+  const cls = ch.cls && CLASSES[ch.cls];
+  if (!cls) return NOVICE.name;
+  const path = ch.path && cls.paths[ch.path];
+  if (!path) return `${cls.name} Trainee`;
+  const forms = (path.raceForms && path.raceForms[ch.race]) || path.forms;
+  const tier = PROMOTIONS.filter(p => p.stage === 'path' && ch.level >= p.level).length;
+  return forms[Math.max(0, tier - 1)];
+}
+
+function skill(ch) {
+  return ch.cls ? CLASSES[ch.cls].skill : NOVICE.skill;
 }
 
 // Adds XP and handles level-ups. Returns a list of messages.
@@ -61,12 +131,69 @@ function gainXp(ch, amount) {
     ch.xp -= xpForLevel(ch.level);
     const before = title(ch);
     ch.level += 1;
-    const s = stats(ch);
-    ch.hp = s.hp; ch.mp = s.mp;
-    log.push(`You reached level ${ch.level}!`);
+    ch.points += R.pointsPerLevel;
+    rest(ch);
+    log.push(`You reached level ${ch.level}! +${R.pointsPerLevel} stat points.`);
     if (title(ch) !== before) log.push(`Your path deepens: you are now a ${title(ch)}.`);
+    if (ch.level === D.CLASS_LEVEL && !ch.cls) log.push('You can now choose a class on your Hero page.');
+    if (ch.level === D.PATH_LEVEL && ch.cls && !ch.path) log.push('You can now choose your path on your Hero page.');
   }
   return log;
+}
+
+// Lose some XP toward the next level, never dropping below the start of this level.
+function loseXp(ch, share) {
+  const lost = Math.min(ch.xp, Math.floor(xpForLevel(ch.level) * share));
+  ch.xp -= lost;
+  return lost;
+}
+
+// alloc = { str: 2, vit: 3, ... } points to add now.
+function spendPoints(ch, alloc) {
+  if (!alloc || typeof alloc !== 'object') throw new GameError('Pick some stats.');
+  let total = 0;
+  for (const [k, v] of Object.entries(alloc)) {
+    if (!STAT_KEYS.includes(k)) throw new GameError('Unknown stat.');
+    if (!Number.isInteger(v) || v < 0) throw new GameError('Bad amount.');
+    if (R.start + (ch.alloc[k] || 0) + v > R.cap) throw new GameError(`${R.names[k]} can only reach ${R.cap} from your own points.`);
+    total += v;
+  }
+  if (total === 0) throw new GameError('Pick some stats.');
+  if (total > ch.points) throw new GameError(`You only have ${ch.points} points.`);
+  for (const [k, v] of Object.entries(alloc)) ch.alloc[k] = (ch.alloc[k] || 0) + v;
+  ch.points -= total;
+  clampVitals(ch);
+}
+
+// Refund every spent point. Uses the free reset first, otherwise a reset item.
+function resetPoints(ch) {
+  const spent = STAT_KEYS.reduce((a, k) => a + (ch.alloc[k] || 0), 0);
+  if (spent === 0) throw new GameError("You haven't spent any points yet.");
+  let used;
+  if (ch.freeReset) { ch.freeReset = false; used = 'free'; }
+  else { removeItem(ch, D.RESET_ITEM, 1); used = 'item'; }
+  ch.alloc = zeroStats();
+  ch.points += spent;
+  clampVitals(ch);
+  return used;
+}
+
+function chooseClass(ch, clsId) {
+  if (ch.cls) throw new GameError('You already have a class.');
+  if (ch.level < D.CLASS_LEVEL) throw new GameError(`Classes open up at level ${D.CLASS_LEVEL}.`);
+  if (!CLASSES[clsId]) throw new GameError('Unknown class.');
+  ch.cls = clsId;
+  rest(ch);
+}
+
+function choosePath(ch, pathId) {
+  if (!ch.cls) throw new GameError('Choose a class first.');
+  if (ch.path) throw new GameError('You already walk a path.');
+  if (ch.level < D.PATH_LEVEL) throw new GameError(`Paths open up at level ${D.PATH_LEVEL}.`);
+  if (!CLASSES[ch.cls].paths[pathId]) throw new GameError('Unknown path.');
+  ch.path = pathId;
+  ch.freeReset = true; // one free stat reset to fit the new path
+  rest(ch);
 }
 
 function addItem(ch, id, qty = 1) {
@@ -114,10 +241,20 @@ function rest(ch) {
   ch.hp = s.hp; ch.mp = s.mp;
 }
 
-// Loads a saved character, moving any v0.1 race id onto the current race list.
+// Loads a saved character and upgrades older saves to the current rules.
 function load(json) {
-  const ch = JSON.parse(json);
+  const ch = typeof json === 'string' ? JSON.parse(json) : json;
   if (!RACES[ch.race]) ch.race = LEGACY_RACES[ch.race] || 'human';
+  if (!ch.alloc) {
+    // v0.1 saves: keep their class, hand back every level's points to spend.
+    ch.alloc = zeroStats();
+    ch.points = R.pointsPerLevel * (ch.level - 1);
+    ch.freeReset = false;
+  }
+  if (ch.cls && !CLASSES[ch.cls]) ch.cls = null;
+  if (ch.path === undefined) ch.path = null;
+  if (!ch.restSpot || !D.REST_SPOTS[ch.restSpot]) ch.restSpot = D.DEFAULT_REST_SPOT;
+  clampVitals(ch);
   return ch;
 }
 
@@ -127,18 +264,26 @@ function publicView(ch) {
 }
 
 function selfView(ch) {
+  const cls = ch.cls && CLASSES[ch.cls];
   return {
     ...ch,
     title: title(ch),
     stats: stats(ch),
     xpNext: xpForLevel(ch.level),
+    skill: skill(ch),
+    className: cls ? cls.name : null,
+    pathName: cls && ch.path ? cls.paths[ch.path].name : null,
+    canChooseClass: !ch.cls && ch.level >= D.CLASS_LEVEL,
+    canChoosePath: !!ch.cls && !ch.path && ch.level >= D.PATH_LEVEL,
+    restSpotName: D.REST_SPOTS[ch.restSpot].name,
   };
 }
 
 class GameError extends Error {}
 
 module.exports = {
-  createCharacter, stats, title, gainXp, xpForLevel, addItem, removeItem,
-  equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
-  GameError, MAX_PETS,
+  createCharacter, stats, baseStats, effective, promotionBonus, title, skill, gainXp, loseXp, xpForLevel,
+  spendPoints, resetPoints, chooseClass, choosePath,
+  addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
+  GameError, MAX_PETS, STAT_KEYS,
 };
