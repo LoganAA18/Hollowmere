@@ -196,7 +196,7 @@ function tickEffects(ch, b, u) {
 // opts: power, magic, element, critBonus, sureCrit, ignoreDef, skill (true when from a skill), extraMult
 // Returns damage dealt (0 on a miss or dodge).
 function strike(ch, b, attacker, target, opts, rng) {
-  const { power = 1, magic = false, element = null, critBonus = 0, sureCrit = false, ignoreDef = false, skill = false, extraMult = 1 } = opts;
+  const { power = 1, magic = false, element = null, critBonus = 0, sureCrit = false, ignoreDef = false, skill = false, extraMult = 1, pen: skillPen = 0 } = opts;
   const a = unitStats(ch, attacker), t = unitStats(ch, target);
   if (hasEffect(attacker, 'daze') && rng() < 0.3) { b.log.push(`${label(attacker)} ${verb(attacker, 'swing', 'swings')} wildly and ${verb(attacker, 'miss', 'misses')}!`); return 0; }
   if (rng() < t.dodge) {
@@ -204,7 +204,11 @@ function strike(ch, b, attacker, target, opts, rng) {
     return 0;
   }
   let dmg;
-  if (D.ARMOR.enabled) dmg = C.armorHit((magic ? a.matk : a.atk) * power, magic ? t.mdef : ignoreDef ? 0 : t.def, rng);
+  if (D.ARMOR.enabled) {
+    const pen = skillPen + (attacker.kind === 'player' ? C.classPen(ch.cls) : attacker.kind === 'pet' ? D.ARMOR.petPen : 0);
+    const tough = target.kind === 'player' ? C.classTough(ch.cls) : (target.st && target.st.tough) || 0;
+    dmg = C.armorHit((magic ? a.matk : a.atk) * power, magic ? t.mdef : ignoreDef ? 0 : t.def, rng, pen, tough);
+  }
   else {
     dmg = damage(magic ? a.matk : a.atk, magic || ignoreDef ? 0 : t.def, power, rng);
     if (magic) dmg = Math.max(1, Math.round(dmg - t.mdef * 0.5));
@@ -475,7 +479,7 @@ function useSkill(ch, b, self, sk, pick, rng) {
       let total = 0;
       for (let i = 0; i < perTargetHits && t.hp > 0; i++) {
         total += strike(ch, b, self, t, { power: sk.power, magic: !!sk.magic, element: sk.element, critBonus: sk.critBonus || 0,
-          sureCrit: !!sk.sureCrit, ignoreDef: !!sk.ignoreDef, skill: true, extraMult: mult }, rng);
+          sureCrit: !!sk.sureCrit, ignoreDef: !!sk.ignoreDef, skill: true, extraMult: mult, pen: C.skillPen(sk) }, rng);
       }
       dealt += total;
       if (total > 0) {

@@ -24,14 +24,21 @@ const STAT_RULES = {
 //   hit Power (attack x skill multiplier) above Defense: damage = Power - Defense
 //   Power at or below Defense: a graze for `graze` of Power, so nobody is immune
 // Values are [at Lv 10, at Lv 100], straight line in between (and below).
+// Penetration (pen) ignores a share of the target's Defense; Toughness cancels pen:
+//   effective Defense = Defense x (1 - clamp(pen - toughness, 0, maxPen))
+//   pen = class pen + skill pen (+ gear later). Multi-hit skills get perHitPen for
+//   every hit after the first (up to multiHitMax), so many small cuts aren't wasted on armor.
 const ARMOR = {
   enabled: false,
   graze: 0.10,
-  novice:   { armor: [2, 2],   ward: [2, 2] },
-  warden:   { armor: [20, 80], ward: [8, 30] },   // heavy
-  duelist:  { armor: [12, 47], ward: [5, 20] },   // medium
-  stalker:  { armor: [8, 33],  ward: [6, 25] },   // light
-  arcanist: { armor: [4, 14],  ward: [20, 70] },  // cloth, strongest ward
+  maxPen: 0.6,
+  perHitPen: 0.10, multiHitMax: 0.40,
+  petPen: 0.30,
+  novice:   { armor: [2, 2],   ward: [2, 2],   pen: 0,    tough: 0 },
+  warden:   { armor: [20, 80], ward: [8, 30],  pen: 0,    tough: 0.15 },  // heavy
+  duelist:  { armor: [12, 47], ward: [5, 20],  pen: 0.10, tough: 0.05 },  // medium
+  stalker:  { armor: [8, 33],  ward: [6, 25],  pen: 0.10, tough: 0 },     // light
+  arcanist: { armor: [4, 14],  ward: [20, 70], pen: 0,    tough: 0 },     // cloth, strongest ward
 };
 
 // Bonus stats for each promotion. They go on top of the cap.

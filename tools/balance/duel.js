@@ -71,12 +71,12 @@ const heal = (f, amt) => { f.hp = Math.min(f.st.hp, f.hp + Math.max(0, Math.roun
 
 // One hit, same formula as the real engine.
 function strike(a, t, o, rng) {
-  const { power = 1, magic = false, critBonus = 0, sureCrit = false, ignoreDef = false, skill = false, extra = 1, atkOverride } = o;
+  const { power = 1, magic = false, critBonus = 0, sureCrit = false, ignoreDef = false, skill = false, extra = 1, atkOverride, pen = 0 } = o;
   if (has(a, 'daze') && rng() < 0.3) return 0;
   if (rng() < stat(t, 'dodge')) return 0;
   const atk = atkOverride ?? (magic ? a.st.matk : a.st.atk);
   let dmg;
-  if (D.ARMOR.enabled) dmg = C.armorHit(atk * power, magic ? stat(t, 'mdef') : ignoreDef ? 0 : stat(t, 'def'), rng);
+  if (D.ARMOR.enabled) dmg = C.armorHit(atk * power, magic ? stat(t, 'mdef') : ignoreDef ? 0 : stat(t, 'def'), rng, pen, C.classTough(t.cls));
   else {
     dmg = Math.max(1, Math.round((atk * power - (magic || ignoreDef ? 0 : stat(t, 'def') * 0.5)) * (0.85 + rng() * 0.3)));
     if (magic) dmg = Math.max(1, Math.round(dmg - stat(t, 'mdef') * 0.5));
@@ -130,7 +130,7 @@ function useSkill(a, t, id, rng) {
     if (sk.markedBonus && has(t, 'mark')) m *= 1 + sk.markedBonus;
     const hits = sk.target === 'chain' ? 1 : sk.target === 'randomFoes' ? (sk.distinct ? 1 : sk.hits) : sk.hits || 1;
     let total = 0;
-    for (let i = 0; i < hits && t.hp > 0; i++) total += strike(a, t, { power: sk.power, magic: !!sk.magic, critBonus: sk.critBonus || 0, sureCrit: !!sk.sureCrit, ignoreDef: !!sk.ignoreDef, skill: true, extra: m }, rng);
+    for (let i = 0; i < hits && t.hp > 0; i++) total += strike(a, t, { power: sk.power, magic: !!sk.magic, critBonus: sk.critBonus || 0, sureCrit: !!sk.sureCrit, ignoreDef: !!sk.ignoreDef, skill: true, extra: m, pen: C.skillPen(sk) + C.classPen(a.cls) }, rng);
     dealt += total;
     if (total > 0) {
       for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) if (rng() < (e.chance ?? 1)) addEffect(t, e, a);
@@ -147,7 +147,7 @@ function useSkill(a, t, id, rng) {
 }
 
 function petHit(a, t, power, rng) {
-  const d = strike(a, t, { power, atkOverride: petAtk(a) }, rng);
+  const d = strike(a, t, { power, atkOverride: petAtk(a), pen: D.ARMOR.petPen }, rng);
   if (d && has(a, 'bond')) heal(a, Math.round(d * 0.3));
 }
 
@@ -215,7 +215,7 @@ function duel(A, B, seed) {
       if (f.hp <= 0 || o.hp <= 0) break;
       if (canAct) {
         const id = choose(f, o);
-        if (id) useSkill(f, o, id, rng); else strike(f, o, {}, rng);
+        if (id) useSkill(f, o, id, rng); else strike(f, o, { pen: C.classPen(f.cls) }, rng);
         if (f.pet) petHit(f, o, 1, rng);
         if (f.spirit > 0) { strike(f, o, { atkOverride: f.st.atk * 0.7 + f.st.matk * 0.3 }, rng); f.spirit--; }
       }

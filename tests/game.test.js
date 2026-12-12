@@ -497,3 +497,17 @@ test('balance simulator runs and every Lv 50 focused setup beats a standard prac
     assert.ok(S.fight('human', cls, p, 50, 'standard', 7).won, p);
   }
 });
+
+test('armor penetration lowers the defense a hit has to beat', () => {
+  const C = require('../server/game/character');
+  const D = require('../server/game/data');
+  const rng = () => 0.5; // no spread
+  assert.strictEqual(C.armorHit(100, 60, rng), 40);            // power - defense
+  assert.strictEqual(C.armorHit(50, 60, rng), 5);              // graze: 10% of power
+  assert.strictEqual(C.armorHit(100, 60, rng, 0.5), 70);       // half the defense ignored
+  assert.strictEqual(C.armorHit(100, 60, rng, 0.5, 0.5), 40);  // toughness cancels pen
+  assert.strictEqual(C.armorHit(100, 100, rng, 2), Math.round(100 - 100 * (1 - D.ARMOR.maxPen))); // pen is capped
+  assert.strictEqual(C.skillPen({ hits: 3 }), 0.2);
+  assert.strictEqual(C.skillPen({ hits: 9 }), D.ARMOR.multiHitMax);
+  assert.strictEqual(C.skillPen({ pierce: 0.25, hits: 5 }), 0.25);
+});

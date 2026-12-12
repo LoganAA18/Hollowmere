@@ -305,12 +305,23 @@ function selfView(ch) {
 class GameError extends Error {}
 
 // Damage of one hit under the class-armor rule (see ARMOR in data.js).
-function armorHit(power, def, rng) {
+function armorHit(power, def, rng, pen = 0, tough = 0) {
+  def *= 1 - Math.min(D.ARMOR.maxPen, Math.max(0, pen - tough));
   const base = power > def ? power - def : power * D.ARMOR.graze;
   return Math.max(1, Math.round(base * (0.85 + rng() * 0.3)));
 }
 
-module.exports = { armorHit,
+// Penetration a skill adds: its own `pierce`, or a bonus per extra hit.
+function skillPen(sk) {
+  if (!sk) return 0;
+  if (sk.pierce != null) return sk.pierce;
+  const hits = sk.hits || 1;
+  return Math.min(D.ARMOR.multiHitMax, D.ARMOR.perHitPen * (hits - 1));
+}
+const classPen = cls => (D.ARMOR[cls || 'novice'] || D.ARMOR.novice).pen;
+const classTough = cls => (D.ARMOR[cls || 'novice'] || D.ARMOR.novice).tough;
+
+module.exports = { armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
