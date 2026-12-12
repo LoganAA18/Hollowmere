@@ -19,7 +19,7 @@ const STAT_RULES = {
   maxCrit: 0.50,       // critical hit chance never goes above this
 };
 
-// Class armor (TRIAL, off until Logan approves). When on:
+// Class armor (on since 2026-12-12). Rules:
 //   Defense = class armor + half Vitality, Ward = class ward + 0.6 Spirit
 //   hit Power (attack x skill multiplier) above Defense: damage = Power - Defense
 //   Power at or below Defense: a graze for `graze` of Power, so nobody is immune
@@ -29,7 +29,7 @@ const STAT_RULES = {
 //   pen = class pen + skill pen (+ gear later). Multi-hit skills get perHitPen for
 //   every hit after the first (up to multiHitMax), so many small cuts aren't wasted on armor.
 const ARMOR = {
-  enabled: false,
+  enabled: true,   // Logan turned it on 2026-12-12
   graze: 0.10,
   maxPen: 0.6,
   perHitPen: 0.10, multiHitMax: 0.40,

@@ -10,7 +10,7 @@ const D = require(path.join(G, 'data'));
 const C = require(path.join(G, 'character'));
 const S = require('./sim');
 
-if (process.env.ARMOR === '1') D.ARMOR.enabled = true;
+if (process.env.ARMOR === '0') D.ARMOR.enabled = false; // ARMOR=0 compares against the old rule
 // TRIM=1 tries a Deadeye trim: Heartseeker power 3.0 -> 2.0 (HS=), Eagle Eye gives crit focus only
 if (process.env.TRIM === '1') {
   D.SKILLS.heartseeker = { ...D.SKILLS.heartseeker, power: Number(process.env.HS || 2.0) };
