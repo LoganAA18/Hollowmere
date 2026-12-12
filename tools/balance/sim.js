@@ -69,7 +69,7 @@ function chooseAction(ch, b) {
   for (const id of C.skills(ch)) {
     const sk = D.SKILLS[id];
     const cost = C.mpCost(ch, id);
-    if (cost > ch.mp || (sk.once && b.used.includes(id))) continue;
+    if (cost > ch.mp || (sk.once && b.used.includes(id)) || D.skillBlock(id, b.round, b.readyAt || {})) continue;
     const atk = sk.magic ? s.matk : s.atk;
     let v = 0;
     if (sk.power) {
@@ -96,15 +96,18 @@ function chooseAction(ch, b) {
     for (const e of [sk.self, ...(sk.selfs || [])].filter(Boolean)) {
       if (has(self, e.id) && e.id !== 'guard') continue;
       const off = { fury: 1.0, inspired: 0.7, focus: 0.6, empower: 0.5, surecrit: 0.5, overclock: 0.6, lifesteal: hpFrac < 0.8 ? 0.8 : 0.4, bond: pet ? 0.6 : 0 }[e.id];
+      const offBase = e.id === 'bond' && pet ? Combat.unitStats(ch, pet).atk : atk;
       const def = { harden: 0.5, ward: 0.6, evade: 0.5, guard: 0.3, regen: 0.4, snare: 0.4 }[e.id];
       const emergency = { unbreakable: 1, lifeward: 1 }[e.id];
-      if (off) v += atk * off * (foesHp > atk * 3 ? 1 : 0.2);
+      if (off) v += offBase * off * (foesHp > atk * 3 ? 1 : 0.2);
       if (def) v += atk * def * (hpFrac < 0.8 ? 1 : 0.3);
       if (emergency) v += hpFrac < 0.35 ? atk * 2.5 : 0;
     }
-    if (sk.summon) v += atk * 1.6;
-    if (sk.petStrikes && pet) v += atk * 0.6 * sk.petStrikes;
-    if (sk.petAll && pet) v += atk * 0.5 * live.length;
+    // companion and spirit skills are worth what the beast hits for, not what you hit for
+    const petAtk = pet ? Combat.unitStats(ch, pet).atk : 0;
+    if (sk.summon) v += Math.max(atk, C.spiritAtk(s, ch.level)) * 0.8 * sk.summon.turns;
+    if (sk.petStrikes && pet) v += petAtk * 0.9 * sk.petStrikes;
+    if (sk.petAll && pet) v += petAtk * 0.8 * sk.petAll * live.length;
     if (sk.cleanse) v += self.effects.filter(e => D.EFFECTS[e.id].bad).length * atk * 0.4;
     // keep some MP in reserve for heals
     v -= cost * (ch.mp - cost < s.mp * 0.2 ? 1.2 : 0.4);

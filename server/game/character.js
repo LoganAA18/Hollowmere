@@ -321,7 +321,13 @@ function skillPen(sk) {
 const classPen = cls => (D.ARMOR[cls || 'novice'] || D.ARMOR.novice).pen;
 const classTough = cls => (D.ARMOR[cls || 'novice'] || D.ARMOR.novice).tough;
 
-module.exports = { armorHit, skillPen, classPen, classTough,
+// Attack of a summoned spirit beast (stats = your computed stats).
+function spiritAtk(p, level) {
+  const e = k => effective(p[k]);
+  return 0.3 * p.atk + 0.6 * e('luk') + 0.5 * e('spi') + 0.4 * level;
+}
+
+module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,

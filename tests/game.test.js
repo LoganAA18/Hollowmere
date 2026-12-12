@@ -511,3 +511,21 @@ test('armor penetration lowers the defense a hit has to beat', () => {
   assert.strictEqual(C.skillPen({ hits: 9 }), D.ARMOR.multiHitMax);
   assert.strictEqual(C.skillPen({ pierce: 0.25, hits: 5 }), 0.25);
 });
+
+test('skills have cooldowns and big hitters unlock on round 3', () => {
+  const D = require('../server/game/data');
+  const ch = require('../tools/balance/sim').makeChar('human', 'stalker', 'deadeye', 100);
+  const b = practice(ch, 'challenge');
+  // round 1: Heartseeker is a big hitter
+  assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'heartseeker' }, () => 0.5), /from round 3/);
+  Combat.act(ch, b, { type: 'skill', skill: 'pinshot' }, () => 0.5);        // cd 1
+  assert.ok(!b.over && b.turn);
+  assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'pinshot' }, () => 0.5), /ready in 1 turn/);
+  Combat.act(ch, b, { type: 'attack' }, () => 0.5);
+  assert.ok(!b.over && b.turn, 'the challenge foe should still be standing on round 3');
+  assert.equal(b.round, 3);
+  Combat.act(ch, b, { type: 'skill', skill: 'heartseeker' }, () => 0.5);    // now allowed
+  assert.equal(b.readyAt.heartseeker, 3 + D.SKILLS.heartseeker.cd + 1);
+  // every skill has a cooldown number
+  for (const sk of Object.values(D.SKILLS)) assert.equal(typeof sk.cd, 'number', sk.name);
+});

@@ -13,7 +13,7 @@ const KINDS = {
   // boss hits get harder as levels rise, because players gain skills and promotion stats
   // a tougher boss to see which setups have room to spare
   challenge:{ hp: 3.5, str: L => 1.8 + 1.1 * (L / 100), def: 1.3, agi: 1, boss: true },
-  boss:     { hp: 3.0, str: L => 1.4 + 0.9 * (L / 100), def: 1.2, agi: 0.9, boss: true },
+  boss:     { hp: 3.0, str: L => 1.4 + 0.3 * (L / 100), def: 1.2, agi: 0.9, boss: true },
 };
 
 function refMonster(level, kind = 'standard', i = 0) {

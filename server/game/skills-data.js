@@ -164,4 +164,29 @@ const NOVICE_KIT = [['steady', 1], ['patchup', 5]];
 const classKit = (race, cls) => (CLASS_KITS[race] && CLASS_KITS[race][cls]) || CLASS_KITS.human[cls] || [];
 const pathKit = (race, path) => (PATH_KITS[race] && PATH_KITS[race][path]) || PATH_KITS.human[path] || [];
 
-module.exports = { EFFECTS, SKILLS, RACE_KITS, SIGNATURE_LEVEL, CLASS_KITS, PATH_KITS, NOVICE_KIT, classKit, pathKit };
+// ---------- cooldowns ----------
+// cd = how many of your turns you wait before using the skill again (0 = every turn).
+// A skill can set its own cd; otherwise it gets the default for its slot.
+const COOLDOWN_BY_SLOT = {
+  'novice-1': 0, 'novice-5': 2, race: 3,
+  'class-10': 1, 'class-14': 2, 'class-18': 2, 'class-22': 3,
+  'path-25': 2, 'path-50': 3, 'path-75': 4, 'path-100': 4,
+};
+// Big hitters can't be used before this round, so nobody gets deleted on turn one.
+const BIG_HITTER_ROUND = 3;
+const BIG_HITTERS = ['aimedshot', 'heartseeker', 'sunder', 'lumennova', 'thousandcuts', 'sanguinefeast'];
+for (const [id, sk] of Object.entries(SKILLS)) {
+  if (sk.cd == null) sk.cd = COOLDOWN_BY_SLOT[sk.slot] ?? 2;
+  if (sk.fromRound == null && BIG_HITTERS.includes(id)) sk.fromRound = BIG_HITTER_ROUND;
+}
+// Why a skill can't be used this round (or null if it can). readyAt = { skillId: first round it's usable again }
+function skillBlock(id, round, readyAt = {}) {
+  const sk = SKILLS[id];
+  if (round < (sk.fromRound || 1)) return `${sk.name} can be used from round ${sk.fromRound}.`;
+  if (round < (readyAt[id] || 0)) { const n = readyAt[id] - round; return `${sk.name} is ready in ${n} turn${n > 1 ? 's' : ''}.`; }
+  return null;
+}
+// Call after using a skill in `round`.
+function startCooldown(id, round, readyAt) { const cd = SKILLS[id].cd || 0; if (cd > 0) readyAt[id] = round + cd + 1; }
+
+module.exports = { COOLDOWN_BY_SLOT, BIG_HITTER_ROUND, BIG_HITTERS, skillBlock, startCooldown, EFFECTS, SKILLS, RACE_KITS, SIGNATURE_LEVEL, CLASS_KITS, PATH_KITS, NOVICE_KIT, classKit, pathKit };

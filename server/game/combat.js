@@ -73,6 +73,7 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
     tameBonus: {},       // per foe key
     defeated: [],        // rewards of foes beaten
     used: [],            // once-per-fight skills already used
+    readyAt: {},         // skill cooldowns: first round each skill can be used again
     undyingUsed: false,
     over: false, result: null,
     log: [foes.length === 1
@@ -100,12 +101,13 @@ function unitStats(ch, u) {
     s = { atk: p.atk, matk: p.matk, def: p.def, mdef: p.mdef, spd: p.spd, dodge: p.dodge, crit: p.crit, maxHp: p.hp };
   } else if (u.kind === 'pet' || u.kind === 'spirit') {
     const p = C.stats(ch);
-    if (u.kind === 'spirit') s = { atk: p.atk * 0.7 + p.matk * 0.3, matk: p.matk, def: p.def, mdef: p.mdef, spd: p.spd, dodge: 0, crit: 0.1, maxHp: 1 };
+    // The spirit beast is wild magic: it grows with your Luck and Spirit like a companion does.
+    if (u.kind === 'spirit') s = { atk: C.spiritAtk(p, ch.level), matk: p.matk, def: p.def, mdef: p.mdef, spd: p.spd, dodge: 0, crit: 0.1, maxHp: 1 };
     else {
       // Companions grow with you: their own strength plus your Luck and Spirit (your bond with beasts).
       const m = MONSTERS[u.id];
       const e = k => C.effective(p[k]);
-      const atk = m.str * 0.6 + 0.6 * e('luk') + 0.3 * e('spi') + 0.4 * ch.level;
+      const atk = m.str * 0.6 + 0.8 * e('luk') + 0.5 * e('spi') + 0.6 * ch.level;
       s = { atk, matk: atk, def: m.def, mdef: m.def, spd: m.agi + 0.6 * ch.level, dodge: 0, crit: 0.05 + 0.001 * e('luk'), maxHp: 1 };
     }
   } else {
@@ -205,7 +207,7 @@ function strike(ch, b, attacker, target, opts, rng) {
   }
   let dmg;
   if (D.ARMOR.enabled) {
-    const pen = skillPen + (attacker.kind === 'player' ? C.classPen(ch.cls) : attacker.kind === 'pet' ? D.ARMOR.petPen : 0);
+    const pen = skillPen + (attacker.kind === 'player' ? C.classPen(ch.cls) : attacker.kind === 'pet' || attacker.kind === 'spirit' ? D.ARMOR.petPen : 0);
     const tough = target.kind === 'player' ? C.classTough(ch.cls) : (target.st && target.st.tough) || 0;
     dmg = C.armorHit((magic ? a.matk : a.atk) * power, magic ? t.mdef : ignoreDef ? 0 : t.def, rng, pen, tough);
   }
@@ -360,11 +362,14 @@ function act(ch, b, action, rng = Math.random) {
       if (!C.skills(ch).includes(id)) throw new C.GameError("You don't know that skill yet.");
       const sk = SKILLS[id];
       if (sk.once && b.used.includes(id)) throw new C.GameError(`${sk.name} can only be used once per fight.`);
+      const blocked = D.skillBlock(id, b.round, b.readyAt || (b.readyAt = {}));
+      if (blocked) throw new C.GameError(blocked);
       const cost = C.mpCost(ch, id);
       if (ch.mp < cost) throw new C.GameError('Not enough MP.');
       const free = kit(ch).twist.freeSkill && rng() < kit(ch).twist.freeSkill;
       if (!free) ch.mp -= cost;
       if (sk.once) b.used.push(id);
+      D.startCooldown(id, b.round, b.readyAt);
       b.log.push(`You use ${sk.name}!${free ? ' (Whimsy: no MP spent)' : ''}`);
       useSkill(ch, b, self, sk, pick, rng);
       break;
@@ -561,6 +566,7 @@ function view(ch, b) {
     yourTurn: !!b.turn,
     me: { effects: fx(self), resolve: self.resolve, combo: self.combo, charge: self.charge },
     used: b.used,
+    readyAt: b.readyAt || {},
     pet: b.allies.find(u => u.kind === 'pet') ? { name: b.allies.find(u => u.kind === 'pet').name } : null,
     spirit: b.allies.find(u => u.kind === 'spirit' && u.turnsLeft > 0) ? true : false,
     foes: b.foes.map(f => ({ key: f.key, name: f.name, level: f.level, hp: f.hp, maxHp: f.maxHp, boss: f.boss, effects: fx(f) })),

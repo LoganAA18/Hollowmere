@@ -30,7 +30,7 @@ function fighter(race, cls, p, build) {
   const ch = S.makeChar(race, cls, p, LEVEL, build);
   const st = C.stats(ch);
   return { ch, st, race, cls, path: p, build, kit: D.RACE_KITS[race], hp: st.hp, mp: st.mp,
-    effects: [], resolve: 0, combo: 0, charge: 0, used: [], undying: false, spirit: 0,
+    effects: [], readyAt: {}, resolve: 0, combo: 0, charge: 0, used: [], undying: false, spirit: 0,
     pet: cls === 'stalker' ? D.MONSTERS.reedskulk : null };
 }
 
@@ -104,13 +104,14 @@ function strike(a, t, o, rng) {
   return dmg;
 }
 
-function petAtk(f) { const e = k => C.effective(f.st[k]); return f.pet.str * 0.6 + 0.6 * e('luk') + 0.3 * e('spi') + 0.4 * LEVEL; }
+function petAtk(f) { const e = k => C.effective(f.st[k]); return f.pet.str * 0.6 + 0.8 * e('luk') + 0.5 * e('spi') + 0.6 * LEVEL; } // same as combat.js
 
 function useSkill(a, t, id, rng) {
   const sk = D.SKILLS[id];
   const cost = C.mpCost(a.ch, id);
   if (!(a.kit.twist.freeSkill && rng() < a.kit.twist.freeSkill)) a.mp -= cost;
   if (sk.once) a.used.push(id);
+  D.startCooldown(id, ROUND, a.readyAt);
   if (sk.hpCost) a.hp = Math.max(1, a.hp - Math.round(a.st.hp * sk.hpCost));
   if (sk.cleanse) { let n = sk.cleanse; a.effects = a.effects.filter(e => !(BAD(e.id) && n-- > 0)); }
   if (sk.heal) heal(a, Math.round(a.st.hp * sk.heal.pct + C.effective(a.st.spi) * sk.heal.spi));
@@ -158,7 +159,7 @@ function choose(a, t) {
   for (const id of C.skills(a.ch)) {
     const sk = D.SKILLS[id];
     const cost = C.mpCost(a.ch, id);
-    if (cost > a.mp || (sk.once && a.used.includes(id))) continue;
+    if (cost > a.mp || (sk.once && a.used.includes(id)) || D.skillBlock(id, ROUND, a.readyAt)) continue;
     const atk = sk.magic ? a.st.matk : a.st.atk;
     let v = 0;
     if (sk.power) {
@@ -217,7 +218,7 @@ function duel(A, B, seed) {
         const id = choose(f, o);
         if (id) useSkill(f, o, id, rng); else strike(f, o, { pen: C.classPen(f.cls) }, rng);
         if (f.pet) petHit(f, o, 1, rng);
-        if (f.spirit > 0) { strike(f, o, { atkOverride: f.st.atk * 0.7 + f.st.matk * 0.3 }, rng); f.spirit--; }
+        if (f.spirit > 0) { strike(f, o, { atkOverride: C.spiritAtk(f.st, LEVEL), pen: D.ARMOR.petPen }, rng); f.spirit--; }
       }
       if (o.hp <= 0 || f.hp <= 0) break;
     }

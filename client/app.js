@@ -299,10 +299,21 @@
   }
   function skillsSheet(close) {
     const m = S.me;
+    const b = S.battle, round = b.round || 1, readyAt = b.readyAt || {};
+    // why a skill can't be pressed right now (short label for the button), or ''
+    const wait = sk => {
+      if (sk.once && b.used.includes(sk.id)) return 'Used';
+      if (round < (sk.fromRound || 1)) return `Round ${sk.fromRound}`;
+      if (round < (readyAt[sk.id] || 0)) return `${readyAt[sk.id] - round} turn${readyAt[sk.id] - round > 1 ? 's' : ''}`;
+      if (m.mp < sk.mp) return 'No MP';
+      return '';
+    };
+    const cdText = sk => sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown';
     return h('div', null, h('h2', null, 'Skills'), h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' },
-      h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, sk.desc)),
-      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: m.mp < sk.mp || (sk.once && S.battle.used.includes(sk.id)),
-        onclick: () => { act({ type: 'skill', skill: sk.id, target: S.target }); close(); } }, 'Use'))))));
+      h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`),
+        h('span', { class: 'muted small' }, `${sk.desc} (${cdText(sk)}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`)),
+      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: !!wait(sk),
+        onclick: () => { act({ type: 'skill', skill: sk.id, target: S.target }); close(); } }, wait(sk) || 'Use'))))));
   }
   function act(action) { send({ t: 'fight.act', action }); }
 
