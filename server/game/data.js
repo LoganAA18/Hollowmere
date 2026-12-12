@@ -12,7 +12,10 @@ const STAT_RULES = {
   cap: 150,            // most a stat can reach from its start + your own points
   softCap: 100,        // past this total, each point counts for less...
   softCapRate: 0.5,    // ...this much (0.5 = half)
-  maxDodge: 0.40,      // dodge chance never goes above this
+  maxDodge: 0.40,      // dodge chance never goes above this (room for gear and abilities later)
+  dodgePerAgi: 0.0004, // dodge from stats is kept very low until equipment exists
+  dodgePerLuk: 0.0001,
+  statDodgeMax: 0.08,  // most dodge your stats alone can give (8%)
   maxCrit: 0.50,       // critical hit chance never goes above this
 };
 
