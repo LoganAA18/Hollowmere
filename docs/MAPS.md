@@ -173,3 +173,17 @@ widths, overhanging grass and layered shorelines, then cuts it into tiles
 layers are kept but hidden: show them in the editor to change roads, then run the
 painter again. Water cells are written to the **Collision** layer so they still
 block walking.
+
+## Composed maps (build scripts)
+
+Bigger maps are blocked out by small scripts in `tools/maps/` (helpers in
+`tools/maps/maplib.js`), then painted:
+
+    node tools/maps/build_port_varrow.js
+    python3 tools/art/paint_ground.py client/maps/port_varrow.json
+
+Doors can carry extra properties: `shop` (which shop's stock to open, for
+example `weapons`, `alchemy`, `bazaar`), `hall` (which clan hall) and
+`target` (the map an `exit` leads to). The game uses them once travel between
+maps and per-shop stock are built. Preview any map at
+`/play/?map=../maps/port_varrow.json`.
