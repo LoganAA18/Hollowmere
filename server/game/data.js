@@ -42,53 +42,8 @@ const DEFAULT_REST_SPOT = 'reedhaven_inn';
 const RESET_ITEM = 'unwinding';
 
 
-// ---------------------------------------------------------------------------
-// COMBAT: status effects and skills.
-// ---------------------------------------------------------------------------
-// Status effects. turns = how many of the target's turns it lasts.
-const EFFECTS = {
-  poison: { name: 'Poisoned', bad: true, desc: 'Loses 6% of max HP each turn.' },
-  bleed:  { name: 'Bleeding', bad: true, desc: 'Takes damage each turn based on who cut it.' },
-  stun:   { name: 'Stunned',  bad: true, desc: 'Skips its next turn.' },
-  slow:   { name: 'Slowed',   bad: true, desc: 'Acts later in the turn order.' },
-  guard:  { name: 'Guarded',  desc: 'The next hit taken is halved.' },
-  harden: { name: 'Hardened', desc: 'Defense up by half.' },
-  evade:  { name: 'Evasive',  desc: 'Much harder to hit.' },
-  regen:  { name: 'Mending',  desc: 'Heals a little each turn.' },
-};
-
-// Skills. target: 'foe' (one), 'allFoes', or 'self'.
-// power = damage multiplier, magic = uses Spell power and ignores armor,
-// heal = { pct of max HP, spi = per point of Spirit }, effect = status it can cause.
-const SKILLS = {
-  // Novice
-  steady:    { name: 'Steady Strike', mp: 3, target: 'foe', power: 1.4, desc: 'A careful, heavier swing.' },
-  patchup:   { name: 'Patch Up', mp: 4, target: 'self', heal: { pct: 0.2, spi: 1 }, desc: 'Bind your wounds: heal about a fifth of your HP.' },
-  // Warden
-  bulwark:   { name: 'Bulwark Strike', mp: 4, target: 'foe', power: 1.3, self: { id: 'guard', turns: 2 }, desc: 'A shield blow that also halves the next hit you take.' },
-  shieldbash:{ name: 'Shield Bash', mp: 6, target: 'foe', power: 1.0, effect: { id: 'stun', turns: 1, chance: 0.6 }, desc: 'Often stuns the target for a turn.' },
-  ironhide:  { name: 'Iron Hide', mp: 5, target: 'self', self: { id: 'harden', turns: 3 }, desc: 'Defense up by half for 3 turns.' },
-  fortify:   { name: 'Fortify', mp: 8, target: 'self', heal: { pct: 0.15, spi: 1 }, self: { id: 'regen', turns: 3, pct: 0.06 }, desc: 'Guardian. Heal now and keep mending for 3 turns.' },
-  cleave:    { name: 'Cleave', mp: 8, target: 'allFoes', power: 0.9, desc: 'Warbringer. One wide swing hits every foe.' },
-  // Duelist
-  flurry:    { name: 'Flurry', mp: 5, target: 'foe', power: 0.75, hits: 3, desc: 'Three quick cuts in a single turn.' },
-  rend:      { name: 'Rend', mp: 5, target: 'foe', power: 0.9, effect: { id: 'bleed', turns: 3, chance: 1 }, desc: 'A deep cut that bleeds for 3 turns.' },
-  quickstep: { name: 'Quickstep', mp: 4, target: 'self', self: { id: 'evade', turns: 2 }, desc: 'Much harder to hit for 2 turns.' },
-  whirlwind: { name: 'Whirlwind', mp: 9, target: 'allFoes', power: 0.8, hits: 2, desc: 'Bladedancer. Spin through every foe, twice.' },
-  drain:     { name: 'Blood Drain', mp: 8, target: 'foe', power: 1.4, drain: 0.5, desc: 'Bloodreaver. Heal for half the damage dealt.' },
-  // Arcanist
-  wisplance: { name: 'Wisp Lance', mp: 6, target: 'foe', power: 2.0, magic: true, desc: 'A spear of marsh-light that ignores armor.' },
-  frostbind: { name: 'Frostbind', mp: 6, target: 'foe', power: 1.2, magic: true, effect: { id: 'slow', turns: 3, chance: 1 }, desc: 'Chilling light that slows the target.' },
-  mend:      { name: 'Mend', mp: 7, target: 'self', heal: { pct: 0.25, spi: 2 }, desc: 'Heal yourself. Stronger with Spirit.' },
-  starfall:  { name: 'Starfall', mp: 12, target: 'allFoes', power: 1.3, magic: true, desc: 'Lightbinder. Falling lights strike every foe.' },
-  renew:     { name: 'Renew', mp: 9, target: 'self', heal: { pct: 0.2, spi: 2 }, self: { id: 'regen', turns: 4, pct: 0.08 }, desc: 'Mender. A big heal that keeps mending for 4 turns.' },
-  // Stalker
-  pinshot:   { name: 'Pinning Shot', mp: 5, target: 'foe', power: 1.5, tameBoost: 0.15, desc: 'A precise arrow that makes the target easier to tame.' },
-  venomshot: { name: 'Venom Arrow', mp: 5, target: 'foe', power: 1.0, effect: { id: 'poison', turns: 4, chance: 1 }, desc: 'Poisons the target for 4 turns.' },
-  volley:    { name: 'Volley', mp: 8, target: 'allFoes', power: 0.75, desc: 'Rain arrows on every foe.' },
-  packcall:  { name: 'Call the Pack', mp: 7, target: 'foe', petStrikes: 2, desc: 'Beastcaller. Your companion strikes twice right now.' },
-  aimedshot: { name: 'Aimed Shot', mp: 9, target: 'foe', power: 2.4, critBonus: 0.3, desc: 'Deadeye. A slow, deadly shot with a high critical chance.' },
-};
+// Skills, effects and race kits live in skills-data.js.
+const SK = require('./skills-data');
 
 // ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
@@ -99,7 +54,6 @@ const RACES = {
     name: 'Human',
     blurb: 'River-town folk who settled the marsh. Adaptable and steady in all things.',
     bonus: { str: 1, agi: 1, int: 1, vit: 1, spi: 1, luk: 1 },
-    perk: 'Quick learners: +10% XP from fights.', xpMult: 1.1,
   },
   elf: {
     name: 'Elf',
@@ -144,7 +98,6 @@ const LEGACY_RACES = { vael: 'human', thornkin: 'dwarf', cindrel: 'dragonoid', g
 // Everyone starts as a Novice until they pick a class at level 10.
 const NOVICE = {
   name: 'Novice',
-  skills: [['steady', 1], ['patchup', 5]],
   mods: { hp: 1, mp: 1 },
 };
 
@@ -157,12 +110,11 @@ const CLASSES = {
     blurb: 'Shield-bearer who holds the line and outlasts anything.',
     mods: { hp: 1.25, mp: 0.8 },
     focus: { vit: 0.6, str: 0.4 },
-    skills: [['bulwark', 10], ['shieldbash', 14], ['ironhide', 18]],
     paths: {
-      guardian: { name: 'Guardian', blurb: 'An unbreakable wall for the party.', focus: { vit: 0.6, spi: 0.2, str: 0.2 }, skills: [['fortify', 25]],
+      guardian: { name: 'Guardian', blurb: 'An unbreakable wall for the party.', focus: { vit: 0.6, spi: 0.2, str: 0.2 },
         forms: ['Bulwark', 'Bastion', 'Aegis', 'Last Wall'],
         raceForms: { elf: ['Rootguard', 'Thornwall', 'Elderbark', 'Worldroot'], dwarf: ['Stoneguard', 'Granitewall', 'Mountainheart', 'Everstone'] } },
-      warbringer: { name: 'Warbringer', blurb: 'Heavy armor, heavier blows.', focus: { str: 0.5, vit: 0.5 }, skills: [['cleave', 25]],
+      warbringer: { name: 'Warbringer', blurb: 'Heavy armor, heavier blows.', focus: { str: 0.5, vit: 0.5 },
         forms: ['Ironclad', 'Warbringer', 'Siegebreaker', 'Earthsunder'],
         raceForms: { elf: ['Silverthorn', 'Moonbreaker', 'Eclipse Knight', 'Moonfall'], dwarf: ['Hammerhand', 'Thunderforge', 'Stormanvil', 'Skyhammer'] } },
     },
@@ -172,12 +124,11 @@ const CLASSES = {
     blurb: 'Twin-blade fighter who strikes fast and often.',
     mods: { hp: 1.05, mp: 0.9 },
     focus: { agi: 0.6, str: 0.4 },
-    skills: [['flurry', 10], ['rend', 14], ['quickstep', 18]],
     paths: {
-      bladedancer: { name: 'Bladedancer', blurb: 'Speed and many hits.', focus: { agi: 0.6, str: 0.3, luk: 0.1 }, skills: [['whirlwind', 25]],
+      bladedancer: { name: 'Bladedancer', blurb: 'Speed and many hits.', focus: { agi: 0.6, str: 0.3, luk: 0.1 },
         forms: ['Whirlblade', 'Bladedancer', 'Stormblade', 'Edge Sovereign'],
         raceForms: { elf: ['Leafdancer', 'Windsong', 'Galeblade', 'Thousand Leaves'], dwarf: ['Axespinner', 'Chainwhirl', 'Cinderstep', 'Starsteel Tempest'] } },
-      bloodreaver: { name: 'Bloodreaver', blurb: 'Bleeds and life-stealing strikes.', focus: { str: 0.6, agi: 0.3, vit: 0.1 }, skills: [['drain', 25]],
+      bloodreaver: { name: 'Bloodreaver', blurb: 'Bleeds and life-stealing strikes.', focus: { str: 0.6, agi: 0.3, vit: 0.1 },
         forms: ['Cutthroat', 'Bloodreaver', 'Crimson Wraith', 'Sanguine Lord'],
         raceForms: { elf: ['Nightshade', 'Thornreaver', 'Witherkin', 'Nightbloom'], dwarf: ['Berserker', 'Bloodbeard', 'Ragebear', 'Wrathborn'] } },
     },
@@ -185,14 +136,13 @@ const CLASSES = {
   arcanist: {
     name: 'Arcanist',
     blurb: 'Scholar of the marsh-lights who bends them into fire and frost.',
-    mods: { hp: 0.85, mp: 1.3 },
+    mods: { hp: 0.85, mp: 1.15 },
     focus: { int: 0.7, spi: 0.3 },
-    skills: [['wisplance', 10], ['frostbind', 14], ['mend', 18]],
     paths: {
-      lightbinder: { name: 'Lightbinder', blurb: 'Raw spell damage.', focus: { int: 0.8, spi: 0.2 }, skills: [['starfall', 25]],
+      lightbinder: { name: 'Lightbinder', blurb: 'Raw spell damage.', focus: { int: 0.8, spi: 0.2 },
         forms: ['Wispcaller', 'Lightbinder', 'Starweaver', 'Lumen Archon'],
         raceForms: { elf: ['Moonwhisper', 'Frostmoon', 'Aurora Sage', 'Starborn Oracle'], dwarf: ['Runecarver', 'Gemcaller', 'Crystalseer', 'Deepcrown'] } },
-      mender: { name: 'Mender', blurb: 'Healing and protection.', focus: { spi: 0.6, int: 0.3, vit: 0.1 }, skills: [['renew', 25]],
+      mender: { name: 'Mender', blurb: 'Healing and protection.', focus: { spi: 0.6, int: 0.3, vit: 0.1 },
         forms: ['Mender', 'Lifebinder', 'Dawnsinger', 'Everbloom'],
         raceForms: { elf: ['Dewtender', 'Bloomweaver', 'Wellspring Chanter', 'Springheart'], dwarf: ['Brewmender', 'Hearthkeeper', 'Hearthsinger', 'Everhearth'] } },
     },
@@ -202,13 +152,12 @@ const CLASSES = {
     blurb: 'Bow-hunter and beast-reader. Best at taming wild creatures.',
     mods: { hp: 1, mp: 1 },
     focus: { agi: 0.4, str: 0.3, luk: 0.3 },
-    skills: [['pinshot', 10], ['venomshot', 14], ['volley', 18]],
     tameBonus: 0.15,
     paths: {
-      beastcaller: { name: 'Beastcaller', blurb: 'Stronger companions and taming.', focus: { luk: 0.4, spi: 0.3, agi: 0.3 }, skills: [['packcall', 25]],
+      beastcaller: { name: 'Beastcaller', blurb: 'Stronger companions and taming.', focus: { luk: 0.4, spi: 0.3, agi: 0.3 },
         forms: ['Trapper', 'Beastcaller', 'Wildlord', 'Wildheart'],
         raceForms: { elf: ['Glade Tracker', 'Skycaller', 'Moonpack Ranger', 'Wildsoul'], dwarf: ['Cragtracker', 'Ramcaller', 'Burrowmaster', 'Mountainsoul'] } },
-      deadeye: { name: 'Deadeye', blurb: 'Long-range critical shots.', focus: { agi: 0.5, str: 0.3, luk: 0.2 }, skills: [['aimedshot', 25]],
+      deadeye: { name: 'Deadeye', blurb: 'Long-range critical shots.', focus: { agi: 0.5, str: 0.3, luk: 0.2 },
         forms: ['Sharpshot', 'Deadeye', 'Windpiercer', 'Starfall Archer'],
         raceForms: { elf: ['Silverstring', 'Farsight', 'Galewing', 'Sunpiercer'], dwarf: ['Boltslinger', 'Brassight', 'Ballistar', 'Runeshot'] } },
     },
@@ -284,5 +233,5 @@ const TOWN = {
 };
 
 module.exports = {
-  STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, EFFECTS, SKILLS,
+  STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
   RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN };

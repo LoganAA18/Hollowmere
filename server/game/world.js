@@ -1,6 +1,6 @@
 // The game world: holds online players, handles every client message, and
 // persists characters. Network-agnostic so it can be tested directly.
-const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS } = require('./data');
+const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS } = require('./data');
 const C = require('./character');
 const Combat = require('./combat');
 
@@ -59,7 +59,7 @@ class World {
 
   creationContent() {
     return {
-      races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name, blurb: r.blurb, bonus: r.bonus, perk: r.perk || null })),
+      races: Object.entries(RACES).map(([id, r]) => { const k = RACE_KITS[id]; return { id, name: r.name, blurb: r.blurb, bonus: r.bonus, signature: SKILLS[k.signature].name, signatureDesc: SKILLS[k.signature].desc, passive: k.passiveText, twist: k.twistText }; }),
       statNames: STAT_RULES.names,
       classLevel: CLASS_LEVEL,
     };
@@ -74,8 +74,8 @@ class World {
       shop: SHOP,
       sellRate: SELL_RATE,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
-      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, skills: c.skills.map(([sid, level]) => ({ id: sid, level, name: SKILLS[sid].name })), focus: c.focus,
-        paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, skills: (pt.skills || []).map(([sid, level]) => ({ id: sid, level, name: SKILLS[sid].name })), forms: pt.forms, raceForms: pt.raceForms || {} })) })),
+      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, focus: c.focus,
+        paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, forms: pt.forms, raceForms: pt.raceForms || {} })) })),
       effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
@@ -279,7 +279,7 @@ const HANDLERS = {
     if (!p.battle || p.battle.over) throw new C.GameError("You're not in a fight.");
     Combat.act(p.ch, p.battle, action, this.rng);
     if (p.battle.over && p.battle.result === 'victory') {
-      for (const id of new Set(p.battle.defeated)) if (MONSTERS[id].boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[id].name}!`);
+      for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
     }
   },
   'fight.leave'(p) {

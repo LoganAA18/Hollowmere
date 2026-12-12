@@ -90,10 +90,11 @@ function stats(ch) {
     const id = ch.equipment[slot];
     if (id && ITEMS[id]) for (const [k, v] of Object.entries(ITEMS[id].stats)) if (k in gear) gear[k] += v;
   }
+  const passive = D.RACE_KITS[ch.race].passive;
   const out = {
     ...base,
-    hp: (20 + 4 * L + 4 * e.vit) * mods.hp + gear.hp,
-    mp: (5 + L + 2 * e.int + 2 * e.spi) * mods.mp + gear.mp,
+    hp: (20 + 4 * L + 4 * e.vit) * mods.hp * (passive.hpMult || 1) + gear.hp,
+    mp: (10 + 2 * L + 2 * e.int + 2 * e.spi) * mods.mp + gear.mp,
     atk: e.str + 0.5 * L,                    // weapon damage
     matk: 1.1 * e.int + 0.5 * L,             // spell damage
     def: 0.5 * e.vit + 0.3 * L + gear.def,   // cuts weapon damage taken
@@ -102,10 +103,10 @@ function stats(ch) {
   };
   for (const k of ['hp', 'mp', 'atk', 'matk', 'def', 'mdef', 'spd']) out[k] = Math.max(1, Math.floor(out[k]));
   // chances are 0..1
-  out.dodge = Math.min(R.maxDodge, 0.002 * e.agi + 0.0005 * e.luk);
+  out.dodge = Math.min(R.maxDodge, 0.002 * e.agi + 0.0005 * e.luk + (passive.dodge || 0));
   out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk);
   out.dropMult = 1 + 0.004 * e.luk;
-  out.tameBonus = 0.001 * e.luk;
+  out.tameBonus = 0.001 * e.luk + (passive.tame || 0);
   return out;
 }
 
@@ -119,23 +120,17 @@ function title(ch) {
   return forms[Math.max(0, tier - 1)];
 }
 
-// Every skill this character knows right now: Novice skills, then class, then path.
-function skills(ch) {
-  const lists = [NOVICE.skills];
-  const cls = ch.cls && CLASSES[ch.cls];
-  if (cls) lists.push(cls.skills);
-  if (cls && ch.path) lists.push(cls.paths[ch.path].skills || []);
-  return lists.flat().filter(([, lv]) => ch.level >= lv).map(([id]) => id);
+// Every skill on this character's track, with the level it unlocks:
+// Novice skills, race signature, then their race's class and path kits.
+function skillTrack(ch) {
+  const list = [...D.NOVICE_KIT, [D.RACE_KITS[ch.race].signature, D.SIGNATURE_LEVEL]];
+  if (ch.cls) list.push(...D.classKit(ch.race, ch.cls));
+  if (ch.cls && ch.path) list.push(...D.pathKit(ch.race, ch.path));
+  return list;
 }
-
-// Skills you'll learn later on your current track (for the Hero page).
-function upcomingSkills(ch) {
-  const lists = [NOVICE.skills];
-  const cls = ch.cls && CLASSES[ch.cls];
-  if (cls) lists.push(cls.skills);
-  if (cls && ch.path) lists.push(cls.paths[ch.path].skills || []);
-  return lists.flat().filter(([, lv]) => ch.level < lv).map(([id, level]) => ({ id, level }));
-}
+function mpCost(ch, id) { return Math.max(1, Math.round(SKILLS[id].mp * (D.RACE_KITS[ch.race].twist.mpMult || 1))); }
+function skills(ch) { return skillTrack(ch).filter(([, lv]) => ch.level >= lv).map(([id]) => id); }
+function upcomingSkills(ch) { return skillTrack(ch).filter(([, lv]) => ch.level < lv).map(([id, level]) => ({ id, level })); }
 
 // Adds XP and handles level-ups. Returns a list of messages.
 function gainXp(ch, amount) {
@@ -286,10 +281,14 @@ function selfView(ch) {
     title: title(ch),
     stats: stats(ch),
     xpNext: xpForLevel(ch.level),
-    skills: skills(ch).map(id => ({ id, ...SKILLS[id] })),
+    skills: skills(ch).map(id => ({ id, ...SKILLS[id], mp: mpCost(ch, id) })),
     upcomingSkills: upcomingSkills(ch).map(u => ({ ...u, name: SKILLS[u.id].name })),
     className: cls ? cls.name : null,
     pathName: cls && ch.path ? cls.paths[ch.path].name : null,
+    race: ch.race,
+    raceKit: { signature: D.RACE_KITS[ch.race].signature, passive: D.RACE_KITS[ch.race].passiveText, twist: D.RACE_KITS[ch.race].twistText },
+    classPreview: !ch.cls ? Object.fromEntries(Object.keys(CLASSES).map(c => [c, D.classKit(ch.race, c).map(([id, level]) => ({ id, level, name: SKILLS[id].name }))])) : null,
+    pathPreview: ch.cls && !ch.path ? Object.fromEntries(Object.keys(CLASSES[ch.cls].paths).map(pt => [pt, D.pathKit(ch.race, pt).map(([id, level]) => ({ id, level, name: SKILLS[id].name }))])) : null,
     canChooseClass: !ch.cls && ch.level >= D.CLASS_LEVEL,
     canChoosePath: !!ch.cls && !ch.path && ch.level >= D.PATH_LEVEL,
     restSpotName: D.REST_SPOTS[ch.restSpot].name,
@@ -299,7 +298,7 @@ function selfView(ch) {
 class GameError extends Error {}
 
 module.exports = {
-  createCharacter, stats, baseStats, effective, promotionBonus, title, skills, gainXp, loseXp, xpForLevel,
+  createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
   GameError, MAX_PETS, STAT_KEYS,

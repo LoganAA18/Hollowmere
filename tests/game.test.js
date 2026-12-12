@@ -219,11 +219,13 @@ test('combat v2: it must be your turn, and you must know the skill', () => {
 test('combat v2: skills unlock by level and path', () => {
   const ch = C.createCharacter('Skl', 'human');
   assert.deepEqual(C.skills(ch), ['steady']);
-  let total = 0; for (let l = 1; l < 25; l++) total += C.xpForLevel(l);
+  C.gainXp(ch, C.xpForLevel(1) + C.xpForLevel(2));
+  assert.deepEqual(C.skills(ch), ['steady', 'rally']);
+  let total = 0; for (let l = 3; l < 25; l++) total += C.xpForLevel(l);
   const log = C.gainXp(ch, total);
   assert.ok(log.some(l => l.includes('New skill: Patch Up')));
   C.chooseClass(ch, 'duelist');
-  assert.deepEqual(C.skills(ch), ['steady', 'patchup', 'flurry', 'rend', 'quickstep']);
+  assert.deepEqual(C.skills(ch), ['steady', 'patchup', 'rally', 'flurry', 'rend', 'quickstep', 'execution']);
   C.choosePath(ch, 'bloodreaver');
   assert.ok(C.skills(ch).includes('drain'));
 });
@@ -234,7 +236,7 @@ test('combat v2: bleed and poison hurt each turn; stun skips a turn', () => {
   const b = Combat.startBattle(ch, 'sunkenspire', () => 0.5, { foes: ['bogwarden'] });
   if (!b.turn) throw new Error('expected player turn');
   Combat.act(ch, b, { type: 'skill', skill: 'rend' }, () => 0.5);
-  assert.ok(b.log.some(l => l.includes('starts bleeding')));
+  assert.ok(b.log.some(l => l.includes('is bleeding')));
   assert.ok(b.log.some(l => l.includes('bleeds for')));
   // stun: shield bash always lands with rng 0.1 (< 0.6)
   const w = C.createCharacter('Stn', 'dwarf');
