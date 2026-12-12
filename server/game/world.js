@@ -1,6 +1,6 @@
 // The game world: holds online players, handles every client message, and
 // persists characters. Network-agnostic so it can be tested directly.
-const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS } = require('./data');
+const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS } = require('./data');
 const C = require('./character');
 const Combat = require('./combat');
 
@@ -52,15 +52,16 @@ class World {
       t: 'state',
       me: p.ch ? C.selfView(p.ch) : null,
       clan: p.clanId ? this.clanInfo(p.clanId) : null,
-      battle: p.battle,
+      battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       content: p.ch ? null : this.creationContent(),
     });
   }
 
   creationContent() {
     return {
-      races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name, blurb: r.blurb, bonus: r.bonus })),
-      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, base: c.base, skill: c.skill.name, evolves: c.evolvesTo })),
+      races: Object.entries(RACES).map(([id, r]) => { const k = RACE_KITS[id]; return { id, name: r.name, blurb: r.blurb, bonus: r.bonus, signature: SKILLS[k.signature].name, signatureDesc: SKILLS[k.signature].desc, passive: k.passiveText, twist: k.twistText }; }),
+      statNames: STAT_RULES.names,
+      classLevel: CLASS_LEVEL,
     };
   }
 
@@ -73,7 +74,10 @@ class World {
       shop: SHOP,
       sellRate: SELL_RATE,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
-      classes: Object.fromEntries(Object.entries(CLASSES).map(([id, c]) => [id, { name: c.name, skill: c.skill }])),
+      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, focus: c.focus,
+        paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, forms: pt.forms, raceForms: pt.raceForms || {} })) })),
+      effects: EFFECTS,
+      rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
     };
   }
@@ -136,7 +140,7 @@ class World {
   }
 }
 
-const BLOCKED_IN_BATTLE = new Set(['fight.start', 'town.rest', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'market.list', 'market.buy', 'market.cancel']);
 
 function int(v, min, max, label) {
@@ -148,16 +152,16 @@ function int(v, min, max, label) {
 const HANDLERS = {
   content(p) { p.send({ t: 'content', content: this.staticContent() }); return false; },
 
-  'char.create'(p, { name, race, cls }) {
+  'char.create'(p, { name, race }) {
     if (p.ch) throw new C.GameError('You already have a character.');
-    const ch = C.createCharacter(String(name || '').trim(), race, cls);
+    const ch = C.createCharacter(String(name || '').trim(), race);
     if (this.store.q.charByName.get(ch.name)) throw new C.GameError('That name is taken.');
     this.store.q.insertChar.run(p.userId, ch.name, JSON.stringify(ch), this.now());
     p.ch = ch;
     p.send({ t: 'content', content: this.staticContent() });
     p.send({ t: 'chat.history', channel: 'global', messages: this.chatHistory('global') });
     this.broadcastOnline();
-    this.systemChat(`${ch.name} the ${RACES[race].name} ${CLASSES[cls].name} has arrived in ${TOWN.name}.`);
+    this.systemChat(`${ch.name} the ${RACES[race].name} has arrived in ${TOWN.name}.`);
   },
 
   hello(p) {
@@ -195,7 +199,23 @@ const HANDLERS = {
     if (p.ch.hp > 0 && p.ch.gold < cost) throw new C.GameError(`A bed costs ${cost} gold.`);
     if (p.ch.hp > 0) p.ch.gold -= cost; // knocked-out players get patched up for free
     C.rest(p.ch);
+    p.ch.restSpot = 'reedhaven_inn';
     p.send({ t: 'toast', message: 'You wake refreshed.' });
+  },
+
+  // ---- growth: stat points, class and path ----
+  'stats.spend'(p, { alloc }) { C.spendPoints(p.ch, alloc); },
+  'stats.reset'(p) {
+    const used = C.resetPoints(p.ch);
+    p.send({ t: 'toast', message: used === 'free' ? 'Your free reset is used. Place your points again.' : 'The draught unwinds you. Place your points again.' });
+  },
+  'class.choose'(p, { cls }) {
+    C.chooseClass(p.ch, cls);
+    this.systemChat(`${p.ch.name} has become a ${CLASSES[cls].name}.`);
+  },
+  'path.choose'(p, { path }) {
+    C.choosePath(p.ch, path);
+    this.systemChat(`${p.ch.name} now walks the ${CLASSES[p.ch.cls].paths[path].name} path as a ${C.title(p.ch)}.`);
   },
 
   'shop.buy'(p, { item, qty }) {
@@ -258,8 +278,8 @@ const HANDLERS = {
   'fight.act'(p, { action }) {
     if (!p.battle || p.battle.over) throw new C.GameError("You're not in a fight.");
     Combat.act(p.ch, p.battle, action, this.rng);
-    if (p.battle.over && p.battle.result === 'victory' && MONSTERS[p.battle.monster.id].boss) {
-      this.systemChat(`${p.ch.name} has defeated the ${p.battle.monster.name}!`);
+    if (p.battle.over && p.battle.result === 'victory') {
+      for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
     }
   },
   'fight.leave'(p) {

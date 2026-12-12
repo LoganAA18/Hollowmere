@@ -1,7 +1,16 @@
-// Turn-based combat. Pure functions over a battle object; the server holds the
-// battle so clients can't cheat. `rng` is injectable for tests.
-const { MONSTERS, ZONES, CLASSES, ITEMS } = require('./data');
+// Turn-based combat. The server holds the battle so clients can't cheat.
+// `rng` is injectable for tests.
+//
+// A battle has two sides. allies: the player (later, party members), their
+// companion and any summoned spirit. foes: one to four monsters. Each round
+// everyone acts once, fastest first. The fight pauses on the player's turn.
+const D = require('./data');
+const { MONSTERS, ZONES, CLASSES, ITEMS, DEFEAT, REST_SPOTS, SKILLS, EFFECTS, STAT_RULES, RACE_KITS } = D;
 const C = require('./character');
+
+const MAX_FOES = 4;
+const MAX_RESOLVE = 5;
+const MAX_COMBO = 5;
 
 function pickWeighted(list, rng) {
   const total = list.reduce((a, [, w]) => a + w, 0);
@@ -10,146 +19,602 @@ function pickWeighted(list, rng) {
   return list[list.length - 1][0];
 }
 
-function startBattle(ch, zoneId, rng = Math.random) {
-  const zone = ZONES[zoneId];
-  if (!zone) throw new C.GameError('Unknown place.');
-  if (ch.level < zone.minLevel) throw new C.GameError(`You need level ${zone.minLevel} to go there.`);
-  if (ch.hp <= 0) throw new C.GameError('You are too hurt to fight. Rest in town first.');
-  const id = pickWeighted(zone.monsters, rng);
+// ---------- building a fight ----------
+// A foe carries its own stats so practice monsters (balance tests) work the same way.
+function monsterUnit(id, key) {
   const m = MONSTERS[id];
+  return foeUnit({ id, ...m }, key);
+}
+function foeUnit(m, key) {
   return {
-    zone: zoneId,
-    monster: { id, name: m.name, level: m.level, hp: m.hp, maxHp: m.hp, boss: !!m.boss },
-    guard: false,
-    tameBonus: 0,
-    over: false,
-    result: null,
-    log: [`A ${m.name} (Lv ${m.level}) emerges from the ${zone.name}!`],
+    key, kind: 'foe', id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.hp, boss: !!m.boss, effects: [],
+    st: { str: m.str, def: m.def, mdef: m.mdef ?? Math.round(m.def * 0.6), agi: m.agi, magic: !!m.magic, inflicts: m.inflicts || null,
+      weak: m.weak || [], resist: m.resist || [] },
+    reward: MONSTERS[m.id] ? { xp: m.xp, gold: m.gold, drops: m.drops } : null,
   };
 }
 
-function damage(atk, def, power, rng, ignoreDef = false) {
-  const base = atk * power - (ignoreDef ? 0 : def * 0.5);
+// Gives same-named foes letters: "Sludgepup A", "Sludgepup B".
+function nameFoes(foes) {
+  const count = {};
+  for (const f of foes) count[f.name] = (count[f.name] || 0) + 1;
+  const seen = {};
+  for (const f of foes) if (count[f.name] > 1) { seen[f.name] = (seen[f.name] || 0) + 1; f.name += ' ' + 'ABCD'[seen[f.name] - 1]; }
+}
+
+function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}) {
+  let foes;
+  if (units) foes = units; // already-built foes (balance simulator)
+  else {
+    const zone = ZONES[zoneId];
+    if (!zone) throw new C.GameError('Unknown place.');
+    if (ch.level < zone.minLevel) throw new C.GameError(`You need level ${zone.minLevel} to go there.`);
+    let ids = forced;
+    if (!ids) {
+      const first = pickWeighted(zone.monsters, rng);
+      ids = [first];
+      if (!MONSTERS[first].boss) {
+        const size = Math.min(MAX_FOES, pickWeighted(zone.groupSize || [[1, 1]], rng));
+        const pool = zone.monsters.filter(([id]) => !MONSTERS[id].boss);
+        while (ids.length < size) ids.push(pickWeighted(pool, rng));
+      }
+    }
+    foes = ids.map((id, i) => monsterUnit(id, 'f' + i));
+  }
+  if (ch.hp <= 0) throw new C.GameError('You are too hurt to fight. Rest in town first.');
+  nameFoes(foes);
+  const allies = [{ key: 'p:' + ch.name, kind: 'player', name: ch.name, effects: [], resolve: 0, combo: 0, charge: 0 }];
+  const pet = activePet(ch);
+  if (pet) allies.push({ key: 'pet', kind: 'pet', name: pet.nickname, id: pet.id, effects: [] });
+  const where = ZONES[zoneId] ? ZONES[zoneId].name : 'shadows';
+  const b = {
+    zone: zoneId, round: 0, queue: [], turn: null,
+    allies, foes,
+    tameBonus: {},       // per foe key
+    defeated: [],        // rewards of foes beaten
+    used: [],            // once-per-fight skills already used
+    readyAt: {},         // skill cooldowns: first round each skill can be used again
+    undyingUsed: false,
+    over: false, result: null,
+    log: [foes.length === 1
+      ? `A ${foes[0].name} (Lv ${foes[0].level}) emerges from the ${where}!`
+      : `${foes.length} creatures emerge from the ${where}: ${foes.map(f => f.name).join(', ')}!`],
+  };
+  advance(ch, b, rng);
+  return b;
+}
+
+function activePet(ch) {
+  return ch.activePet ? ch.pets.find(p => p.uid === ch.activePet) : null;
+}
+
+const kit = ch => RACE_KITS[ch.race];
+const me = b => b.allies[0];
+
+// ---------- stats for any unit ----------
+function hasEffect(u, id) { return u.effects.some(e => e.id === id); }
+
+function unitStats(ch, u) {
+  let s;
+  if (u.kind === 'player') {
+    const p = C.stats(ch);
+    s = { atk: p.atk, matk: p.matk, def: p.def, mdef: p.mdef, spd: p.spd, dodge: p.dodge, crit: p.crit, maxHp: p.hp };
+  } else if (u.kind === 'pet' || u.kind === 'spirit') {
+    const p = C.stats(ch);
+    // The spirit beast is wild magic: it grows with your Luck and Spirit like a companion does.
+    if (u.kind === 'spirit') s = { atk: C.spiritAtk(p, ch.level), matk: p.matk, def: p.def, mdef: p.mdef, spd: p.spd, dodge: 0, crit: 0.1, maxHp: 1 };
+    else {
+      // Companions grow with you: their own strength plus your Luck and Spirit (your bond with beasts).
+      const m = MONSTERS[u.id];
+      const e = k => C.effective(p[k]);
+      const atk = m.str * 0.6 + 0.8 * e('luk') + 0.5 * e('spi') + 0.6 * ch.level;
+      s = { atk, matk: atk, def: m.def, mdef: m.def, spd: m.agi + 0.6 * ch.level, dodge: 0, crit: 0.05 + 0.001 * e('luk'), maxHp: 1 };
+    }
+  } else {
+    s = { atk: u.st.str, matk: u.st.str, def: u.st.def, mdef: u.st.mdef, spd: u.st.agi,
+      dodge: Math.min(0.15, u.st.agi * 0.005), crit: 0.05, maxHp: u.maxHp };
+  }
+  if (hasEffect(u, 'slow')) s.spd *= 0.6;
+  if (hasEffect(u, 'overclock')) s.spd *= 1.3;
+  if (hasEffect(u, 'harden')) { s.def *= 1.5; s.mdef *= 1.5; }
+  if (hasEffect(u, 'sunder')) s.def *= 0.5;
+  if (hasEffect(u, 'evade')) s.dodge = Math.min(0.6, s.dodge + 0.25);
+  if (hasEffect(u, 'exposed')) s.dodge = 0;
+  if (hasEffect(u, 'focus')) s.crit += 0.4;
+  return s;
+}
+
+const getHp = (ch, u) => (u.kind === 'player' ? ch.hp : u.hp);
+function setHp(ch, u, v) {
+  if (u.kind === 'player') ch.hp = Math.max(0, Math.min(C.stats(ch).hp, v));
+  else if (u.kind === 'foe') u.hp = Math.max(0, Math.min(u.maxHp, v));
+}
+const alive = (ch, u) => (u.kind === 'pet' ? true : u.kind === 'spirit' ? u.turnsLeft > 0 : getHp(ch, u) > 0);
+const liveFoes = b => b.foes.filter(f => f.hp > 0);
+const label = u => (u.kind === 'player' ? 'You' : u.kind === 'foe' ? `The ${u.name}` : u.name);
+const verb = (u, you, them) => (u.kind === 'player' ? you : them);
+
+// Lowers a unit's HP, honouring Unbreakable, Rebirth and the Revenant's Undying.
+function hurt(ch, b, u, amount) {
+  let hp = getHp(ch, u) - amount;
+  if (hp <= 0 && hasEffect(u, 'unbreakable')) hp = 1;
+  if (hp <= 0 && u.kind === 'player') {
+    const ward = u.effects.find(e => e.id === 'lifeward');
+    if (ward) {
+      u.effects = u.effects.filter(e => e !== ward);
+      hp = Math.round(C.stats(ch).hp * 0.5);
+      b.log.push('Rebirth! You rise again.');
+    } else if (kit(ch).passive.undying && !b.undyingUsed) {
+      b.undyingUsed = true; hp = 1;
+      b.log.push('Undying: you refuse to fall!');
+    }
+  }
+  setHp(ch, u, hp);
+}
+
+// ---------- effects ----------
+function addEffect(ch, b, target, eff, source) {
+  if (target.kind === 'player' && (kit(ch).passive.immune || []).includes(eff.id)) {
+    b.log.push(`Your plating shrugs off ${EFFECTS[eff.id].name.toLowerCase()}.`);
+    return false;
+  }
+  let turns = eff.turns;
+  if (target.kind === 'player' && EFFECTS[eff.id].bad) turns -= kit(ch).twist.shorterBad || 0;
+  if (turns <= 0) return false;
+  const old = target.effects.find(e => e.id === eff.id);
+  const entry = { id: eff.id, turns };
+  if (eff.id === 'bleed') entry.power = Math.max(1, Math.round(source.atk * 0.35));
+  if (eff.id === 'burn') entry.power = Math.max(1, Math.round(Math.max(source.matk * 0.3, source.atk * 0.35)));
+  // your poisons hurt by your attack; monster poison takes 6% of max HP
+  if (eff.id === 'poison' && target.kind === 'foe' && source) entry.power = Math.max(1, Math.round(source.atk * 0.3));
+  if (eff.root) entry.root = true;
+  if (eff.id === 'regen') entry.pct = eff.pct || 0.06;
+  if (old) Object.assign(old, entry); // re-applying refreshes it
+  else target.effects.push(entry);
+  return true;
+}
+
+// Runs at the start of a unit's turn. Returns false if the unit can't act.
+function tickEffects(ch, b, u) {
+  if (u.kind === 'spirit') { u.turnsLeft -= 1; return u.turnsLeft >= 0; }
+  const s = unitStats(ch, u);
+  let canAct = true;
+  for (const e of u.effects) {
+    if (u.kind === 'pet') continue;
+    if (e.id === 'poison') {
+      const d = e.power || Math.max(1, Math.round(s.maxHp * 0.06)); hurt(ch, b, u, d); b.log.push(`${label(u)} ${verb(u, 'take', 'takes')} ${d} poison damage.`);
+      const pp = D.pathPassive(ch.race, ch.path);
+      if (u.kind === 'foe' && pp && pp.dotHeal && pp.dotHeal.id === 'poison') heal(ch, b, Math.round(d * pp.dotHeal.pct), pp.name);
+    }
+    if (e.id === 'bleed') {
+      hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'bleed', 'bleeds')} for ${e.power}.`);
+      const pp = D.pathPassive(ch.race, ch.path);
+      if (u.kind === 'foe' && pp && pp.dotHeal && pp.dotHeal.id === 'bleed') heal(ch, b, Math.round(e.power * pp.dotHeal.pct), pp.name);
+    }
+    if (e.id === 'burn') {
+      hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'burn', 'burns')} for ${e.power}.`);
+      const pp = D.pathPassive(ch.race, ch.path);
+      if (u.kind === 'foe' && pp && pp.dotHeal && pp.dotHeal.id === 'burn') heal(ch, b, Math.round(e.power * pp.dotHeal.pct), pp.name);
+    }
+    if (e.id === 'regen') {
+      const before = getHp(ch, u);
+      setHp(ch, u, before + Math.max(1, Math.round(s.maxHp * e.pct)));
+      if (getHp(ch, u) > before) b.log.push(`${label(u)} ${verb(u, 'mend', 'mends')} ${getHp(ch, u) - before} HP.`);
+    }
+    if (e.id === 'stun' || e.id === 'freeze') { canAct = false; b.log.push(`${label(u)} ${verb(u, 'are', 'is')} ${e.id === 'freeze' ? 'frozen' : 'stunned'} and can't move!`); }
+  }
+  for (const e of u.effects) e.turns -= 1;
+  const ending = u.effects.filter(e => e.turns <= 0).map(e => e.id);
+  u.effects = u.effects.filter(e => e.turns > 0);
+  if (ending.includes('overclock')) { addEffect(ch, b, u, { id: 'slow', turns: 2 }); b.log.push('Your gears overheat: slowed.'); }
+  return canAct && alive(ch, u);
+}
+
+// ---------- one hit ----------
+// opts: power, magic, element, critBonus, sureCrit, ignoreDef, skill (true when from a skill), extraMult
+// Returns damage dealt (0 on a miss or dodge).
+function strike(ch, b, attacker, target, opts, rng) {
+  const { power = 1, magic = false, element = null, critBonus = 0, sureCrit = false, ignoreDef = false, skill = false, extraMult = 1, pen: skillPen = 0 } = opts;
+  const a = unitStats(ch, attacker), t = unitStats(ch, target);
+  if (hasEffect(attacker, 'daze') && rng() < 0.3) { b.log.push(`${label(attacker)} ${verb(attacker, 'swing', 'swings')} wildly and ${verb(attacker, 'miss', 'misses')}!`); return 0; }
+  if (rng() < t.dodge) {
+    b.log.push(target.kind === 'player' ? `You dodge ${label(attacker).toLowerCase()}'s attack!` : `${label(target)} dodges!`);
+    return 0;
+  }
+  let dmg;
+  if (D.ARMOR.enabled) {
+    const pen = skillPen + (attacker.kind === 'player' ? C.classPen(ch.cls) : attacker.kind === 'pet' || attacker.kind === 'spirit' ? D.ARMOR.petPen : 0);
+    const tough = target.kind === 'player' ? C.classTough(ch.cls) : (target.st && target.st.tough) || 0;
+    dmg = C.armorHit((magic ? a.matk : a.atk) * power, magic ? t.mdef : ignoreDef ? 0 : t.def, rng, pen, tough);
+  }
+  else {
+    dmg = damage(magic ? a.matk : a.atk, magic || ignoreDef ? 0 : t.def, power, rng);
+    if (magic) dmg = Math.max(1, Math.round(dmg - t.mdef * 0.5));
+  }
+
+  // attacker bonuses
+  let mult = extraMult;
+  if (hasEffect(attacker, 'fury')) mult *= 1.3;
+  if (hasEffect(attacker, 'inspired')) mult *= 1.2;
+  if (hasEffect(attacker, 'weaken')) mult *= 0.75;
+  if (attacker.kind === 'player') {
+    const k = kit(ch);
+    if (k.passive.rage && ch.hp < C.stats(ch).hp / 2) mult *= 1 + k.passive.rage;
+    if (skill && hasEffect(attacker, 'overclock')) mult *= 1.25;
+    if (skill && !magic && k.twist.weaponSkill) mult *= 1 + k.twist.weaponSkill;
+    const emp = attacker.effects.find(e => e.id === 'empower');
+    if (emp) { mult *= 1.5; attacker.effects = attacker.effects.filter(e => e !== emp); }
+  }
+  // target modifiers
+  if (hasEffect(target, 'ward')) mult *= 0.7;
+  if (hasEffect(target, 'mark') && attacker.kind !== 'foe') mult *= 1.25;
+  if (target.kind === 'player' && kit(ch).passive.damageResist) mult *= 1 - kit(ch).passive.damageResist;
+  if (element && target.kind === 'foe') {
+    if (target.st.weak.includes(element)) mult *= 1.5;
+    if (target.st.resist.includes(element)) mult *= 0.5;
+  }
+  dmg = Math.max(1, Math.round(dmg * mult));
+
+  // crits
+  let crit = sureCrit;
+  const sc = attacker.effects.find(e => e.id === 'surecrit');
+  if (sc) { crit = true; attacker.effects = attacker.effects.filter(e => e !== sc); }
+  const twistCrit = attacker.kind === 'player' && skill ? kit(ch).twist.skillCrit || 0 : 0;
+  if (!crit) crit = rng() < Math.min(STAT_RULES.maxCrit + critBonus + 0.4, a.crit + critBonus + twistCrit);
+  if (crit) dmg = Math.round(dmg * 1.5);
+
+  const g = target.effects.find(e => e.id === 'guard');
+  if (g) { dmg = Math.max(1, Math.floor(dmg / 2)); target.effects = target.effects.filter(e => e !== g); }
+  hurt(ch, b, target, dmg);
+  const whom = target.kind === 'player' ? 'you' : `the ${target.name}`;
+  b.log.push(`${crit ? 'Critical! ' : ''}${label(attacker)} ${verb(attacker, 'hit', 'hits')} ${whom} for ${dmg}${g ? ' (guarded)' : ''}.`);
+
+  // after the hit
+  if (attacker.kind === 'player') {
+    attacker.combo = Math.min(MAX_COMBO, attacker.combo + 1);
+    if (hasEffect(attacker, 'lifesteal')) heal(ch, b, Math.round(dmg * 0.2), 'Bloodthirst');
+    const pp = D.pathPassive(ch.race, ch.path);
+    if (pp && pp.hitEffect && !hasEffect(target, pp.hitEffect.id) && rng() < pp.hitEffect.chance) tryInflict(ch, b, target, { id: pp.hitEffect.id, turns: pp.hitEffect.turns }, a, rng);
+  }
+  if (attacker.kind === 'pet' && hasEffect(me(b), 'bond')) heal(ch, b, Math.round(dmg * 0.3), 'Wild Bond');
+  if (target.kind === 'player') {
+    target.resolve = Math.min(MAX_RESOLVE, target.resolve + 1);
+    const sn = target.effects.find(e => e.id === 'snare');
+    if (sn && attacker.kind === 'foe' && attacker.hp > 0) {
+      target.effects = target.effects.filter(e => e !== sn);
+      addEffect(ch, b, attacker, { id: 'stun', turns: 1 });
+      if (sn.root) addEffect(ch, b, attacker, { id: 'slow', turns: 2 });
+      b.log.push(`The ${attacker.name} is caught in your ${sn.root ? 'vines' : 'snare'}!`);
+    }
+    if (!magic && attacker.kind === 'foe' && attacker.hp > 0 && hasEffect(target, 'thorns')) {
+      const back = Math.max(1, Math.round(dmg * 0.25));
+      hurt(ch, b, attacker, back);
+      b.log.push(`Thorns cut the ${attacker.name} for ${back}.`);
+    }
+  }
+  return dmg;
+}
+
+function damage(atk, def, power, rng) {
+  const base = atk * power - def * 0.5;
   const spread = 0.85 + rng() * 0.3;
   return Math.max(1, Math.round(base * spread));
 }
 
-function petStrike(ch, b, rng) {
-  if (!ch.activePet) return;
-  const pet = ch.pets.find(p => p.uid === ch.activePet);
-  if (!pet) return;
-  const m = MONSTERS[pet.id];
-  const atk = m.str * 0.6 * (1 + 0.08 * (ch.level - 1));
-  const dmg = damage(atk, MONSTERS[b.monster.id].def, 1, rng);
-  b.monster.hp = Math.max(0, b.monster.hp - dmg);
-  b.log.push(`${pet.nickname} strikes for ${dmg}.`);
+function heal(ch, b, amount, why) {
+  const before = ch.hp;
+  ch.hp = Math.min(C.stats(ch).hp, ch.hp + Math.max(0, amount));
+  if (ch.hp > before) b.log.push(`${why ? why + ': you' : 'You'} recover ${ch.hp - before} HP.`);
 }
 
-function tameChance(ch, b) {
-  const m = MONSTERS[b.monster.id];
-  const hpFrac = b.monster.hp / b.monster.maxHp;
-  const cls = CLASSES[ch.cls];
-  let p = m.tameRate * (1 - hpFrac * 0.85) + b.tameBonus + (cls.tameBonus || 0);
-  return Math.max(0, Math.min(0.95, p));
+function tryInflict(ch, b, target, eff, source, rng) {
+  if (!eff || target.hp <= 0 || rng() >= (eff.chance ?? 1)) return;
+  if (!addEffect(ch, b, target, eff, source)) return;
+  const name = EFFECTS[eff.id].name.toLowerCase();
+  b.log.push(target.kind === 'player' ? `You are ${name}!` : `The ${target.name} is ${name}!`);
 }
 
-// action: { type: 'attack' | 'skill' | 'item' | 'tame' | 'flee', item? }
-// Returns the battle; mutates ch and b.
+// ---------- the turn loop ----------
+function newRound(ch, b, rng) {
+  b.round += 1;
+  const units = [...b.allies, ...b.foes].filter(u => alive(ch, u));
+  const withSpeed = units.map(u => [u, unitStats(ch, u).spd * (0.9 + rng() * 0.2)]);
+  withSpeed.sort((x, y) => y[1] - x[1]);
+  b.queue = withSpeed.map(([u]) => u.key);
+}
+
+function unitByKey(b, key) { return b.allies.find(u => u.key === key) || b.foes.find(u => u.key === key); }
+
+// Runs monster and companion turns until it's the player's turn or the fight ends.
+function advance(ch, b, rng) {
+  let guard = 0;
+  while (!b.over && guard++ < 300) {
+    if (!b.queue.length) newRound(ch, b, rng);
+    const u = unitByKey(b, b.queue.shift());
+    if (!u || !alive(ch, u)) continue;
+    const canAct = tickEffects(ch, b, u);
+    if (checkEnd(ch, b, rng)) return b;
+    if (!canAct) continue;
+    if (u.kind === 'player') { b.turn = u.key; return b; }
+    if (u.kind === 'pet' || u.kind === 'spirit') allyTurn(ch, b, u, rng);
+    else foeTurn(ch, b, u, rng);
+    if (checkEnd(ch, b, rng)) return b;
+  }
+  return b;
+}
+
+function allyTurn(ch, b, u, rng) {
+  const targets = liveFoes(b);
+  if (!targets.length) return;
+  strike(ch, b, u, targets[Math.floor(rng() * targets.length)], {}, rng);
+}
+
+function foeTurn(ch, b, foe, rng) {
+  const player = me(b);
+  const magic = foe.st.magic && rng() < 0.5;
+  const dmg = strike(ch, b, foe, player, { magic }, rng);
+  if (dmg > 0 && foe.st.inflicts) tryInflict(ch, b, player, foe.st.inflicts, unitStats(ch, foe), rng);
+}
+
+// Ends the fight if one side is down. Returns true when over.
+function checkEnd(ch, b, rng) {
+  for (const f of b.foes) {
+    if (f.hp <= 0 && !f.down) { f.down = true; f.effects = []; b.defeated.push(f); b.log.push(`The ${f.name} falls.`); }
+  }
+  if (ch.hp <= 0) { defeat(ch, b); return true; }
+  if (!liveFoes(b).length) { win(ch, b, rng); return true; }
+  return false;
+}
+
+// ---------- player actions ----------
+// action: { type: 'attack' | 'skill' | 'item' | 'tame' | 'flee', skill?, item?, target? }
 function act(ch, b, action, rng = Math.random) {
   if (b.over) throw new C.GameError('This fight is over.');
-  const s = C.stats(ch);
-  const mdef = MONSTERS[b.monster.id];
-  const cls = CLASSES[ch.cls];
+  const self = me(b);
+  if (b.turn !== self.key) throw new C.GameError("It's not your turn.");
+  const pick = () => {
+    const live = liveFoes(b);
+    return live.find(f => f.key === (action && action.target)) || live[0];
+  };
 
   switch (action && action.type) {
-    case 'attack': {
-      const dmg = damage(s.str, mdef.def, 1, rng);
-      b.monster.hp = Math.max(0, b.monster.hp - dmg);
-      b.log.push(`You hit the ${b.monster.name} for ${dmg}.`);
+    case 'attack':
+      strike(ch, b, self, pick(), {}, rng);
       break;
-    }
     case 'skill': {
-      const sk = cls.skill;
-      if (ch.mp < sk.mp) throw new C.GameError('Not enough MP.');
-      ch.mp -= sk.mp;
-      const hits = sk.hits || 1;
-      let total = 0;
-      for (let i = 0; i < hits; i++) {
-        const atk = sk.magic ? s.int : s.str;
-        total += damage(atk, mdef.def, sk.power, rng, !!sk.magic);
-      }
-      b.monster.hp = Math.max(0, b.monster.hp - total);
-      b.log.push(`${sk.name}! ${hits > 1 ? `${hits} hits for ` : ''}${total} damage.`);
-      if (sk.guard) b.guard = true;
-      if (sk.tameBoost) { b.tameBonus += 0.15; b.log.push('The creature is pinned and wary.'); }
+      const id = action.skill;
+      if (!C.skills(ch).includes(id)) throw new C.GameError("You don't know that skill yet.");
+      const sk = SKILLS[id];
+      if (sk.once && b.used.includes(id)) throw new C.GameError(`${sk.name} can only be used once per fight.`);
+      const blocked = D.skillBlock(id, b.round, b.readyAt || (b.readyAt = {}));
+      if (blocked) throw new C.GameError(blocked);
+      const cost = C.mpCost(ch, id);
+      if (ch.mp < cost) throw new C.GameError('Not enough MP.');
+      const free = kit(ch).twist.freeSkill && rng() < kit(ch).twist.freeSkill;
+      if (!free) ch.mp -= cost;
+      if (sk.once) b.used.push(id);
+      D.startCooldown(id, b.round, b.readyAt);
+      b.log.push(`You use ${sk.name}!${free ? ' (Whimsy: no MP spent)' : ''}`);
+      useSkill(ch, b, self, sk, pick, rng);
       break;
     }
     case 'item': {
       const it = ITEMS[action.item];
       if (!it || it.type !== 'consumable') throw new C.GameError("You can't use that here.");
       C.removeItem(ch, action.item, 1);
+      const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`You drink a ${it.name} and recover ${ch.hp - before} HP.`); }
       if (it.mana) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + it.mana); b.log.push(`You drink a ${it.name} and recover ${ch.mp - before} MP.`); }
-      if (it.tame) { b.tameBonus += it.tame; b.log.push(`You toss a ${it.name}. The ${b.monster.name} sniffs at it.`); }
+      if (it.tame) { const t = pick(); b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + it.tame; b.log.push(`You toss a ${it.name}. The ${t.name} sniffs at it.`); }
       break;
     }
     case 'tame': {
       if (ch.pets.length >= C.MAX_PETS) throw new C.GameError(`You can keep at most ${C.MAX_PETS} companions.`);
-      const p = tameChance(ch, b);
-      if (rng() < p) {
+      const t = pick();
+      if (!MONSTERS[t.id]) throw new C.GameError("That can't be tamed.");
+      if (rng() < tameChance(ch, b, t)) {
         const uid = Date.now().toString(36) + Math.floor(rng() * 1e6).toString(36);
-        const pet = { uid, id: b.monster.id, nickname: b.monster.name };
+        const pet = { uid, id: t.id, nickname: MONSTERS[t.id].name };
         ch.pets.push(pet);
         if (!ch.activePet) ch.activePet = uid;
-        b.log.push(`The ${b.monster.name} bows its head. It joins you!`);
-        b.over = true; b.result = 'tamed';
-        return b;
+        b.log.push(`The ${t.name} bows its head. It joins you!`);
+        b.foes = b.foes.filter(f => f !== t);
+        b.tamed = (b.tamed || 0) + 1;
+      } else {
+        b.log.push(`The ${t.name} resists your call.`);
       }
-      b.log.push(`The ${b.monster.name} resists your call.`);
       break;
     }
     case 'flee': {
-      const p = Math.min(0.9, 0.5 + (s.agi - mdef.agi) * 0.05);
-      if (rng() < p) { b.log.push('You slip away into the reeds.'); b.over = true; b.result = 'fled'; return b; }
+      const s = unitStats(ch, self);
+      if (liveFoes(b).some(f => f.boss)) { b.log.push("There's no escaping this one!"); break; }
+      const fastest = Math.max(...liveFoes(b).map(f => unitStats(ch, f).spd));
+      const p = Math.min(0.9, Math.max(0.1, 0.5 + (s.spd - fastest) * 0.05));
+      if (rng() < p) { b.log.push('You slip away into the reeds.'); b.over = true; b.result = 'fled'; b.turn = null; return b; }
       b.log.push("You can't get away!");
       break;
     }
     default:
       throw new C.GameError('Unknown action.');
   }
+  b.turn = null;
+  if (checkEnd(ch, b, rng)) return b;
+  if (!b.foes.length) { win(ch, b, rng); return b; } // last foe tamed
+  return advance(ch, b, rng);
+}
 
-  if (b.monster.hp > 0) petStrike(ch, b, rng);
-  if (b.monster.hp <= 0) return win(ch, b, rng);
-
-  // Monster turn
-  const atk = mdef.str;
-  let dmg = damage(atk, s.def, 1, rng, !!mdef.magic && rng() < 0.5);
-  if (b.guard) { dmg = Math.max(1, Math.floor(dmg / 2)); b.guard = false; }
-  ch.hp = Math.max(0, ch.hp - dmg);
-  b.log.push(`The ${b.monster.name} hits you for ${dmg}.`);
-  if (ch.hp <= 0) {
-    const lost = Math.floor(ch.gold * 0.1);
-    ch.gold -= lost;
-    b.log.push(`You collapse. A ferryman drags you back to town. You lost ${lost} gold.`);
-    b.over = true; b.result = 'defeat';
+function useSkill(ch, b, self, sk, pick, rng) {
+  const s = C.stats(ch);
+  const k = kit(ch);
+  if (sk.hpCost) { ch.hp = Math.max(1, ch.hp - Math.round(s.hp * sk.hpCost)); }
+  if (sk.cleanse) {
+    const bad = self.effects.filter(e => EFFECTS[e.id].bad).slice(0, sk.cleanse);
+    if (bad.length) { self.effects = self.effects.filter(e => !bad.includes(e)); b.log.push(`You shake off ${bad.map(e => EFFECTS[e.id].name.toLowerCase()).join(', ')}.`); }
   }
-  return b;
+  if (sk.heal) heal(ch, b, Math.round(s.hp * sk.heal.pct + C.effective(s.spi) * sk.heal.spi));
+  for (const e of [sk.self, ...(sk.selfs || [])].filter(Boolean)) {
+    if (addEffect(ch, b, self, e, unitStats(ch, self))) b.log.push(`You are ${EFFECTS[e.id].name.toLowerCase()}.`);
+  }
+  if (sk.summon) {
+    b.allies = b.allies.filter(u => u.kind !== 'spirit');
+    b.allies.push({ key: 'spirit', kind: 'spirit', name: 'The spirit beast', effects: [], turnsLeft: sk.summon.turns });
+    b.log.push('A spirit beast answers your call!');
+  }
+  if (sk.target === 'self') { chargeTick(ch, b, self); return; }
+
+  // Automaton Charge: every Nth skill is stronger.
+  let extra = 1;
+  if (k.twist.chargeEvery) {
+    self.charge += 1;
+    if (self.charge >= k.twist.chargeEvery) { self.charge = 0; extra *= 1 + k.twist.chargeBonus; b.log.push('Fully charged!'); }
+  }
+  if (sk.spendResolve) { extra *= 1 + (sk.spendResolve * self.resolve) / sk.power; if (self.resolve) b.log.push(`You pour ${self.resolve} Resolve into the blow.`); self.resolve = 0; }
+  const comboSpent = sk.spendCombo ? self.combo : 0;
+  if (sk.spendCombo) { extra *= 1 + (sk.spendCombo * comboSpent) / sk.power; if (comboSpent) b.log.push(`Combo x${comboSpent}!`); self.combo = 0; }
+
+  let targets;
+  const live = liveFoes(b);
+  if (sk.target === 'allFoes') targets = live;
+  else if (sk.target === 'randomFoes') {
+    targets = [];
+    const pool = [...live];
+    for (let i = 0; i < sk.hits && pool.length; i++) {
+      const j = Math.floor(rng() * pool.length);
+      targets.push(pool[j]);
+      if (sk.distinct) pool.splice(j, 1);
+    }
+  } else if (sk.target === 'chain') {
+    const first = pick();
+    targets = [first, ...live.filter(f => f !== first)].slice(0, sk.hits);
+  } else targets = [pick()];
+  const perTargetHits = sk.target === 'randomFoes' || sk.target === 'chain' ? 1 : sk.hits || 1;
+
+  let dealt = 0;
+  for (const t of targets) {
+    if (t.hp <= 0) continue;
+    if (sk.consumeBleed) {
+      const bl = t.effects.find(e => e.id === 'bleed');
+      if (bl) {
+        const d = Math.round(bl.power * bl.turns * sk.consumeBleed * extra);
+        t.effects = t.effects.filter(e => e !== bl);
+        hurt(ch, b, t, d); dealt += d;
+        b.log.push(`The ${t.name}'s wounds burst for ${d}!`);
+      }
+    }
+    if (sk.consumeBurn) {
+      const bu = t.effects.find(e => e.id === 'burn');
+      if (bu) {
+        const d = Math.round(bu.power * bu.turns * sk.consumeBurn * extra);
+        t.effects = t.effects.filter(e => e !== bu);
+        hurt(ch, b, t, d); dealt += d;
+        b.log.push(`The flames on the ${t.name} flare for ${d}!`);
+      }
+    }
+    if (sk.consumePoison) {
+      const po = t.effects.find(e => e.id === 'poison');
+      if (po) {
+        const d = Math.round((po.power || 1) * po.turns * sk.consumePoison * extra);
+        t.effects = t.effects.filter(e => e !== po);
+        hurt(ch, b, t, d); dealt += d;
+        b.log.push(`The poison in the ${t.name} blooms for ${d}!`);
+      }
+    }
+    if (sk.power) {
+      let mult = extra;
+      if (sk.vsEffect && hasEffect(t, sk.vsEffect.id)) mult *= 1 + sk.vsEffect.bonus;
+      if (sk.lowHpBonus && t.hp < t.maxHp * 0.3) mult *= 1 + sk.lowHpBonus;
+      if (sk.markedBonus && hasEffect(t, 'mark')) mult *= 1 + sk.markedBonus;
+      let total = 0;
+      for (let i = 0; i < perTargetHits && t.hp > 0; i++) {
+        total += strike(ch, b, self, t, { power: sk.power, magic: !!sk.magic, element: sk.element, critBonus: sk.critBonus || 0,
+          sureCrit: !!sk.sureCrit, ignoreDef: !!sk.ignoreDef, skill: true, extraMult: mult, pen: C.skillPen(sk) }, rng);
+      }
+      dealt += total;
+      if (total > 0) {
+        for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) tryInflict(ch, b, t, e, unitStats(ch, self), rng);
+        if (k.twist.burnChance && rng() < k.twist.burnChance) tryInflict(ch, b, t, { id: 'burn', turns: 2 }, unitStats(ch, self), rng);
+      }
+    } else if (!sk.petAll) {
+      for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) tryInflict(ch, b, t, e, unitStats(ch, self), rng);
+    }
+    if (sk.tameBoost) { b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + sk.tameBoost; b.log.push(`The ${t.name} is pinned and wary.`); }
+  }
+  if (sk.fillCombo) self.combo = MAX_COMBO;
+  if (sk.mpDrain) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + sk.mpDrain); if (ch.mp > before) b.log.push(`You drain ${ch.mp - before} MP.`); }
+  if (sk.drain && dealt > 0) heal(ch, b, Math.round(dealt * sk.drain), 'Drain');
+  if (k.twist.skillDrain && dealt > 0) heal(ch, b, Math.round(dealt * k.twist.skillDrain), 'Hunger');
+
+  const pet = b.allies.find(u => u.kind === 'pet');
+  if (sk.petStrikes || sk.petAll) {
+    if (!pet) b.log.push('You have no companion with you!');
+    else if (sk.petStrikes) for (let i = 0; i < sk.petStrikes; i++) { const t = pick(); if (t) strike(ch, b, pet, t, {}, rng); }
+    else for (const t of liveFoes(b)) strike(ch, b, pet, t, { power: sk.petAll }, rng);
+  }
+}
+
+function chargeTick(ch, b, self) {
+  const k = kit(ch);
+  if (k.twist.chargeEvery) self.charge = Math.min(k.twist.chargeEvery - 1, self.charge + 1);
+}
+
+function tameChance(ch, b, t) {
+  const m = MONSTERS[t.id];
+  const hpFrac = t.hp / t.maxHp;
+  const cls = ch.cls && CLASSES[ch.cls];
+  const p = m.tameRate * (1 - hpFrac * 0.85) + (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
+  return Math.max(0, Math.min(0.95, p));
+}
+
+// ---------- endings ----------
+// Losing costs some gold and XP, then you wake at the last place you rested.
+function defeat(ch, b) {
+  const gold = Math.floor(ch.gold * DEFEAT.goldLoss);
+  ch.gold -= gold;
+  const xp = C.loseXp(ch, DEFEAT.xpLoss);
+  C.rest(ch);
+  ch.zone = null;
+  b.log.push(`You collapse. You wake at ${REST_SPOTS[ch.restSpot].name}, short ${gold} gold and ${xp} XP.`);
+  b.over = true; b.result = 'defeat'; b.turn = null;
 }
 
 function win(ch, b, rng) {
-  const m = MONSTERS[b.monster.id];
-  const gold = m.gold[0] + Math.floor(rng() * (m.gold[1] - m.gold[0] + 1));
-  ch.gold += gold;
-  ch.wins += 1;
-  b.log.push(`The ${m.name} falls. +${m.xp} XP, +${gold} gold.`);
+  b.over = true; b.turn = null;
+  b.result = b.defeated.length ? 'victory' : 'tamed';
+  const rewards = b.defeated.map(f => f.reward).filter(Boolean);
+  if (!rewards.length) return;
+  let gold = 0, xp = 0;
   const loot = [];
-  for (const [id, chance] of m.drops) {
-    if (rng() < chance && C.addItem(ch, id, 1)) loot.push(id);
+  const dropMult = C.stats(ch).dropMult;
+  for (const r of rewards) {
+    gold += r.gold[0] + Math.floor(rng() * (r.gold[1] - r.gold[0] + 1));
+    xp += r.xp;
+    for (const [item, chance] of r.drops) if (rng() < Math.min(0.95, chance * dropMult) && C.addItem(ch, item, 1)) loot.push(item);
   }
+  xp = Math.round(xp * (kit(ch).passive.xpMult || 1));
+  ch.gold += gold;
+  ch.wins += rewards.length;
+  b.log.push(`Victory! +${xp} XP, +${gold} gold.`);
   if (loot.length) b.log.push(`Found: ${loot.map(id => ITEMS[id].name).join(', ')}.`);
-  b.log.push(...C.gainXp(ch, m.xp));
-  b.over = true; b.result = 'victory'; b.loot = loot;
-  return b;
+  b.log.push(...C.gainXp(ch, xp));
+  b.loot = loot;
 }
 
-module.exports = { startBattle, act, tameChance, pickWeighted };
+// What the client sees: units with HP, effects and the upcoming turn order.
+function view(ch, b) {
+  if (!b) return null;
+  const fx = u => u.effects.map(e => ({ id: e.id, name: EFFECTS[e.id].name, turns: e.turns, bad: !!EFFECTS[e.id].bad }));
+  const self = me(b);
+  return {
+    zone: b.zone, round: b.round, over: b.over, result: b.result, log: b.log.slice(-40),
+    yourTurn: !!b.turn,
+    me: { effects: fx(self), resolve: self.resolve, combo: self.combo, charge: self.charge },
+    used: b.used,
+    readyAt: b.readyAt || {},
+    pet: b.allies.find(u => u.kind === 'pet') ? { name: b.allies.find(u => u.kind === 'pet').name } : null,
+    spirit: b.allies.find(u => u.kind === 'spirit' && u.turnsLeft > 0) ? true : false,
+    foes: b.foes.map(f => ({ key: f.key, name: f.name, level: f.level, hp: f.hp, maxHp: f.maxHp, boss: f.boss, effects: fx(f) })),
+    next: b.queue.map(k => unitByKey(b, k)).filter(u => u && alive(ch, u)).map(u => (u.kind === 'player' ? 'You' : u.name)),
+  };
+}
+
+module.exports = { startBattle, act, tameChance, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };
