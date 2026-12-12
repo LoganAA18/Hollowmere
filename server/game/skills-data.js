@@ -232,6 +232,9 @@ const PATH_KITS = {
 };
 const NOVICE_KIT = [['steady', 1], ['patchup', 5]];
 
+// Dwarf, Orc, Dragonoid, Fae, Revenant and Automaton kits are built from the Human ones (see skills-races.js).
+require('./skills-races').build(SKILLS, CLASS_KITS, PATH_KITS);
+
 const classKit = (race, cls) => (CLASS_KITS[race] && CLASS_KITS[race][cls]) || CLASS_KITS.human[cls] || [];
 const pathKit = (race, path) => (PATH_KITS[race] && PATH_KITS[race][path]) || PATH_KITS.human[path] || [];
 
@@ -244,6 +247,12 @@ const PATH_PASSIVES = {
     byRace: {
       elf: { name: 'Nightshade Thirst', hitEffect: { id: 'poison', turns: 2, chance: 0.25 }, dotHeal: { id: 'poison', pct: 0.5 },
         text: 'Your hits have a 25% chance to poison for 2 turns, and your poisons heal you for half the damage they deal.' },
+      fae: { name: 'Venom Thirst', hitEffect: { id: 'poison', turns: 2, chance: 0.25 }, dotHeal: { id: 'poison', pct: 0.5 },
+        text: 'Your hits have a 25% chance to poison for 2 turns, and your poisons heal you for half the damage they deal.' },
+      revenant: { name: 'Grave Thirst', hitEffect: { id: 'poison', turns: 2, chance: 0.25 }, dotHeal: { id: 'poison', pct: 0.5 },
+        text: 'Your hits have a 25% chance to rot the foe (poison) for 2 turns, and your rot heals you for half the damage it deals.' },
+      dragonoid: { name: 'Ember Thirst', hitEffect: { id: 'burn', turns: 2, chance: 0.25 }, dotHeal: { id: 'burn', pct: 0.5 },
+        text: 'Your hits have a 25% chance to burn for 2 turns, and your burns heal you for half the damage they deal.' },
     },
   },
 };
@@ -268,7 +277,7 @@ const BIG_HITTERS = ['aimedshot', 'heartseeker', 'sunder', 'lumennova', 'thousan
   'sunshot', 'sunpiercer', 'moonfall', 'starbornnova', 'thousandleaves', 'nightbloom'];
 for (const [id, sk] of Object.entries(SKILLS)) {
   if (sk.cd == null) sk.cd = COOLDOWN_BY_SLOT[sk.slot] ?? 2;
-  if (sk.fromRound == null && BIG_HITTERS.includes(id)) sk.fromRound = BIG_HITTER_ROUND;
+  if (sk.fromRound == null && (BIG_HITTERS.includes(id) || BIG_HITTERS.includes(sk.base))) sk.fromRound = BIG_HITTER_ROUND;
 }
 // Why a skill can't be used this round (or null if it can). readyAt = { skillId: first round it's usable again }
 function skillBlock(id, round, readyAt = {}) {

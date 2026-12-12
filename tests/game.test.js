@@ -242,19 +242,19 @@ test('combat v2: bleed and poison hurt each turn; stun skips a turn', () => {
   const w = C.createCharacter('Stn', 'dwarf');
   w.level = 14; w.cls = 'warden'; w.alloc.vit = 30; C.rest(w);
   const b2 = Combat.startBattle(w, 'mossbarrow', () => 0, { foes: ['mirebeetle'] });
-  Combat.act(w, b2, { type: 'skill', skill: 'shieldbash' }, () => 0.1);
+  Combat.act(w, b2, { type: 'skill', skill: 'dwarf_shieldbash' }, () => 0.1); // Dwarf Stonebash
   assert.ok(b2.log.some(l => l.includes('is stunned and can\'t move')), b2.log.join('\n'));
   assert.ok(!b2.log.some(l => l.includes('Mire Beetle hits you')));
 });
 
 test('combat v2: area skills hit every foe; heals and drain restore HP', () => {
-  const ch = C.createCharacter('Aoe', 'fae');
+  const ch = C.createCharacter('Aoe', 'human');
   ch.level = 25; ch.cls = 'arcanist'; ch.path = 'lightbinder'; ch.alloc.int = 60; C.rest(ch);
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup', 'reedskulk', 'mirebeetle'] });
   const before = b.foes.map(f => f.hp);
   Combat.act(ch, b, { type: 'skill', skill: 'starfall' }, () => 0.5);
   b.foes.forEach((f, i) => assert.ok(f.hp < before[i] || f.down, f.name));
-  const m = C.createCharacter('Heal', 'fae');
+  const m = C.createCharacter('Heal', 'human');
   m.level = 18; m.cls = 'arcanist'; C.rest(m); m.hp = 5;
   const b2 = Combat.startBattle(m, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
   Combat.act(m, b2, { type: 'skill', skill: 'mend' }, () => 0.5);
@@ -480,15 +480,15 @@ test('Lightbinder Chain Lightning jumps between foes; Beastcaller spirit joins t
   assert.equal(b.foes.filter((f, i) => f.hp < before[i]).length, 3);
   const s = hero('fae', 'stalker', 'beastcaller', 100);
   const b2 = practice(s);
-  Combat.act(s, b2, { type: 'skill', skill: 'spiritwild' }, () => 0.5);
+  Combat.act(s, b2, { type: 'skill', skill: 'fae_spiritwild' }, () => 0.5); // Fae Great Moth
   assert.ok(b2.allies.some(u => u.kind === 'spirit'));
 });
 
 test('once-per-fight skills can only be used once', () => {
   const ch = hero('dwarf', 'warden', 'guardian', 100);
   const b = practice(ch);
-  Combat.act(ch, b, { type: 'skill', skill: 'laststand' }, () => 0.5);
-  if (!b.over && b.turn) assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'laststand' }, () => 0.5), /once per fight/);
+  Combat.act(ch, b, { type: 'skill', skill: 'dwarf_laststand' }, () => 0.5);
+  if (!b.over && b.turn) assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'dwarf_laststand' }, () => 0.5), /once per fight/);
 });
 
 test('balance simulator runs and every Lv 50 focused setup beats a standard practice foe', () => {
@@ -538,4 +538,21 @@ test('Bloodreaver passive: hits can start bleeds and bleeds heal you', () => {
   assert.ok(b.log.some(l => /is bleeding/.test(l)), 'a plain hit should start a bleed');
   assert.ok(b.log.some(l => /Crimson Thirst: you recover/.test(l)) || b.over, 'the bleed tick should heal');
   assert.ok(C.selfView(ch).pathPassive.name === 'Crimson Thirst');
+});
+
+test('every race has its own full kit, built from the same slots', () => {
+  const D = require('../server/game/data');
+  for (const race of Object.keys(D.RACES)) for (const [cls, c] of Object.entries(D.CLASSES)) {
+    const k = D.classKit(race, cls);
+    assert.equal(k.length, 4);
+    if (race !== 'human') assert.ok(k.every(([id]) => id !== D.classKit('human', cls).find(([, l]) => l)[0] || race === 'human'), `${race} ${cls}`);
+    for (const p of Object.keys(c.paths)) {
+      const pk = D.pathKit(race, p);
+      assert.equal(pk.length, 4);
+      for (const [id] of pk) assert.ok(D.SKILLS[id] && D.SKILLS[id].name && D.SKILLS[id].desc, id);
+    }
+  }
+  assert.equal(D.SKILLS.dragonoid_rend.effect.id, 'burn');
+  assert.ok(D.SKILLS.dragonoid_sanguinefeast.consumeBurn);
+  assert.equal(D.SKILLS.dragonoid_heartseeker.fromRound, 3);
 });

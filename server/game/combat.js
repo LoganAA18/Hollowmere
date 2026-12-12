@@ -164,7 +164,7 @@ function addEffect(ch, b, target, eff, source) {
   const old = target.effects.find(e => e.id === eff.id);
   const entry = { id: eff.id, turns };
   if (eff.id === 'bleed') entry.power = Math.max(1, Math.round(source.atk * 0.35));
-  if (eff.id === 'burn') entry.power = Math.max(1, Math.round(source.matk * 0.3));
+  if (eff.id === 'burn') entry.power = Math.max(1, Math.round(Math.max(source.matk * 0.3, source.atk * 0.35)));
   // your poisons hurt by your attack; monster poison takes 6% of max HP
   if (eff.id === 'poison' && target.kind === 'foe' && source) entry.power = Math.max(1, Math.round(source.atk * 0.3));
   if (eff.root) entry.root = true;
@@ -191,7 +191,11 @@ function tickEffects(ch, b, u) {
       const pp = D.pathPassive(ch.race, ch.path);
       if (u.kind === 'foe' && pp && pp.dotHeal && pp.dotHeal.id === 'bleed') heal(ch, b, Math.round(e.power * pp.dotHeal.pct), pp.name);
     }
-    if (e.id === 'burn') { hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'burn', 'burns')} for ${e.power}.`); }
+    if (e.id === 'burn') {
+      hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'burn', 'burns')} for ${e.power}.`);
+      const pp = D.pathPassive(ch.race, ch.path);
+      if (u.kind === 'foe' && pp && pp.dotHeal && pp.dotHeal.id === 'burn') heal(ch, b, Math.round(e.power * pp.dotHeal.pct), pp.name);
+    }
     if (e.id === 'regen') {
       const before = getHp(ch, u);
       setHp(ch, u, before + Math.max(1, Math.round(s.maxHp * e.pct)));
@@ -495,6 +499,15 @@ function useSkill(ch, b, self, sk, pick, rng) {
         t.effects = t.effects.filter(e => e !== bl);
         hurt(ch, b, t, d); dealt += d;
         b.log.push(`The ${t.name}'s wounds burst for ${d}!`);
+      }
+    }
+    if (sk.consumeBurn) {
+      const bu = t.effects.find(e => e.id === 'burn');
+      if (bu) {
+        const d = Math.round(bu.power * bu.turns * sk.consumeBurn * extra);
+        t.effects = t.effects.filter(e => e !== bu);
+        hurt(ch, b, t, d); dealt += d;
+        b.log.push(`The flames on the ${t.name} flare for ${d}!`);
       }
     }
     if (sk.consumePoison) {
