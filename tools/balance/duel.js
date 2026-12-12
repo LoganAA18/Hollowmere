@@ -10,6 +10,12 @@ const D = require(path.join(G, 'data'));
 const C = require(path.join(G, 'character'));
 const S = require('./sim');
 
+if (process.env.ARMOR === '1') D.ARMOR.enabled = true;
+// TRIM=1 tries a Deadeye trim: Heartseeker power 3.0 -> 2.0 (HS=), Eagle Eye gives crit focus only
+if (process.env.TRIM === '1') {
+  D.SKILLS.heartseeker = { ...D.SKILLS.heartseeker, power: Number(process.env.HS || 2.0) };
+  D.SKILLS.eagleeye = { ...D.SKILLS.eagleeye, selfs: [{ id: 'focus', turns: 4 }] };
+}
 const N = Number(process.env.N || 40);
 const LEVEL = Number(process.env.LEVEL || 100);
 const MAX_ROUNDS = 60;
@@ -52,13 +58,16 @@ function addEffect(f, e, src) {
   f.effects = f.effects.filter(x => x.id !== e.id).concat(entry);
 }
 
+// PVP=1 tries PvP-only rules: less damage and healing, and no single hit over a share of max HP.
+const PVP = process.env.PVP === '1' ? { dmg: 0.6, heal: 0.8, maxHit: 0.35 } : null;
 function hurt(f, amt) {
+  if (PVP) amt = Math.min(amt * PVP.dmg, f.st.hp * PVP.maxHit);
   f.hp -= Math.round(amt * fatigue());
   if (f.hp <= 0 && has(f, 'unbreakable')) f.hp = 1;
   if (f.hp <= 0 && take(f, 'lifeward')) f.hp = Math.round(f.st.hp * 0.5);
   if (f.hp <= 0 && f.kit.passive.undying && !f.undying) { f.undying = true; f.hp = 1; }
 }
-const heal = (f, amt) => { f.hp = Math.min(f.st.hp, f.hp + Math.max(0, Math.round(amt / fatigue()))); };
+const heal = (f, amt) => { f.hp = Math.min(f.st.hp, f.hp + Math.max(0, Math.round(amt * (PVP ? PVP.heal : 1) / fatigue()))); };
 
 // One hit, same formula as the real engine.
 function strike(a, t, o, rng) {
@@ -66,8 +75,12 @@ function strike(a, t, o, rng) {
   if (has(a, 'daze') && rng() < 0.3) return 0;
   if (rng() < stat(t, 'dodge')) return 0;
   const atk = atkOverride ?? (magic ? a.st.matk : a.st.atk);
-  let dmg = Math.max(1, Math.round((atk * power - (magic || ignoreDef ? 0 : stat(t, 'def') * 0.5)) * (0.85 + rng() * 0.3)));
-  if (magic) dmg = Math.max(1, Math.round(dmg - stat(t, 'mdef') * 0.5));
+  let dmg;
+  if (D.ARMOR.enabled) dmg = C.armorHit(atk * power, magic ? stat(t, 'mdef') : ignoreDef ? 0 : stat(t, 'def'), rng);
+  else {
+    dmg = Math.max(1, Math.round((atk * power - (magic || ignoreDef ? 0 : stat(t, 'def') * 0.5)) * (0.85 + rng() * 0.3)));
+    if (magic) dmg = Math.max(1, Math.round(dmg - stat(t, 'mdef') * 0.5));
+  }
   let m = extra;
   if (has(a, 'fury')) m *= 1.3;
   if (has(a, 'inspired')) m *= 1.2;

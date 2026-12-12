@@ -101,6 +101,13 @@ function stats(ch) {
     mdef: 0.6 * e.spi + 0.3 * L,             // cuts spell damage taken
     spd: e.agi + 0.2 * L,                    // turn order and fleeing
   };
+  if (D.ARMOR.enabled) {
+    const a = D.ARMOR[ch.cls || 'novice'];
+    const at = ([lo, hi]) => lo + (hi - lo) * (L - 10) / 90;
+    out.armor = Math.max(0, Math.round(at(a.armor))); out.ward = Math.max(0, Math.round(at(a.ward)));
+    out.def = out.armor + 0.5 * e.vit + gear.def;
+    out.mdef = out.ward + 0.6 * e.spi;
+  }
   for (const k of ['hp', 'mp', 'atk', 'matk', 'def', 'mdef', 'spd']) out[k] = Math.max(1, Math.floor(out[k]));
   // chances are 0..1
   out.dodge = Math.min(R.maxDodge, 0.002 * e.agi + 0.0005 * e.luk + (passive.dodge || 0));
@@ -297,7 +304,13 @@ function selfView(ch) {
 
 class GameError extends Error {}
 
-module.exports = {
+// Damage of one hit under the class-armor rule (see ARMOR in data.js).
+function armorHit(power, def, rng) {
+  const base = power > def ? power - def : power * D.ARMOR.graze;
+  return Math.max(1, Math.round(base * (0.85 + rng() * 0.3)));
+}
+
+module.exports = { armorHit,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,

@@ -203,8 +203,12 @@ function strike(ch, b, attacker, target, opts, rng) {
     b.log.push(target.kind === 'player' ? `You dodge ${label(attacker).toLowerCase()}'s attack!` : `${label(target)} dodges!`);
     return 0;
   }
-  let dmg = damage(magic ? a.matk : a.atk, magic || ignoreDef ? 0 : t.def, power, rng);
-  if (magic) dmg = Math.max(1, Math.round(dmg - t.mdef * 0.5));
+  let dmg;
+  if (D.ARMOR.enabled) dmg = C.armorHit((magic ? a.matk : a.atk) * power, magic ? t.mdef : ignoreDef ? 0 : t.def, rng);
+  else {
+    dmg = damage(magic ? a.matk : a.atk, magic || ignoreDef ? 0 : t.def, power, rng);
+    if (magic) dmg = Math.max(1, Math.round(dmg - t.mdef * 0.5));
+  }
 
   // attacker bonuses
   let mult = extraMult;

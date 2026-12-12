@@ -16,6 +16,21 @@ const STAT_RULES = {
   maxCrit: 0.50,       // critical hit chance never goes above this
 };
 
+// Class armor (TRIAL, off until Logan approves). When on:
+//   Defense = class armor + half Vitality, Ward = class ward + 0.6 Spirit
+//   hit Power (attack x skill multiplier) above Defense: damage = Power - Defense
+//   Power at or below Defense: a graze for `graze` of Power, so nobody is immune
+// Values are [at Lv 10, at Lv 100], straight line in between (and below).
+const ARMOR = {
+  enabled: false,
+  graze: 0.10,
+  novice:   { armor: [2, 2],   ward: [2, 2] },
+  warden:   { armor: [20, 80], ward: [8, 30] },   // heavy
+  duelist:  { armor: [12, 47], ward: [5, 20] },   // medium
+  stalker:  { armor: [8, 33],  ward: [6, 25] },   // light
+  arcanist: { armor: [4, 14],  ward: [20, 70] },  // cloth, strongest ward
+};
+
 // Bonus stats for each promotion. They go on top of the cap.
 // stage 'class' bonuses follow your class's focus, 'path' bonuses your path's focus.
 const PROMOTIONS = [
@@ -233,5 +248,5 @@ const TOWN = {
 };
 
 module.exports = {
-  STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
+  STAT_RULES, ARMOR, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
   RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN };

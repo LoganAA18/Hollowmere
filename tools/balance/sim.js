@@ -11,6 +11,8 @@ const C = require(path.join(G, 'character'));
 const Combat = require(path.join(G, 'combat'));
 const { refEncounter } = require(path.join(G, 'reference'));
 
+// ARMOR=1 tries the class-armor rule (D.ARMOR) without turning it on in the game
+if (process.env.ARMOR === '1') D.ARMOR.enabled = true;
 const N = Number(process.env.N || 120);
 const LEVELS = (process.env.LEVELS || '10,25,50,75,100').split(',').map(Number);
 const KINDS = ['standard', 'group', 'boss', 'challenge'];
