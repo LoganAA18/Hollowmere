@@ -476,7 +476,7 @@ test('Lightbinder Chain Lightning jumps between foes; Beastcaller spirit joins t
   const ch = hero('elf', 'arcanist', 'lightbinder', 50);
   const b = practice(ch, 'group');
   const before = b.foes.map(f => f.hp);
-  Combat.act(ch, b, { type: 'skill', skill: 'chainlightning' }, () => 0.5);
+  Combat.act(ch, b, { type: 'skill', skill: 'aurorachain' }, () => 0.5); // Elf version of Chain Lightning
   assert.equal(b.foes.filter((f, i) => f.hp < before[i]).length, 3);
   const s = hero('fae', 'stalker', 'beastcaller', 100);
   const b2 = practice(s);

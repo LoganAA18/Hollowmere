@@ -293,7 +293,7 @@ function selfView(ch) {
     className: cls ? cls.name : null,
     pathName: cls && ch.path ? cls.paths[ch.path].name : null,
     race: ch.race,
-    pathPassive: ch.path && D.PATH_PASSIVES[ch.path] ? { name: D.PATH_PASSIVES[ch.path].name, text: D.PATH_PASSIVES[ch.path].text } : null,
+    pathPassive: (pp => pp ? { name: pp.name, text: pp.text } : null)(ch.path && D.pathPassive(ch.race, ch.path)),
     raceKit: { signature: D.RACE_KITS[ch.race].signature, passive: D.RACE_KITS[ch.race].passiveText, twist: D.RACE_KITS[ch.race].twistText },
     classPreview: !ch.cls ? Object.fromEntries(Object.keys(CLASSES).map(c => [c, D.classKit(ch.race, c).map(([id, level]) => ({ id, level, name: SKILLS[id].name }))])) : null,
     pathPreview: ch.cls && !ch.path ? Object.fromEntries(Object.keys(CLASSES[ch.cls].paths).map(pt => [pt, D.pathKit(ch.race, pt).map(([id, level]) => ({ id, level, name: SKILLS[id].name }))])) : null,

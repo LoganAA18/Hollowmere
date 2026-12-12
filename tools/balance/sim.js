@@ -80,15 +80,17 @@ function chooseAction(ch, b) {
       if (sk.spendCombo) p += sk.spendCombo * self.combo;
       if (sk.lowHpBonus && target.hp < target.maxHp * 0.3) p *= 1 + sk.lowHpBonus;
       if (sk.markedBonus && has(target, 'mark')) p *= 1 + sk.markedBonus;
+      if (sk.vsEffect && has(target, sk.vsEffect.id)) p *= 1 + sk.vsEffect.bonus;
       if (sk.critBonus || sk.sureCrit) p *= 1.2;
       v += atk * p;
     }
+    if (sk.consumePoison) v += live.reduce((a, f) => { const po = f.effects.find(e => e.id === 'poison'); return a + (po && po.power ? po.power * po.turns * 2 : 0); }, 0);
     if (sk.consumeBleed) v += live.reduce((a, f) => { const bl = f.effects.find(e => e.id === 'bleed'); return a + (bl ? bl.power * bl.turns * 2 : 0); }, 0);
     for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) {
       const tgts = sk.target === 'allFoes' ? live : [target];
       const fresh = tgts.filter(t => !has(t, e.id)).length;
       if (!fresh) continue;
-      const val = { stun: 0.8, freeze: 1.6, slow: 0.3, weaken: 0.6, daze: 0.5, mark: 0.9, sunder: 0.8, bleed: 0.35 * e.turns, burn: 0.3 * e.turns, poison: 0.3 * e.turns }[e.id] || 0.3;
+      const val = { stun: 0.8, freeze: 1.6, slow: 0.3, weaken: 0.6, daze: 0.5, mark: 0.9, sunder: 0.8, exposed: 0.3, bleed: 0.35 * e.turns, burn: 0.3 * e.turns, poison: 0.3 * e.turns }[e.id] || 0.3;
       v += atk * val * fresh * (e.chance ?? 1);
     }
     if (sk.heal) { const amt = s.hp * sk.heal.pct + C.effective(s.spi) * sk.heal.spi; v += hpFrac < 0.35 ? amt * 3 : hpFrac < 0.55 ? amt * 1.2 : hpFrac < 0.75 ? amt * 0.3 : 0; }
@@ -97,7 +99,7 @@ function chooseAction(ch, b) {
       if (has(self, e.id) && e.id !== 'guard') continue;
       const off = { fury: 1.0, inspired: 0.7, focus: 0.6, empower: 0.5, surecrit: 0.5, overclock: 0.6, lifesteal: hpFrac < 0.8 ? 0.8 : 0.4, bond: pet ? 0.6 : 0 }[e.id];
       const offBase = e.id === 'bond' && pet ? Combat.unitStats(ch, pet).atk : atk;
-      const def = { harden: 0.5, ward: 0.6, evade: 0.5, guard: 0.3, regen: 0.4, snare: 0.4 }[e.id];
+      const def = { harden: 0.5, ward: 0.6, evade: 0.5, guard: 0.3, regen: 0.4, snare: 0.4, thorns: 0.4 }[e.id];
       const emergency = { unbreakable: 1, lifeward: 1 }[e.id];
       if (off) v += offBase * off * (foesHp > atk * 3 ? 1 : 0.2);
       if (def) v += atk * def * (hpFrac < 0.8 ? 1 : 0.3);

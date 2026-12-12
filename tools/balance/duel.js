@@ -42,7 +42,7 @@ function stat(f, k) {
   if (k === 'spd') { if (has(f, 'slow')) v *= 0.6; if (has(f, 'overclock')) v *= 1.3; }
   if ((k === 'def' || k === 'mdef') && has(f, 'harden')) v *= 1.5;
   if (k === 'def' && has(f, 'sunder')) v *= 0.5;
-  if (k === 'dodge') { if (has(f, 'evade')) v = Math.min(0.6, v + 0.25); }
+  if (k === 'dodge') { if (has(f, 'evade')) v = Math.min(0.6, v + 0.25); if (has(f, 'exposed')) v = 0; }
   if (k === 'crit' && has(f, 'focus')) v += 0.4;
   return v;
 }
@@ -54,6 +54,8 @@ function addEffect(f, e, src) {
   const entry = { id: e.id, turns, src };
   if (e.id === 'bleed') entry.power = Math.round(src.st.atk * 0.35);
   if (e.id === 'burn') entry.power = Math.round(src.st.matk * 0.3);
+  if (e.id === 'poison') entry.power = Math.round(src.st.atk * 0.3);
+  if (e.root) entry.root = true;
   if (e.id === 'regen') entry.pct = e.pct || 0.06;
   f.effects = f.effects.filter(x => x.id !== e.id).concat(entry);
 }
@@ -98,11 +100,13 @@ function strike(a, t, o, rng) {
   if (crit) dmg = Math.round(dmg * 1.5);
   if (take(t, 'guard')) dmg = Math.max(1, Math.floor(dmg / 2));
   hurt(t, dmg);
-  const pp = atkOverride == null && D.PATH_PASSIVES[a.path];
-  if (pp && pp.hitBleed && !has(t, 'bleed') && rng() < pp.hitBleed) addEffect(t, { id: 'bleed', turns: 2 }, a);
+  const pp = atkOverride == null && D.pathPassive(a.race, a.path);
+  if (pp && pp.hitEffect && !has(t, pp.hitEffect.id) && rng() < pp.hitEffect.chance) addEffect(t, { id: pp.hitEffect.id, turns: pp.hitEffect.turns }, a);
+  if (!magic && atkOverride == null && has(t, 'thorns')) hurt(a, Math.max(1, Math.round(dmg * 0.25)));
   if (atkOverride == null) { a.combo = Math.min(5, a.combo + 1); if (has(a, 'lifesteal')) heal(a, Math.round(dmg * 0.2)); }
   t.resolve = Math.min(5, t.resolve + 1);
-  if (take(t, 'snare')) addEffect(a, { id: 'stun', turns: 1 });
+  const sn = take(t, 'snare');
+  if (sn) { addEffect(a, { id: 'stun', turns: 1 }); if (sn.root) addEffect(a, { id: 'slow', turns: 2 }); }
   return dmg;
 }
 
@@ -126,11 +130,13 @@ function useSkill(a, t, id, rng) {
   if (sk.spendCombo) { extra *= 1 + (sk.spendCombo * a.combo) / sk.power; a.combo = 0; }
   // In a duel there is one target: multi-target skills hit it once per pick (hits for chain/random count once).
   let dealt = 0;
+  if (sk.consumePoison) { const po = take(t, 'poison'); if (po && po.power) { const d = Math.round(po.power * po.turns * sk.consumePoison * extra); hurt(t, d); dealt += d; } }
   if (sk.consumeBleed) { const bl = take(t, 'bleed'); if (bl) { const d = Math.round(bl.power * bl.turns * sk.consumeBleed * extra); hurt(t, d); dealt += d; } }
   if (sk.power) {
     let m = extra;
     if (sk.lowHpBonus && t.hp < t.st.hp * 0.3) m *= 1 + sk.lowHpBonus;
     if (sk.markedBonus && has(t, 'mark')) m *= 1 + sk.markedBonus;
+    if (sk.vsEffect && has(t, sk.vsEffect.id)) m *= 1 + sk.vsEffect.bonus;
     const hits = sk.target === 'chain' ? 1 : sk.target === 'randomFoes' ? (sk.distinct ? 1 : sk.hits) : sk.hits || 1;
     let total = 0;
     for (let i = 0; i < hits && t.hp > 0; i++) total += strike(a, t, { power: sk.power, magic: !!sk.magic, critBonus: sk.critBonus || 0, sureCrit: !!sk.sureCrit, ignoreDef: !!sk.ignoreDef, skill: true, extra: m, pen: C.skillPen(sk) + C.classPen(a.cls) }, rng);
@@ -169,16 +175,18 @@ function choose(a, t) {
       let p = sk.power * hits + (sk.spendResolve || 0) * a.resolve + (sk.spendCombo || 0) * a.combo;
       if (sk.lowHpBonus && t.hp < t.st.hp * 0.3) p *= 1 + sk.lowHpBonus;
       if (sk.markedBonus && has(t, 'mark')) p *= 1 + sk.markedBonus;
+      if (sk.vsEffect && has(t, sk.vsEffect.id)) p *= 1 + sk.vsEffect.bonus;
       if (sk.critBonus || sk.sureCrit) p *= 1.2;
       v += atk * p;
     }
-    for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) if (!has(t, e.id)) v += atk * ({ stun: 0.8, freeze: 1.6, slow: 0.3, weaken: 0.6, daze: 0.5, mark: 0.9, sunder: 0.8, bleed: 0.35 * e.turns, burn: 0.3 * e.turns, poison: 0.3 * e.turns }[e.id] || 0.3) * (e.chance ?? 1);
+    for (const [key, id] of [['consumeBleed', 'bleed'], ['consumePoison', 'poison']]) if (sk[key]) { const d = t.effects.find(e => e.id === id); if (d && d.power) v += d.power * d.turns * sk[key]; }
+    for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) if (!has(t, e.id)) v += atk * ({ stun: 0.8, freeze: 1.6, slow: 0.3, weaken: 0.6, daze: 0.5, mark: 0.9, sunder: 0.8, exposed: 0.3, bleed: 0.35 * e.turns, burn: 0.3 * e.turns, poison: 0.3 * e.turns }[e.id] || 0.3) * (e.chance ?? 1);
     if (sk.heal) { const amt = a.st.hp * sk.heal.pct + C.effective(a.st.spi) * sk.heal.spi; v += hpFrac < 0.35 ? amt * 3 : hpFrac < 0.55 ? amt * 1.2 : hpFrac < 0.75 ? amt * 0.3 : 0; }
     if (sk.drain && sk.power) v += atk * sk.power * sk.drain * (hpFrac < 0.7 ? 1.5 : 0.3);
     for (const e of [sk.self, ...(sk.selfs || [])].filter(Boolean)) {
       if (has(a, e.id) && e.id !== 'guard') continue;
       v += atk * ({ fury: 1, inspired: 0.7, focus: 0.6, empower: 0.5, surecrit: 0.5, overclock: 0.6, lifesteal: 0.6, bond: a.pet ? 0.6 : 0,
-        harden: 0.5, ward: 0.6, evade: 0.5, guard: 0.3, regen: 0.4, snare: 0.4 }[e.id] || 0);
+        harden: 0.5, ward: 0.6, evade: 0.5, guard: 0.3, regen: 0.4, snare: 0.4, thorns: 0.4 }[e.id] || 0);
       if (e.id === 'unbreakable' || e.id === 'lifeward') v += hpFrac < 0.35 ? atk * 2.5 : 0;
     }
     if (sk.summon) v += atk * 1.6;
@@ -195,10 +203,10 @@ function choose(a, t) {
 function tick(f) {
   let canAct = true;
   for (const e of f.effects) {
-    if (e.id === 'poison') hurt(f, Math.round(f.st.hp * 0.06));
+    if (e.id === 'poison') hurt(f, e.power || Math.round(f.st.hp * 0.06));
     if (e.id === 'bleed' || e.id === 'burn') hurt(f, e.power);
-    const pp = e.id === 'bleed' && e.src && D.PATH_PASSIVES[e.src.path];
-    if (pp && pp.bleedHeal) heal(e.src, Math.round(e.power * pp.bleedHeal));
+    const pp = e.src && D.pathPassive(e.src.race, e.src.path);
+    if (pp && pp.dotHeal && pp.dotHeal.id === e.id && e.power) heal(e.src, Math.round(e.power * pp.dotHeal.pct));
     if (e.id === 'regen') heal(f, Math.round(f.st.hp * e.pct));
     if (e.id === 'stun' || e.id === 'freeze') canAct = false;
   }

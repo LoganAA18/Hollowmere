@@ -119,6 +119,7 @@ function unitStats(ch, u) {
   if (hasEffect(u, 'harden')) { s.def *= 1.5; s.mdef *= 1.5; }
   if (hasEffect(u, 'sunder')) s.def *= 0.5;
   if (hasEffect(u, 'evade')) s.dodge = Math.min(0.6, s.dodge + 0.25);
+  if (hasEffect(u, 'exposed')) s.dodge = 0;
   if (hasEffect(u, 'focus')) s.crit += 0.4;
   return s;
 }
@@ -164,6 +165,9 @@ function addEffect(ch, b, target, eff, source) {
   const entry = { id: eff.id, turns };
   if (eff.id === 'bleed') entry.power = Math.max(1, Math.round(source.atk * 0.35));
   if (eff.id === 'burn') entry.power = Math.max(1, Math.round(source.matk * 0.3));
+  // your poisons hurt by your attack; monster poison takes 6% of max HP
+  if (eff.id === 'poison' && target.kind === 'foe' && source) entry.power = Math.max(1, Math.round(source.atk * 0.3));
+  if (eff.root) entry.root = true;
   if (eff.id === 'regen') entry.pct = eff.pct || 0.06;
   if (old) Object.assign(old, entry); // re-applying refreshes it
   else target.effects.push(entry);
@@ -177,11 +181,15 @@ function tickEffects(ch, b, u) {
   let canAct = true;
   for (const e of u.effects) {
     if (u.kind === 'pet') continue;
-    if (e.id === 'poison') { const d = Math.max(1, Math.round(s.maxHp * 0.06)); hurt(ch, b, u, d); b.log.push(`${label(u)} ${verb(u, 'take', 'takes')} ${d} poison damage.`); }
+    if (e.id === 'poison') {
+      const d = e.power || Math.max(1, Math.round(s.maxHp * 0.06)); hurt(ch, b, u, d); b.log.push(`${label(u)} ${verb(u, 'take', 'takes')} ${d} poison damage.`);
+      const pp = D.pathPassive(ch.race, ch.path);
+      if (u.kind === 'foe' && pp && pp.dotHeal && pp.dotHeal.id === 'poison') heal(ch, b, Math.round(d * pp.dotHeal.pct), pp.name);
+    }
     if (e.id === 'bleed') {
       hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'bleed', 'bleeds')} for ${e.power}.`);
-      const pp = D.PATH_PASSIVES[ch.path];
-      if (u.kind === 'foe' && pp && pp.bleedHeal) heal(ch, b, Math.round(e.power * pp.bleedHeal), pp.name);
+      const pp = D.pathPassive(ch.race, ch.path);
+      if (u.kind === 'foe' && pp && pp.dotHeal && pp.dotHeal.id === 'bleed') heal(ch, b, Math.round(e.power * pp.dotHeal.pct), pp.name);
     }
     if (e.id === 'burn') { hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'burn', 'burns')} for ${e.power}.`); }
     if (e.id === 'regen') {
@@ -261,8 +269,8 @@ function strike(ch, b, attacker, target, opts, rng) {
   if (attacker.kind === 'player') {
     attacker.combo = Math.min(MAX_COMBO, attacker.combo + 1);
     if (hasEffect(attacker, 'lifesteal')) heal(ch, b, Math.round(dmg * 0.2), 'Bloodthirst');
-    const pp = D.PATH_PASSIVES[ch.path];
-    if (pp && pp.hitBleed && !hasEffect(target, 'bleed') && rng() < pp.hitBleed) tryInflict(ch, b, target, { id: 'bleed', turns: 2 }, a, rng);
+    const pp = D.pathPassive(ch.race, ch.path);
+    if (pp && pp.hitEffect && !hasEffect(target, pp.hitEffect.id) && rng() < pp.hitEffect.chance) tryInflict(ch, b, target, { id: pp.hitEffect.id, turns: pp.hitEffect.turns }, a, rng);
   }
   if (attacker.kind === 'pet' && hasEffect(me(b), 'bond')) heal(ch, b, Math.round(dmg * 0.3), 'Wild Bond');
   if (target.kind === 'player') {
@@ -271,7 +279,13 @@ function strike(ch, b, attacker, target, opts, rng) {
     if (sn && attacker.kind === 'foe' && attacker.hp > 0) {
       target.effects = target.effects.filter(e => e !== sn);
       addEffect(ch, b, attacker, { id: 'stun', turns: 1 });
-      b.log.push(`The ${attacker.name} is caught in your snare!`);
+      if (sn.root) addEffect(ch, b, attacker, { id: 'slow', turns: 2 });
+      b.log.push(`The ${attacker.name} is caught in your ${sn.root ? 'vines' : 'snare'}!`);
+    }
+    if (!magic && attacker.kind === 'foe' && attacker.hp > 0 && hasEffect(target, 'thorns')) {
+      const back = Math.max(1, Math.round(dmg * 0.25));
+      hurt(ch, b, attacker, back);
+      b.log.push(`Thorns cut the ${attacker.name} for ${back}.`);
     }
   }
   return dmg;
@@ -483,8 +497,18 @@ function useSkill(ch, b, self, sk, pick, rng) {
         b.log.push(`The ${t.name}'s wounds burst for ${d}!`);
       }
     }
+    if (sk.consumePoison) {
+      const po = t.effects.find(e => e.id === 'poison');
+      if (po) {
+        const d = Math.round((po.power || 1) * po.turns * sk.consumePoison * extra);
+        t.effects = t.effects.filter(e => e !== po);
+        hurt(ch, b, t, d); dealt += d;
+        b.log.push(`The poison in the ${t.name} blooms for ${d}!`);
+      }
+    }
     if (sk.power) {
       let mult = extra;
+      if (sk.vsEffect && hasEffect(t, sk.vsEffect.id)) mult *= 1 + sk.vsEffect.bonus;
       if (sk.lowHpBonus && t.hp < t.maxHp * 0.3) mult *= 1 + sk.lowHpBonus;
       if (sk.markedBonus && hasEffect(t, 'mark')) mult *= 1 + sk.markedBonus;
       let total = 0;
