@@ -529,3 +529,13 @@ test('skills have cooldowns and big hitters unlock on round 3', () => {
   // every skill has a cooldown number
   for (const sk of Object.values(D.SKILLS)) assert.equal(typeof sk.cd, 'number', sk.name);
 });
+
+test('Bloodreaver passive: hits can start bleeds and bleeds heal you', () => {
+  const ch = require('../tools/balance/sim').makeChar('human', 'duelist', 'bloodreaver', 50);
+  const b = practice(ch, 'challenge', () => 0.2);  // low rolls: the 25% bleed chance hits
+  ch.hp = 100;
+  Combat.act(ch, b, { type: 'attack' }, () => 0.2);
+  assert.ok(b.log.some(l => /is bleeding/.test(l)), 'a plain hit should start a bleed');
+  assert.ok(b.log.some(l => /Crimson Thirst: you recover/.test(l)) || b.over, 'the bleed tick should heal');
+  assert.ok(C.selfView(ch).pathPassive.name === 'Crimson Thirst');
+});

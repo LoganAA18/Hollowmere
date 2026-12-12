@@ -338,6 +338,7 @@
       statAllocator(),
       h('div', { class: 'section-title' }, 'Skills'),
       h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
+      m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
       h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
       m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + m.upcomingSkills.map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'In a fight'),

@@ -164,6 +164,13 @@ const NOVICE_KIT = [['steady', 1], ['patchup', 5]];
 const classKit = (race, cls) => (CLASS_KITS[race] && CLASS_KITS[race][cls]) || CLASS_KITS.human[cls] || [];
 const pathKit = (race, path) => (PATH_KITS[race] && PATH_KITS[race][path]) || PATH_KITS.human[path] || [];
 
+// ---------- path passives ----------
+// Always on once you take the path. Only paths that need extra identity have one so far.
+const PATH_PASSIVES = {
+  bloodreaver: { name: 'Crimson Thirst', hitBleed: 0.25, bleedHeal: 0.5,
+    text: 'Your hits have a 25% chance to start a 2-turn bleed, and your bleeds heal you for half the damage they deal.' },
+};
+
 // ---------- cooldowns ----------
 // cd = how many of your turns you wait before using the skill again (0 = every turn).
 // A skill can set its own cd; otherwise it gets the default for its slot.
@@ -189,4 +196,4 @@ function skillBlock(id, round, readyAt = {}) {
 // Call after using a skill in `round`.
 function startCooldown(id, round, readyAt) { const cd = SKILLS[id].cd || 0; if (cd > 0) readyAt[id] = round + cd + 1; }
 
-module.exports = { COOLDOWN_BY_SLOT, BIG_HITTER_ROUND, BIG_HITTERS, skillBlock, startCooldown, EFFECTS, SKILLS, RACE_KITS, SIGNATURE_LEVEL, CLASS_KITS, PATH_KITS, NOVICE_KIT, classKit, pathKit };
+module.exports = { PATH_PASSIVES, COOLDOWN_BY_SLOT, BIG_HITTER_ROUND, BIG_HITTERS, skillBlock, startCooldown, EFFECTS, SKILLS, RACE_KITS, SIGNATURE_LEVEL, CLASS_KITS, PATH_KITS, NOVICE_KIT, classKit, pathKit };

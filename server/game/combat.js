@@ -178,7 +178,11 @@ function tickEffects(ch, b, u) {
   for (const e of u.effects) {
     if (u.kind === 'pet') continue;
     if (e.id === 'poison') { const d = Math.max(1, Math.round(s.maxHp * 0.06)); hurt(ch, b, u, d); b.log.push(`${label(u)} ${verb(u, 'take', 'takes')} ${d} poison damage.`); }
-    if (e.id === 'bleed') { hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'bleed', 'bleeds')} for ${e.power}.`); }
+    if (e.id === 'bleed') {
+      hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'bleed', 'bleeds')} for ${e.power}.`);
+      const pp = D.PATH_PASSIVES[ch.path];
+      if (u.kind === 'foe' && pp && pp.bleedHeal) heal(ch, b, Math.round(e.power * pp.bleedHeal), pp.name);
+    }
     if (e.id === 'burn') { hurt(ch, b, u, e.power); b.log.push(`${label(u)} ${verb(u, 'burn', 'burns')} for ${e.power}.`); }
     if (e.id === 'regen') {
       const before = getHp(ch, u);
@@ -257,6 +261,8 @@ function strike(ch, b, attacker, target, opts, rng) {
   if (attacker.kind === 'player') {
     attacker.combo = Math.min(MAX_COMBO, attacker.combo + 1);
     if (hasEffect(attacker, 'lifesteal')) heal(ch, b, Math.round(dmg * 0.2), 'Bloodthirst');
+    const pp = D.PATH_PASSIVES[ch.path];
+    if (pp && pp.hitBleed && !hasEffect(target, 'bleed') && rng() < pp.hitBleed) tryInflict(ch, b, target, { id: 'bleed', turns: 2 }, a, rng);
   }
   if (attacker.kind === 'pet' && hasEffect(me(b), 'bond')) heal(ch, b, Math.round(dmg * 0.3), 'Wild Bond');
   if (target.kind === 'player') {

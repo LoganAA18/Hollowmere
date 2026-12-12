@@ -51,7 +51,7 @@ function addEffect(f, e, src) {
   if (BAD(e.id) && (f.kit.passive.immune || []).includes(e.id)) return;
   let turns = e.turns - (BAD(e.id) ? f.kit.twist.shorterBad || 0 : 0);
   if (turns <= 0) return;
-  const entry = { id: e.id, turns };
+  const entry = { id: e.id, turns, src };
   if (e.id === 'bleed') entry.power = Math.round(src.st.atk * 0.35);
   if (e.id === 'burn') entry.power = Math.round(src.st.matk * 0.3);
   if (e.id === 'regen') entry.pct = e.pct || 0.06;
@@ -98,6 +98,8 @@ function strike(a, t, o, rng) {
   if (crit) dmg = Math.round(dmg * 1.5);
   if (take(t, 'guard')) dmg = Math.max(1, Math.floor(dmg / 2));
   hurt(t, dmg);
+  const pp = atkOverride == null && D.PATH_PASSIVES[a.path];
+  if (pp && pp.hitBleed && !has(t, 'bleed') && rng() < pp.hitBleed) addEffect(t, { id: 'bleed', turns: 2 }, a);
   if (atkOverride == null) { a.combo = Math.min(5, a.combo + 1); if (has(a, 'lifesteal')) heal(a, Math.round(dmg * 0.2)); }
   t.resolve = Math.min(5, t.resolve + 1);
   if (take(t, 'snare')) addEffect(a, { id: 'stun', turns: 1 });
@@ -195,6 +197,8 @@ function tick(f) {
   for (const e of f.effects) {
     if (e.id === 'poison') hurt(f, Math.round(f.st.hp * 0.06));
     if (e.id === 'bleed' || e.id === 'burn') hurt(f, e.power);
+    const pp = e.id === 'bleed' && e.src && D.PATH_PASSIVES[e.src.path];
+    if (pp && pp.bleedHeal) heal(e.src, Math.round(e.power * pp.bleedHeal));
     if (e.id === 'regen') heal(f, Math.round(f.st.hp * e.pct));
     if (e.id === 'stun' || e.id === 'freeze') canAct = false;
   }
