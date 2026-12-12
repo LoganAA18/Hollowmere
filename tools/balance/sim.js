@@ -13,7 +13,7 @@ const { refEncounter } = require(path.join(G, 'reference'));
 
 const N = Number(process.env.N || 120);
 const LEVELS = (process.env.LEVELS || '10,25,50,75,100').split(',').map(Number);
-const KINDS = ['standard', 'group', 'boss'];
+const KINDS = ['standard', 'group', 'boss', 'challenge'];
 
 // Seeded random so runs can be compared.
 function rngFrom(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -140,6 +140,7 @@ function run() {
           }
           // one number per combo: average win rate, with bosses counting double
           r.score = (r.standard.win + r.group.win + 2 * r.boss.win) / 4;
+          r.hard = r.challenge.win;
           rows.push(r);
         }
       }
@@ -163,19 +164,19 @@ function report(rows) {
     // by class/path
     const groups = {};
     for (const r of lr) (groups[r.path || r.cls] ||= []).push(r);
-    out.push('| Class / path | Standard win | Group win | Boss win | Rounds (std) | Score | Spread across races |');
-    out.push('| --- | --- | --- | --- | --- | --- | --- |');
+    out.push('| Class / path | Standard win | Group win | Boss win | Rounds (boss) | Score | Spread across races | Hard boss win |');
+    out.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const [g, rs] of Object.entries(groups)) {
       const avg = k => rs.reduce((a, r) => a + r[k].win, 0) / rs.length;
       const sc = rs.map(r => r.score);
-      out.push(`| ${g} | ${pct(avg('standard'))} | ${pct(avg('group'))} | ${pct(avg('boss'))} | ${(rs.reduce((a, r) => a + r.standard.rounds, 0) / rs.length).toFixed(1)} | ${pct(sc.reduce((a, b) => a + b, 0) / sc.length)} | ${pct(Math.min(...sc))} to ${pct(Math.max(...sc))} |`);
+      out.push(`| ${g} | ${pct(avg('standard'))} | ${pct(avg('group'))} | ${pct(avg('boss'))} | ${(rs.reduce((a, r) => a + r.boss.rounds, 0) / rs.length).toFixed(1)} | ${pct(sc.reduce((a, b) => a + b, 0) / sc.length)} | ${pct(Math.min(...sc))} to ${pct(Math.max(...sc))} | ${pct(avg('challenge'))} |`);
     }
     // by race
     const byRace = {};
-    for (const r of lr) (byRace[r.race] ||= []).push(r.score);
-    out.push('\n| Race | Score |');
-    out.push('| --- | --- |');
-    for (const [race, sc] of Object.entries(byRace)) out.push(`| ${race} | ${pct(sc.reduce((a, b) => a + b, 0) / sc.length)} |`);
+    for (const r of lr) (byRace[r.race] ||= []).push(r);
+    out.push('\n| Race | Score | Hard boss win |');
+    out.push('| --- | --- | --- |');
+    for (const [race, rs] of Object.entries(byRace)) out.push(`| ${race} | ${pct(rs.reduce((a, r) => a + r.score, 0) / rs.length)} | ${pct(rs.reduce((a, r) => a + r.hard, 0) / rs.length)} |`);
     out.push('');
   }
   return out.join('\n');

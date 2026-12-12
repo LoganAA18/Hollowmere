@@ -411,3 +411,89 @@ test('saves with old v0.1 race ids still load', () => {
   assert.equal(C.load(as('cindrel')).race, 'dragonoid');
   assert.equal(C.load(as('fae')).race, 'fae');
 });
+
+// ---------- skills v3: race kits and class mechanics ----------
+const D = require('../server/game/data');
+const { refEncounter } = require('../server/game/reference');
+function practice(ch, kind = 'standard', rng = () => 0.5) {
+  const units = refEncounter(ch.level, kind).map((m, i) => Combat.foeUnit(m, 'f' + i));
+  return Combat.startBattle(ch, 'practice', rng, { units });
+}
+function hero(race, cls, pathId, level) {
+  const ch = C.createCharacter('Kit' + race.slice(0, 3), race);
+  ch.level = level; ch.cls = cls; ch.path = pathId || null; ch.alloc.vit = 40; ch.alloc.str = 40; ch.alloc.int = 40;
+  C.rest(ch); return ch;
+}
+
+test('every race has a signature skill, passive and twist; every class and path has a 4-skill kit', () => {
+  for (const [race, k] of Object.entries(D.RACE_KITS)) {
+    assert.ok(D.SKILLS[k.signature], race);
+    assert.ok(k.passiveText && k.twistText, race);
+    for (const [cls, c] of Object.entries(D.CLASSES)) {
+      assert.equal(D.classKit(race, cls).length, 4);
+      for (const p of Object.keys(c.paths)) assert.equal(D.pathKit(race, p).length, 4);
+    }
+  }
+  for (const [id, sk] of Object.entries(D.SKILLS)) assert.ok(sk.name && sk.desc && sk.mp > 0 && sk.target, id);
+});
+
+test('Warden Resolve builds when hit and Retaliate spends it', () => {
+  const ch = hero('human', 'warden', null, 22);
+  const b = practice(ch);
+  b.allies[0].resolve = 4;
+  Combat.act(ch, b, { type: 'skill', skill: 'retaliate' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('4 Resolve')));
+  assert.ok(b.allies[0].resolve <= 1); // spent, then maybe one hit taken
+});
+
+test('Duelist Combo builds per hit and Execution spends it', () => {
+  const ch = hero('human', 'duelist', null, 22);
+  const b = practice(ch);
+  Combat.act(ch, b, { type: 'skill', skill: 'flurry' }, () => 0.5);
+  assert.equal(b.allies[0].combo, 3);
+  Combat.act(ch, b, { type: 'skill', skill: 'execution' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('Combo x3')));
+});
+
+test('race twists: Revenant Undying saves you once; Automaton is immune to poison', () => {
+  const r = hero('revenant', 'warden', null, 10);
+  const b = practice(r);
+  b.foes[0].hp = 99999; b.foes[0].maxHp = 99999;
+  r.hp = 1;
+  Combat.act(r, b, { type: 'attack' }, () => 0.99); // the foe hits back hard
+  assert.ok(b.log.some(l => l.includes('Undying')), b.log.join('\n'));
+  assert.equal(b.undyingUsed, true);
+  const a = hero('automaton', 'warden', null, 10);
+  const b2 = practice(a);
+  const msgs = [];
+  b2.foes[0].st.inflicts = { id: 'poison', turns: 3, chance: 1 };
+  Combat.act(a, b2, { type: 'attack' }, () => 0.5);
+  assert.ok(!b2.allies[0].effects.some(e => e.id === 'poison'));
+  assert.ok(b2.log.some(l => l.includes('plating')));
+});
+
+test('Lightbinder Chain Lightning jumps between foes; Beastcaller spirit joins the fight', () => {
+  const ch = hero('elf', 'arcanist', 'lightbinder', 50);
+  const b = practice(ch, 'group');
+  const before = b.foes.map(f => f.hp);
+  Combat.act(ch, b, { type: 'skill', skill: 'chainlightning' }, () => 0.5);
+  assert.equal(b.foes.filter((f, i) => f.hp < before[i]).length, 3);
+  const s = hero('fae', 'stalker', 'beastcaller', 100);
+  const b2 = practice(s);
+  Combat.act(s, b2, { type: 'skill', skill: 'spiritwild' }, () => 0.5);
+  assert.ok(b2.allies.some(u => u.kind === 'spirit'));
+});
+
+test('once-per-fight skills can only be used once', () => {
+  const ch = hero('dwarf', 'warden', 'guardian', 100);
+  const b = practice(ch);
+  Combat.act(ch, b, { type: 'skill', skill: 'laststand' }, () => 0.5);
+  if (!b.over && b.turn) assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'laststand' }, () => 0.5), /once per fight/);
+});
+
+test('balance simulator runs and every Lv 50 focused setup beats a standard practice foe', () => {
+  const S = require('../tools/balance/sim');
+  for (const cls of Object.keys(D.CLASSES)) for (const p of Object.keys(D.CLASSES[cls].paths)) {
+    assert.ok(S.fight('human', cls, p, 50, 'standard', 7).won, p);
+  }
+});

@@ -222,7 +222,7 @@ function strike(ch, b, attacker, target, opts, rng) {
   // target modifiers
   if (hasEffect(target, 'ward')) mult *= 0.7;
   if (hasEffect(target, 'mark') && attacker.kind !== 'foe') mult *= 1.25;
-  if (target.kind === 'player' && magic && kit(ch).passive.magicResist) mult *= 1 - kit(ch).passive.magicResist;
+  if (target.kind === 'player' && kit(ch).passive.damageResist) mult *= 1 - kit(ch).passive.damageResist;
   if (element && target.kind === 'foe') {
     if (target.st.weak.includes(element)) mult *= 1.5;
     if (target.st.resist.includes(element)) mult *= 0.5;

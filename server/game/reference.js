@@ -10,15 +10,18 @@ const CURVE = {
 const KINDS = {
   standard: { hp: 1, str: 1, def: 1, agi: 1 },
   group:    { hp: 0.55, str: 0.7, def: 0.9, agi: 1 },
-  boss:     { hp: 3.0, str: 2.0, def: 1.2, agi: 0.9, boss: true },
+  // boss hits get harder as levels rise, because players gain skills and promotion stats
+  // a tougher boss to see which setups have room to spare
+  challenge:{ hp: 3.5, str: L => 1.8 + 1.1 * (L / 100), def: 1.3, agi: 1, boss: true },
+  boss:     { hp: 3.0, str: L => 1.4 + 0.9 * (L / 100), def: 1.2, agi: 0.9, boss: true },
 };
 
 function refMonster(level, kind = 'standard', i = 0) {
   const k = KINDS[kind];
   return {
-    id: `ref-${kind}`, name: kind === 'boss' ? 'Practice Colossus' : kind === 'group' ? 'Practice Imp' : 'Practice Brute',
+    id: `ref-${kind}`, name: kind === 'boss' || kind === 'challenge' ? 'Practice Colossus' : kind === 'group' ? 'Practice Imp' : 'Practice Brute',
     level, boss: !!k.boss,
-    hp: Math.round(CURVE.hp(level) * k.hp), str: Math.round(CURVE.str(level) * k.str),
+    hp: Math.round(CURVE.hp(level) * k.hp), str: Math.round(CURVE.str(level) * (typeof k.str === 'function' ? k.str(level) : k.str)),
     def: Math.round(CURVE.def(level) * k.def), agi: Math.round(CURVE.agi(level) * k.agi),
     magic: i % 2 === 1, // every other group member casts spells too
   };

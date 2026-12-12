@@ -122,7 +122,7 @@ const CLASSES = {
   duelist: {
     name: 'Duelist',
     blurb: 'Twin-blade fighter who strikes fast and often.',
-    mods: { hp: 1.05, mp: 0.9 },
+    mods: { hp: 1.15, mp: 0.9 },
     focus: { agi: 0.6, str: 0.4 },
     paths: {
       bladedancer: { name: 'Bladedancer', blurb: 'Speed and many hits.', focus: { agi: 0.6, str: 0.3, luk: 0.1 },
@@ -150,7 +150,7 @@ const CLASSES = {
   stalker: {
     name: 'Stalker',
     blurb: 'Bow-hunter and beast-reader. Best at taming wild creatures.',
-    mods: { hp: 1, mp: 1 },
+    mods: { hp: 1.1, mp: 1 },
     focus: { agi: 0.4, str: 0.3, luk: 0.3 },
     tameBonus: 0.15,
     paths: {

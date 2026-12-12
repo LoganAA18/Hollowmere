@@ -104,7 +104,7 @@ function stats(ch) {
   for (const k of ['hp', 'mp', 'atk', 'matk', 'def', 'mdef', 'spd']) out[k] = Math.max(1, Math.floor(out[k]));
   // chances are 0..1
   out.dodge = Math.min(R.maxDodge, 0.002 * e.agi + 0.0005 * e.luk + (passive.dodge || 0));
-  out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk);
+  out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk + (passive.crit || 0));
   out.dropMult = 1 + 0.004 * e.luk;
   out.tameBonus = 0.001 * e.luk + (passive.tame || 0);
   return out;

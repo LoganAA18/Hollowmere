@@ -210,7 +210,7 @@
       h('div', { class: 'race-grid' }, c.races.map(r => h('div', { class: 'card pick race', role: 'button', tabindex: 0, 'aria-pressed': pick.race === r.id,
         onclick: () => { pick.race = r.id; render(); } },
         h('div', { class: 'race-art' }, raceSprite(r.id)),
-        h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)), r.perk ? h('p', { class: 'small' }, r.perk) : null)))),
+        h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)), h('p', { class: 'small' }, h('b', null, r.signature), ` · ${r.passive} ${r.twist}`))))),
       h('div', { class: 'section-title' }, 'Name'), name,
       h('button', { class: 'btn primary block', style: 'margin-top:16px', disabled: !ready,
         onclick: () => send({ t: 'char.create', name: pick.name, race: pick.race }) }, ready ? 'Begin' : 'Pick a people'),
@@ -278,7 +278,13 @@
         h('span', { class: 'muted' }, `Round ${b.round} · `),
         b.over ? h('span', null, 'Fight over') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : h('span', null, '...'),
         b.next && b.next.length && !b.over ? h('span', { class: 'muted' }, `  ·  Next: ${b.next.slice(0, 4).join(', ')}`) : null),
-      b.me.effects.length || b.pet ? h('div', { class: 'fxrow' }, b.pet ? h('span', { class: 'pill' }, `With you: ${b.pet.name}`) : null, pills(b.me.effects)) : null,
+      h('div', { class: 'fxrow' },
+        m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
+        m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
+        m.race === 'automaton' ? h('span', { class: 'pill' }, `Charge ${b.me.charge}/3`) : null,
+        b.pet ? h('span', { class: 'pill' }, `With you: ${b.pet.name}`) : null,
+        b.spirit ? h('span', { class: 'pill fx good' }, 'Spirit beast') : null,
+        pills(b.me.effects)),
       h('div', { class: 'log', id: 'blog' }, b.log.map(line => h('p', null, line))),
       b.over
         ? h('div', { class: 'btnrow dock' },
@@ -295,7 +301,7 @@
     const m = S.me;
     return h('div', null, h('h2', null, 'Skills'), h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' },
       h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, sk.desc)),
-      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: m.mp < sk.mp,
+      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: m.mp < sk.mp || (sk.once && S.battle.used.includes(sk.id)),
         onclick: () => { act({ type: 'skill', skill: sk.id, target: S.target }); close(); } }, 'Use'))))));
   }
   function act(action) { send({ t: 'fight.act', action }); }
@@ -320,6 +326,7 @@
       h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
       statAllocator(),
       h('div', { class: 'section-title' }, 'Skills'),
+      h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
       h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, sk.desc))))),
       m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + m.upcomingSkills.map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'In a fight'),
@@ -375,7 +382,7 @@
       h('p', { class: 'muted small' }, 'This is for good. Each class gives bonus stats now and at every promotion.'),
       S.content.classes.map(k => h('div', { class: 'card' },
         h('h3', null, k.name), h('p', { class: 'muted small' }, k.blurb),
-        h('p', { class: 'small' }, `Bonus stats go to: ${focusText(k.focus)} · Skills: ${k.skills.map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
+        h('p', { class: 'small' }, `Bonus stats go to: ${focusText(k.focus)} · Your skills: ${m.classPreview[k.id].map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
         h('button', { class: 'btn sm primary', onclick: () => send({ t: 'class.choose', cls: k.id }) }, `Become a ${k.name}`))));
     if (m.canChoosePath) {
       const k = S.content.classes.find(c => c.id === m.cls);
@@ -384,7 +391,7 @@
         h('p', { class: 'muted small' }, 'Your path decides your looks and titles at 25, 50, 75 and 100. You also get one free stat reset.'),
         k.paths.map(pt => h('div', { class: 'card' },
           h('h3', null, pt.name), h('p', { class: 'muted small' }, pt.blurb),
-          h('p', { class: 'small' }, `${(pt.raceForms[m.race] || pt.forms).join(' → ')} · Bonus stats: ${focusText(pt.focus)} · New skill: ${pt.skills.map(x => x.name).join(', ')}`),
+          h('p', { class: 'small' }, `${(pt.raceForms[m.race] || pt.forms).join(' → ')} · Bonus stats: ${focusText(pt.focus)} · Skills: ${m.pathPreview[pt.id].map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
           h('button', { class: 'btn sm primary', onclick: () => send({ t: 'path.choose', path: pt.id }) }, `Walk the ${pt.name} path`))));
     }
     return null;
