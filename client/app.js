@@ -39,7 +39,7 @@
     tab: 'town', socialTab: 'chat', chatChannel: 'global', chatDraft: '',
     createPick: { race: null, name: '' },
     spend: {}, // stat points picked on the Hero page but not confirmed yet
-    sheet: null,
+    sheet: null, target: null,
   };
   function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
   function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
@@ -259,26 +259,44 @@
 
   function battleView() {
     const b = S.battle, m = S.me;
-    const skill = m.skill;
-    const pet = m.pets.find(p => p.uid === m.activePet);
+    const live = b.foes.filter(f => f.hp > 0);
+    if (!live.find(f => f.key === S.target)) S.target = live[0] && live[0].key;
     const consumables = Object.entries(m.inventory).filter(([id]) => item(id).type === 'consumable');
+    const pills = fx => fx.map(e => h('span', { class: 'pill fx' + (e.bad ? ' bad' : ' good'), title: S.content.effects[e.id].desc }, `${e.name} ${e.turns}`));
+    const foeCard = f => h('div', { class: 'card foe-mini' + (f.hp <= 0 ? ' down' : '') + (f.key === S.target && !b.over ? ' targeted' : ''),
+      role: f.hp > 0 ? 'button' : null, tabindex: f.hp > 0 ? 0 : null, 'aria-pressed': f.key === S.target,
+      onclick: f.hp > 0 ? () => { S.target = f.key; render(); } : null },
+      h('div', { class: 'portrait' + (f.boss ? ' boss' : '') }, f.name[0]),
+      h('div', { class: 'foe-info' },
+        h('div', { class: 'row' }, h('b', null, f.name), h('span', { class: 'muted small' }, `Lv ${f.level}`)),
+        bar('hp', f.hp, f.maxHp, f.hp > 0 ? 'HP' : 'Defeated'),
+        f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null));
     return h('div', null,
-      h('div', { class: 'card foe' },
-        h('div', { class: 'portrait' + (b.monster.boss ? ' boss' : '') }, b.monster.name[0]),
-        h('h2', null, b.monster.name), h('p', { class: 'muted small' }, `Level ${b.monster.level} · ${zoneName(b.zone)}`),
-        bar('hp', b.monster.hp, b.monster.maxHp, 'HP'),
-        pet ? h('p', { class: 'small muted', style: 'margin-top:10px' }, `Fighting beside you: ${pet.nickname}`) : null),
+      live.length > 1 && !b.over ? h('p', { class: 'muted small' }, 'Tap a creature to target it.') : null,
+      h('div', { class: 'foes' }, b.foes.map(foeCard)),
+      h('div', { class: 'turnbar small' },
+        h('span', { class: 'muted' }, `Round ${b.round} · `),
+        b.over ? h('span', null, 'Fight over') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : h('span', null, '...'),
+        b.next && b.next.length && !b.over ? h('span', { class: 'muted' }, `  ·  Next: ${b.next.slice(0, 4).join(', ')}`) : null),
+      b.me.effects.length || b.pet ? h('div', { class: 'fxrow' }, b.pet ? h('span', { class: 'pill' }, `With you: ${b.pet.name}`) : null, pills(b.me.effects)) : null,
       h('div', { class: 'log', id: 'blog' }, b.log.map(line => h('p', null, line))),
       b.over
         ? h('div', { class: 'btnrow dock' },
             h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, 'Back to town'),
-            h('button', { class: 'btn primary', disabled: m.hp <= 0, onclick: () => { send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); } }, 'Hunt again'))
+            h('button', { class: 'btn primary', disabled: m.hp <= 0 || b.result === 'defeat', onclick: () => { send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); } }, 'Hunt again'))
         : h('div', { class: 'actions-grid dock' },
-            h('button', { class: 'btn primary', onclick: () => act({ type: 'attack' }) }, 'Attack'),
-            h('button', { class: 'btn', disabled: m.mp < skill.mp, onclick: () => act({ type: 'skill' }) }, `${skill.name} (${skill.mp} MP)`),
-            h('button', { class: 'btn', disabled: !consumables.length, onclick: () => { S.sheet = 'battleItems'; render(); } }, 'Item'),
-            h('button', { class: 'btn', onclick: () => act({ type: 'tame' }) }, 'Tame'),
-            h('button', { class: 'btn', style: 'grid-column: span 2', onclick: () => act({ type: 'flee' }) }, 'Flee')));
+            h('button', { class: 'btn primary', disabled: !b.yourTurn, onclick: () => act({ type: 'attack', target: S.target }) }, 'Attack'),
+            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => { S.sheet = 'skills'; render(); } }, `Skills (${m.skills.length})`),
+            h('button', { class: 'btn', disabled: !b.yourTurn || !consumables.length, onclick: () => { S.sheet = 'battleItems'; render(); } }, 'Item'),
+            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'tame', target: S.target }) }, 'Tame'),
+            h('button', { class: 'btn', style: 'grid-column: span 2', disabled: !b.yourTurn, onclick: () => act({ type: 'flee' }) }, 'Flee')));
+  }
+  function skillsSheet(close) {
+    const m = S.me;
+    return h('div', null, h('h2', null, 'Skills'), h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' },
+      h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, sk.desc)),
+      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: m.mp < sk.mp,
+        onclick: () => { act({ type: 'skill', skill: sk.id, target: S.target }); close(); } }, 'Use'))))));
   }
   function act(action) { send({ t: 'fight.act', action }); }
 
@@ -301,6 +319,9 @@
       growthCards(),
       h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
       statAllocator(),
+      h('div', { class: 'section-title' }, 'Skills'),
+      h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, sk.desc))))),
+      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + m.upcomingSkills.map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'In a fight'),
       h('div', { class: 'stats' }, stat('hp', 'Max HP'), stat('mp', 'Max MP'), stat('atk', 'Attack'), stat('matk', 'Spell power'),
         stat('def', 'Defense'), stat('mdef', 'Magic defense'), stat('spd', 'Speed'),
@@ -354,7 +375,7 @@
       h('p', { class: 'muted small' }, 'This is for good. Each class gives bonus stats now and at every promotion.'),
       S.content.classes.map(k => h('div', { class: 'card' },
         h('h3', null, k.name), h('p', { class: 'muted small' }, k.blurb),
-        h('p', { class: 'small' }, `Bonus stats go to: ${focusText(k.focus)} · Skill: ${k.skill.name}`),
+        h('p', { class: 'small' }, `Bonus stats go to: ${focusText(k.focus)} · Skills: ${k.skills.map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
         h('button', { class: 'btn sm primary', onclick: () => send({ t: 'class.choose', cls: k.id }) }, `Become a ${k.name}`))));
     if (m.canChoosePath) {
       const k = S.content.classes.find(c => c.id === m.cls);
@@ -363,7 +384,7 @@
         h('p', { class: 'muted small' }, 'Your path decides your looks and titles at 25, 50, 75 and 100. You also get one free stat reset.'),
         k.paths.map(pt => h('div', { class: 'card' },
           h('h3', null, pt.name), h('p', { class: 'muted small' }, pt.blurb),
-          h('p', { class: 'small' }, `${(pt.raceForms[m.race] || pt.forms).join(' → ')} · Bonus stats: ${focusText(pt.focus)}`),
+          h('p', { class: 'small' }, `${(pt.raceForms[m.race] || pt.forms).join(' → ')} · Bonus stats: ${focusText(pt.focus)} · New skill: ${pt.skills.map(x => x.name).join(', ')}`),
           h('button', { class: 'btn sm primary', onclick: () => send({ t: 'path.choose', path: pt.id }) }, `Walk the ${pt.name} path`))));
     }
     return null;
@@ -472,6 +493,7 @@
     let body;
     if (S.sheet === 'shop') body = shopSheet();
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
+    else if (S.sheet === 'skills') body = skillsSheet(close);
     else if (S.sheet.listItem) body = sellSheet(S.sheet.listItem, close);
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
@@ -491,7 +513,7 @@
     const list = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable');
     return h('div', null, h('h2', null, 'Use an item'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
       h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc)),
-      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => { act({ type: 'item', item: id }); close(); } }, 'Use'))))));
+      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => { act({ type: 'item', item: id, target: S.target }); close(); } }, 'Use'))))));
   }
 
   function sellSheet(id, close) {

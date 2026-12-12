@@ -1,6 +1,6 @@
 // The game world: holds online players, handles every client message, and
 // persists characters. Network-agnostic so it can be tested directly.
-const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM } = require('./data');
+const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS } = require('./data');
 const C = require('./character');
 const Combat = require('./combat');
 
@@ -52,7 +52,7 @@ class World {
       t: 'state',
       me: p.ch ? C.selfView(p.ch) : null,
       clan: p.clanId ? this.clanInfo(p.clanId) : null,
-      battle: p.battle,
+      battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       content: p.ch ? null : this.creationContent(),
     });
   }
@@ -74,8 +74,9 @@ class World {
       shop: SHOP,
       sellRate: SELL_RATE,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
-      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, skill: c.skill, focus: c.focus,
-        paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, forms: pt.forms, raceForms: pt.raceForms || {} })) })),
+      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, skills: c.skills.map(([sid, level]) => ({ id: sid, level, name: SKILLS[sid].name })), focus: c.focus,
+        paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, skills: (pt.skills || []).map(([sid, level]) => ({ id: sid, level, name: SKILLS[sid].name })), forms: pt.forms, raceForms: pt.raceForms || {} })) })),
+      effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
     };
@@ -277,8 +278,8 @@ const HANDLERS = {
   'fight.act'(p, { action }) {
     if (!p.battle || p.battle.over) throw new C.GameError("You're not in a fight.");
     Combat.act(p.ch, p.battle, action, this.rng);
-    if (p.battle.over && p.battle.result === 'victory' && MONSTERS[p.battle.monster.id].boss) {
-      this.systemChat(`${p.ch.name} has defeated the ${p.battle.monster.name}!`);
+    if (p.battle.over && p.battle.result === 'victory') {
+      for (const id of new Set(p.battle.defeated)) if (MONSTERS[id].boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[id].name}!`);
     }
   },
   'fight.leave'(p) {

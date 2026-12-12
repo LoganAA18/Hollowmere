@@ -1,5 +1,5 @@
 const D = require('./data');
-const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, STAT_RULES: R, PROMOTIONS } = D;
+const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, SKILLS, STAT_RULES: R, PROMOTIONS } = D;
 
 const STAT_KEYS = R.keys;
 const MAX_INVENTORY = 40;
@@ -119,8 +119,22 @@ function title(ch) {
   return forms[Math.max(0, tier - 1)];
 }
 
-function skill(ch) {
-  return ch.cls ? CLASSES[ch.cls].skill : NOVICE.skill;
+// Every skill this character knows right now: Novice skills, then class, then path.
+function skills(ch) {
+  const lists = [NOVICE.skills];
+  const cls = ch.cls && CLASSES[ch.cls];
+  if (cls) lists.push(cls.skills);
+  if (cls && ch.path) lists.push(cls.paths[ch.path].skills || []);
+  return lists.flat().filter(([, lv]) => ch.level >= lv).map(([id]) => id);
+}
+
+// Skills you'll learn later on your current track (for the Hero page).
+function upcomingSkills(ch) {
+  const lists = [NOVICE.skills];
+  const cls = ch.cls && CLASSES[ch.cls];
+  if (cls) lists.push(cls.skills);
+  if (cls && ch.path) lists.push(cls.paths[ch.path].skills || []);
+  return lists.flat().filter(([, lv]) => ch.level < lv).map(([id, level]) => ({ id, level }));
 }
 
 // Adds XP and handles level-ups. Returns a list of messages.
@@ -130,11 +144,13 @@ function gainXp(ch, amount) {
   while (ch.xp >= xpForLevel(ch.level)) {
     ch.xp -= xpForLevel(ch.level);
     const before = title(ch);
+    const knownBefore = skills(ch);
     ch.level += 1;
     ch.points += R.pointsPerLevel;
     rest(ch);
     log.push(`You reached level ${ch.level}! +${R.pointsPerLevel} stat points.`);
     if (title(ch) !== before) log.push(`Your path deepens: you are now a ${title(ch)}.`);
+    for (const id of skills(ch)) if (!knownBefore.includes(id)) log.push(`New skill: ${SKILLS[id].name}!`);
     if (ch.level === D.CLASS_LEVEL && !ch.cls) log.push('You can now choose a class on your Hero page.');
     if (ch.level === D.PATH_LEVEL && ch.cls && !ch.path) log.push('You can now choose your path on your Hero page.');
   }
@@ -270,7 +286,8 @@ function selfView(ch) {
     title: title(ch),
     stats: stats(ch),
     xpNext: xpForLevel(ch.level),
-    skill: skill(ch),
+    skills: skills(ch).map(id => ({ id, ...SKILLS[id] })),
+    upcomingSkills: upcomingSkills(ch).map(u => ({ ...u, name: SKILLS[u.id].name })),
     className: cls ? cls.name : null,
     pathName: cls && ch.path ? cls.paths[ch.path].name : null,
     canChooseClass: !ch.cls && ch.level >= D.CLASS_LEVEL,
@@ -282,7 +299,7 @@ function selfView(ch) {
 class GameError extends Error {}
 
 module.exports = {
-  createCharacter, stats, baseStats, effective, promotionBonus, title, skill, gainXp, loseXp, xpForLevel,
+  createCharacter, stats, baseStats, effective, promotionBonus, title, skills, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
   GameError, MAX_PETS, STAT_KEYS,

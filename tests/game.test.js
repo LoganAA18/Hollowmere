@@ -134,8 +134,7 @@ test('losing a fight costs gold and XP and wakes you at your rest spot', () => {
   ch.gold = 100; ch.xp = 10;
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0);
   ch.hp = 1;
-  Combat.act(ch, b, { type: 'attack' }, () => 0.99); // no crit, no dodge, monster survives? force:
-  if (!b.over) { ch.hp = 1; Combat.act(ch, b, { type: 'attack' }, () => 0.99); }
+  Combat.act(ch, b, { type: 'attack' }, () => 0.99); // no crit, no dodge; the monster hits back
   assert.equal(b.result, 'defeat');
   assert.equal(ch.gold, 90);
   assert.equal(ch.xp, 10 - Math.floor(C.xpForLevel(1) * 0.05));
@@ -165,7 +164,8 @@ test('world: stat points, class choice and path choice over the network API', ()
 test('combat: attacking until victory gives xp, gold and loot', () => {
   const ch = C.createCharacter('Cor', 'orc');
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0); // first monster: sludgepup
-  assert.equal(b.monster.id, 'sludgepup');
+  assert.equal(b.foes.length, 1);
+  assert.equal(b.foes[0].id, 'sludgepup');
   let guard = 0;
   while (!b.over && guard++ < 50) Combat.act(ch, b, { type: 'attack' }, () => 0.1);
   assert.equal(b.result, 'victory');
@@ -176,11 +176,109 @@ test('combat: attacking until victory gives xp, gold and loot', () => {
 test('combat: taming a weakened creature adds a companion', () => {
   const ch = C.createCharacter('Dax', 'human');
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0);
-  b.monster.hp = 1;
+  b.foes[0].hp = 1;
   Combat.act(ch, b, { type: 'tame' }, () => 0.1);
   assert.equal(b.result, 'tamed');
   assert.equal(ch.pets.length, 1);
   assert.equal(ch.activePet, ch.pets[0].uid);
+});
+
+test('combat v2: groups of monsters get letters and all must fall', () => {
+  const ch = C.createCharacter('Grp', 'orc');
+  ch.alloc.str = 40; C.rest(ch);
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup', 'sludgepup', 'reedskulk'] });
+  assert.deepEqual(b.foes.map(f => f.name), ['Sludgepup A', 'Sludgepup B', 'Reedskulk']);
+  let n = 0;
+  while (!b.over && n++ < 60) Combat.act(ch, b, { type: 'attack', target: C.stats && b.foes.find(f => f.hp > 0).key }, () => 0.5);
+  assert.equal(b.result, 'victory');
+  assert.equal(b.defeated.length, 3);
+});
+
+test('combat v2: faster foes act before you; turn order is by speed', () => {
+  const ch = C.createCharacter('Slow', 'automaton');
+  ch.level = 6; C.rest(ch);
+  const b = Combat.startBattle(ch, 'gloamwood', () => 0.5, { foes: ['wispling'] }); // agi 9 vs your speed ~6
+  assert.ok(b.log.some(l => l.includes('Wispling hits you') || l.includes('dodge')), b.log.join('\n'));
+  assert.ok(b.turn);
+  const fast = C.createCharacter('Fast', 'elf');
+  fast.alloc.agi = 30; fast.level = 4; C.rest(fast);
+  const b2 = Combat.startBattle(fast, 'gloamwood', () => 0.5, { foes: ['wispling'] });
+  assert.equal(b2.log.length, 1); // you go first, nothing has happened yet
+});
+
+test('combat v2: it must be your turn, and you must know the skill', () => {
+  const ch = C.createCharacter('Nov', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'rend' }), /know that skill/);
+  Combat.act(ch, b, { type: 'skill', skill: 'steady' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('Steady Strike')));
+  b.turn = null;
+  assert.throws(() => Combat.act(ch, b, { type: 'attack' }), /not your turn/);
+});
+
+test('combat v2: skills unlock by level and path', () => {
+  const ch = C.createCharacter('Skl', 'human');
+  assert.deepEqual(C.skills(ch), ['steady']);
+  let total = 0; for (let l = 1; l < 25; l++) total += C.xpForLevel(l);
+  const log = C.gainXp(ch, total);
+  assert.ok(log.some(l => l.includes('New skill: Patch Up')));
+  C.chooseClass(ch, 'duelist');
+  assert.deepEqual(C.skills(ch), ['steady', 'patchup', 'flurry', 'rend', 'quickstep']);
+  C.choosePath(ch, 'bloodreaver');
+  assert.ok(C.skills(ch).includes('drain'));
+});
+
+test('combat v2: bleed and poison hurt each turn; stun skips a turn', () => {
+  const ch = C.createCharacter('Efx', 'human');
+  ch.level = 25; ch.cls = 'duelist'; ch.alloc.str = 30; C.rest(ch);
+  const b = Combat.startBattle(ch, 'sunkenspire', () => 0.5, { foes: ['bogwarden'] });
+  if (!b.turn) throw new Error('expected player turn');
+  Combat.act(ch, b, { type: 'skill', skill: 'rend' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('starts bleeding')));
+  assert.ok(b.log.some(l => l.includes('bleeds for')));
+  // stun: shield bash always lands with rng 0.1 (< 0.6)
+  const w = C.createCharacter('Stn', 'dwarf');
+  w.level = 14; w.cls = 'warden'; w.alloc.vit = 30; C.rest(w);
+  const b2 = Combat.startBattle(w, 'mossbarrow', () => 0, { foes: ['mirebeetle'] });
+  Combat.act(w, b2, { type: 'skill', skill: 'shieldbash' }, () => 0.1);
+  assert.ok(b2.log.some(l => l.includes('is stunned and can\'t move')), b2.log.join('\n'));
+  assert.ok(!b2.log.some(l => l.includes('Mire Beetle hits you')));
+});
+
+test('combat v2: area skills hit every foe; heals and drain restore HP', () => {
+  const ch = C.createCharacter('Aoe', 'fae');
+  ch.level = 25; ch.cls = 'arcanist'; ch.path = 'lightbinder'; ch.alloc.int = 60; C.rest(ch);
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup', 'reedskulk', 'mirebeetle'] });
+  const before = b.foes.map(f => f.hp);
+  Combat.act(ch, b, { type: 'skill', skill: 'starfall' }, () => 0.5);
+  b.foes.forEach((f, i) => assert.ok(f.hp < before[i] || f.down, f.name));
+  const m = C.createCharacter('Heal', 'fae');
+  m.level = 18; m.cls = 'arcanist'; C.rest(m); m.hp = 5;
+  const b2 = Combat.startBattle(m, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  Combat.act(m, b2, { type: 'skill', skill: 'mend' }, () => 0.5);
+  assert.ok(m.hp > 5);
+});
+
+test('combat v2: you cannot flee from a boss', () => {
+  const ch = C.createCharacter('Run', 'elf');
+  ch.level = 9; ch.alloc.agi = 40; C.rest(ch);
+  const b = Combat.startBattle(ch, 'sunkenspire', () => 0.5, { foes: ['bogwarden'] });
+  Combat.act(ch, b, { type: 'flee' }, () => 0);
+  assert.ok(!b.over);
+  assert.ok(b.log.some(l => l.includes('no escaping')));
+});
+
+test('combat v2: taming one of a group keeps the fight going', () => {
+  const ch = C.createCharacter('Tamer', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup', 'reedskulk'] });
+  b.foes[0].hp = 1;
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => 0.01);
+  assert.equal(ch.pets.length, 1);
+  assert.equal(b.foes.length, 1);
+  assert.equal(b.over, false);
+  const v = Combat.view(ch, b);
+  assert.equal(v.foes.length, 1);
+  assert.ok(Array.isArray(v.next));
 });
 
 test('zones are level gated', () => {
@@ -283,7 +381,7 @@ test('network: two players sign up, see each other, and chat', async () => {
     assert.equal(got.message.text, 'anyone want to hunt?');
     p1.send({ t: 'fight.start', zone: 'mossbarrow' });
     const st = await p1.until(m => m.t === 'state' && m.battle);
-    assert.ok(st.battle.monster.name);
+    assert.ok(st.battle.foes[0].name);
     const page = await fetch(base + '/');
     assert.match(await page.text(), /Hollowmere/);
     const trav = await fetch(base + '/..%2f..%2fpackage.json');
