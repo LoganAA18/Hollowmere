@@ -81,13 +81,19 @@ function createMap({ id, name, width: W, height: H, music = 'town', seed = 11, p
   const spawn = (n, x, y) => obj({ name: n, type: 'spawn', x, y, point: true });
   const tryPlace = (layer, n, x, y) => { const st = stamp(n); if (free(x, y, st.w, st.h)) { place(layer, n, x, y); return true; } return false; };
 
+  // walls drawn with non-solid tiles (city walls, gates) say where they block here
+  const collision = L('Collision');
+  const block = (x, y, w = 1, h = 1) => { for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) if (inb(xx, yy)) collision.data[yy * W + xx] = 1; };
+  const unblock = (x, y, w = 1, h = 1) => { for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) if (inb(xx, yy)) collision.data[yy * W + xx] = 0; };
+  const stampSize = n => { const st = stamp(n); return { w: st.w, h: st.h }; };
+
   function save() {
     L('Objects').objects = objects;
     json.nextobjectid = oid;
     fs.writeFileSync(path.join(ROOT, `client/maps/${id}.json`), JSON.stringify(json));
     console.log(`${id}.json ${W}x${H}, ${objects.length} objects`);
   }
-  return { W, H, json, L, ground, paths, decor, bld, rnd, free, mark, terrain, paintTerrains, place, tryPlace, building, npc, door, encounter, spawn, obj, save };
+  return { W, H, json, L, ground, paths, decor, bld, rnd, free, mark, terrain, paintTerrains, place, tryPlace, building, npc, door, encounter, spawn, obj, save, block, unblock, stampSize, inb };
 }
 
 module.exports = { createMap, ROOT, T };

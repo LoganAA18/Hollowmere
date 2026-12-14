@@ -5,18 +5,18 @@
  "name": "town",
  "image": "town.png",
  "imagewidth": 512,
- "imageheight": 768,
+ "imageheight": 1056,
  "tilewidth": 32,
  "tileheight": 32,
  "columns": 16,
- "tilecount": 384,
+ "tilecount": 528,
  "margin": 0,
  "spacing": 0,
  "properties": [
   {
    "name": "stamps",
    "type": "string",
-   "value": "[{\"name\": \"Town Hall\", \"x\": 0, \"y\": 6, \"w\": 6, \"h\": 6}, {\"name\": \"Castle\", \"x\": 6, \"y\": 6, \"w\": 10, \"h\": 8}, {\"name\": \"Clan Hall\", \"x\": 0, \"y\": 12, \"w\": 5, \"h\": 5}, {\"name\": \"House (red roof)\", \"x\": 5, \"y\": 14, \"w\": 3, \"h\": 3}, {\"name\": \"House (blue roof)\", \"x\": 8, \"y\": 14, \"w\": 4, \"h\": 3}, {\"name\": \"House (green roof)\", \"x\": 12, \"y\": 14, \"w\": 3, \"h\": 3}, {\"name\": \"Cottage (brown roof)\", \"x\": 0, \"y\": 17, \"w\": 3, \"h\": 3}, {\"name\": \"Inn\", \"x\": 3, \"y\": 17, \"w\": 5, \"h\": 4}, {\"name\": \"Smithy\", \"x\": 8, \"y\": 17, \"w\": 4, \"h\": 3}, {\"name\": \"Market stall (red)\", \"x\": 0, \"y\": 4, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (blue)\", \"x\": 5, \"y\": 4, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (yellow)\", \"x\": 8, \"y\": 4, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (green)\", \"x\": 12, \"y\": 17, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (purple)\", \"x\": 12, \"y\": 19, \"w\": 3, \"h\": 2}, {\"name\": \"Oak tree\", \"x\": 0, \"y\": 20, \"w\": 2, \"h\": 3}, {\"name\": \"Pine tree\", \"x\": 8, \"y\": 20, \"w\": 2, \"h\": 3}, {\"name\": \"Fountain\", \"x\": 2, \"y\": 21, \"w\": 3, \"h\": 3}, {\"name\": \"Well\", \"x\": 11, \"y\": 4, \"w\": 2, \"h\": 2}, {\"name\": \"Notice board\", \"x\": 10, \"y\": 20, \"w\": 2, \"h\": 2}, {\"name\": \"Bench\", \"x\": 8, \"y\": 3, \"w\": 2, \"h\": 1}, {\"name\": \"Lamp post\", \"x\": 15, \"y\": 0, \"w\": 1, \"h\": 2}, {\"name\": \"Bush\", \"x\": 15, \"y\": 2, \"w\": 1, \"h\": 1}, {\"name\": \"Rock\", \"x\": 3, \"y\": 5, \"w\": 1, \"h\": 1}, {\"name\": \"Flowers\", \"x\": 4, \"y\": 5, \"w\": 1, \"h\": 1}, {\"name\": \"Flowers 2\", \"x\": 5, \"y\": 12, \"w\": 1, \"h\": 1}, {\"name\": \"Fence\", \"x\": 5, \"y\": 13, \"w\": 1, \"h\": 1}, {\"name\": \"Fence (side)\", \"x\": 15, \"y\": 14, \"w\": 1, \"h\": 1}, {\"name\": \"Fence post\", \"x\": 15, \"y\": 15, \"w\": 1, \"h\": 1}, {\"name\": \"Barrel\", \"x\": 15, \"y\": 16, \"w\": 1, \"h\": 1}, {\"name\": \"Crate\", \"x\": 15, \"y\": 17, \"w\": 1, \"h\": 1}, {\"name\": \"Signpost\", \"x\": 15, \"y\": 18, \"w\": 1, \"h\": 1}, {\"name\": \"Hay bale\", \"x\": 15, \"y\": 19, \"w\": 1, \"h\": 1}, {\"name\": \"Torch\", \"x\": 2, \"y\": 20, \"w\": 1, \"h\": 1}]"
+   "value": "[{\"name\": \"Town Hall\", \"x\": 0, \"y\": 6, \"w\": 6, \"h\": 6}, {\"name\": \"Castle\", \"x\": 6, \"y\": 6, \"w\": 10, \"h\": 8}, {\"name\": \"Clan Hall\", \"x\": 0, \"y\": 12, \"w\": 5, \"h\": 5}, {\"name\": \"House (red roof)\", \"x\": 5, \"y\": 14, \"w\": 3, \"h\": 3}, {\"name\": \"House (blue roof)\", \"x\": 8, \"y\": 14, \"w\": 4, \"h\": 3}, {\"name\": \"House (green roof)\", \"x\": 12, \"y\": 14, \"w\": 3, \"h\": 3}, {\"name\": \"Cottage (brown roof)\", \"x\": 0, \"y\": 17, \"w\": 3, \"h\": 3}, {\"name\": \"Inn\", \"x\": 3, \"y\": 17, \"w\": 5, \"h\": 4}, {\"name\": \"Smithy\", \"x\": 8, \"y\": 17, \"w\": 4, \"h\": 3}, {\"name\": \"Market stall (red)\", \"x\": 0, \"y\": 4, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (blue)\", \"x\": 5, \"y\": 4, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (yellow)\", \"x\": 8, \"y\": 4, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (green)\", \"x\": 12, \"y\": 17, \"w\": 3, \"h\": 2}, {\"name\": \"Market stall (purple)\", \"x\": 12, \"y\": 19, \"w\": 3, \"h\": 2}, {\"name\": \"Oak tree\", \"x\": 0, \"y\": 20, \"w\": 2, \"h\": 3}, {\"name\": \"Pine tree\", \"x\": 8, \"y\": 20, \"w\": 2, \"h\": 3}, {\"name\": \"Fountain\", \"x\": 2, \"y\": 21, \"w\": 3, \"h\": 3}, {\"name\": \"Well\", \"x\": 11, \"y\": 4, \"w\": 2, \"h\": 2}, {\"name\": \"Notice board\", \"x\": 10, \"y\": 20, \"w\": 2, \"h\": 2}, {\"name\": \"Bench\", \"x\": 8, \"y\": 3, \"w\": 2, \"h\": 1}, {\"name\": \"Lamp post\", \"x\": 15, \"y\": 0, \"w\": 1, \"h\": 2}, {\"name\": \"Bush\", \"x\": 15, \"y\": 2, \"w\": 1, \"h\": 1}, {\"name\": \"Rock\", \"x\": 3, \"y\": 5, \"w\": 1, \"h\": 1}, {\"name\": \"Flowers\", \"x\": 4, \"y\": 5, \"w\": 1, \"h\": 1}, {\"name\": \"Flowers 2\", \"x\": 5, \"y\": 12, \"w\": 1, \"h\": 1}, {\"name\": \"Fence\", \"x\": 5, \"y\": 13, \"w\": 1, \"h\": 1}, {\"name\": \"Fence (side)\", \"x\": 15, \"y\": 14, \"w\": 1, \"h\": 1}, {\"name\": \"Fence post\", \"x\": 15, \"y\": 15, \"w\": 1, \"h\": 1}, {\"name\": \"Barrel\", \"x\": 15, \"y\": 16, \"w\": 1, \"h\": 1}, {\"name\": \"Crate\", \"x\": 15, \"y\": 17, \"w\": 1, \"h\": 1}, {\"name\": \"Signpost\", \"x\": 15, \"y\": 18, \"w\": 1, \"h\": 1}, {\"name\": \"Hay bale\", \"x\": 15, \"y\": 19, \"w\": 1, \"h\": 1}, {\"name\": \"Torch\", \"x\": 2, \"y\": 20, \"w\": 1, \"h\": 1}, {\"name\": \"City wall\", \"x\": 0, \"y\": 24, \"w\": 2, \"h\": 3}, {\"name\": \"City wall (side)\", \"x\": 15, \"y\": 20, \"w\": 1, \"h\": 1}, {\"name\": \"Wall tower\", \"x\": 5, \"y\": 21, \"w\": 3, \"h\": 4}, {\"name\": \"Keep gatehouse\", \"x\": 12, \"y\": 21, \"w\": 4, \"h\": 4}, {\"name\": \"City gate\", \"x\": 2, \"y\": 25, \"w\": 5, \"h\": 4}, {\"name\": \"Quay wall\", \"x\": 10, \"y\": 22, \"w\": 1, \"h\": 2}, {\"name\": \"Quay wall (ring)\", \"x\": 11, \"y\": 22, \"w\": 1, \"h\": 2}, {\"name\": \"Pier\", \"x\": 0, \"y\": 23, \"w\": 2, \"h\": 1}, {\"name\": \"Pier end\", \"x\": 8, \"y\": 23, \"w\": 2, \"h\": 1}, {\"name\": \"Rowboat\", \"x\": 8, \"y\": 24, \"w\": 1, \"h\": 2}, {\"name\": \"Sailing boat\", \"x\": 9, \"y\": 25, \"w\": 4, \"h\": 4}, {\"name\": \"Dock crane\", \"x\": 13, \"y\": 25, \"w\": 2, \"h\": 3}, {\"name\": \"Bollard\", \"x\": 2, \"y\": 24, \"w\": 1, \"h\": 1}, {\"name\": \"Crate stack\", \"x\": 7, \"y\": 26, \"w\": 2, \"h\": 2}, {\"name\": \"Log cabin\", \"x\": 0, \"y\": 29, \"w\": 5, \"h\": 4}, {\"name\": \"Thatched longhall\", \"x\": 5, \"y\": 29, \"w\": 5, \"h\": 4}, {\"name\": \"Cart\", \"x\": 3, \"y\": 24, \"w\": 2, \"h\": 1}, {\"name\": \"Crop rows\", \"x\": 0, \"y\": 27, \"w\": 2, \"h\": 2}, {\"name\": \"Potted tree\", \"x\": 15, \"y\": 25, \"w\": 1, \"h\": 2}, {\"name\": \"Sacks\", \"x\": 9, \"y\": 24, \"w\": 1, \"h\": 1}, {\"name\": \"Training dummy\", \"x\": 15, \"y\": 27, \"w\": 1, \"h\": 2}, {\"name\": \"Weapon rack\", \"x\": 10, \"y\": 24, \"w\": 1, \"h\": 1}, {\"name\": \"Woodpile\", \"x\": 7, \"y\": 28, \"w\": 2, \"h\": 1}]"
   },
   {
    "name": "terrains",
@@ -3271,6 +3271,36 @@
    ]
   },
   {
+   "id": 341,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 342,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 343,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
    "id": 344,
    "properties": [
     {
@@ -3361,12 +3391,82 @@
    ]
   },
   {
+   "id": 357,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 358,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 359,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
    "id": 361,
    "properties": [
     {
      "name": "solid",
      "type": "bool",
      "value": true
+    }
+   ]
+  },
+  {
+   "id": 362,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 363,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 368,
+   "properties": [
+    {
+     "name": "deck",
+     "type": "string",
+     "value": "true"
+    }
+   ]
+  },
+  {
+   "id": 369,
+   "properties": [
+    {
+     "name": "deck",
+     "type": "string",
+     "value": "true"
     }
    ]
   },
@@ -3392,6 +3492,826 @@
   },
   {
    "id": 372,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 373,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 374,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 375,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 376,
+   "properties": [
+    {
+     "name": "deck",
+     "type": "string",
+     "value": "true"
+    }
+   ]
+  },
+  {
+   "id": 377,
+   "properties": [
+    {
+     "name": "deck",
+     "type": "string",
+     "value": "true"
+    }
+   ]
+  },
+  {
+   "id": 378,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 379,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 386,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 387,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 388,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 389,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 390,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 391,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 392,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 393,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 394,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 408,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 409,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 410,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 411,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 412,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 415,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 423,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 424,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 425,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 426,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 427,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 428,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 431,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 439,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 440,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 441,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 442,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 443,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 444,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 445,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 455,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 456,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 457,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 458,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 459,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 460,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 464,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 465,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 466,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 467,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 468,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 469,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 470,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 471,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 472,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 473,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 480,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 481,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 482,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 483,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 484,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 485,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 486,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 487,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 488,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 489,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 496,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 497,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 498,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 499,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 500,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 501,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 502,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 503,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 504,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 505,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 512,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 513,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 514,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 515,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 516,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 517,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 518,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 519,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 520,
+   "properties": [
+    {
+     "name": "solid",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 521,
    "properties": [
     {
      "name": "solid",

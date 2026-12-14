@@ -69,6 +69,26 @@ def cell_classes(m, map_file):
     return cls
 
 
+def deck_cells(m, map_file):
+    """Cells whose visible tile has the property deck=true (a pier over water)."""
+    out = set()
+    for ref in m['tilesets']:
+        if 'source' not in ref:
+            continue
+        _, tsj = load_tsj(map_file, ref)
+        ids = {t['id'] for t in tsj.get('tiles', []) for p in t.get('properties', []) if p['name'] == 'deck'}
+        if not ids:
+            continue
+        for l in m['layers']:
+            if l.get('type') != 'tilelayer' or l['name'] == 'Collision':
+                continue
+            for i, g in enumerate(l['data']):
+                g &= GID_MASK
+                if g >= ref['firstgid'] and g - ref['firstgid'] in ids:
+                    out.add(i)
+    return out
+
+
 def smooth_noise(w, h, cell, seed, amp=1.0):
     rnd = np.random.default_rng(seed)
     gw, gh = w // cell + 3, h // cell + 3
@@ -240,10 +260,14 @@ def main(map_file):
     m['layers'].insert(0, painted)
     # --- water still blocks: write it into the Collision layer
     col = next(l for l in m['layers'] if l['name'] == 'Collision')
+    deck = deck_cells(m, map_file)                                       # piers and bridges over water
     water = (pix == 4).reshape(H, T, W, T).mean(axis=(1, 3)) > .5    # cells that are mostly water in the art
     was = set(int(i) for i in np.flatnonzero(cls.reshape(-1) == 4))
     for i in range(W * H):
-        if water[i // W, i % W]:
+        if i in deck:
+            if i in was and col['data'][i] == 1:
+                col['data'][i] = 0
+        elif water[i // W, i % W]:
             col['data'][i] = col['data'][i] or 1
         elif i in was and col['data'][i] == 1:
             col['data'][i] = 0                                           # shoreline moved: now walkable

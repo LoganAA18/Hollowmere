@@ -5,11 +5,11 @@
  "name": "port_varrow ground (painted)",
  "image": "port_varrow_ground.png",
  "imagewidth": 1024,
- "imageheight": 1312,
+ "imageheight": 1248,
  "tilewidth": 32,
  "tileheight": 32,
  "columns": 32,
- "tilecount": 1312,
+ "tilecount": 1248,
  "margin": 0,
  "spacing": 0,
  "properties": [
