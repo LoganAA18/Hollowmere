@@ -99,7 +99,7 @@
         break;
       }
       case 'market': S.market = m.listings; render(); break;
-      case 'clans': S.clans = m.clans; render(); break;
+      case 'clans': S.clans = m.clans; S.clanCharters = m.charters || []; render(); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
     }
@@ -385,25 +385,185 @@
       others.length ? h('div', { class: 'list' }, others.map(l => row(l, false))) : h('p', { class: 'muted' }, 'Nothing for sale right now.'));
   }
 
+  // ---------- clans ----------
+  const RANK = { recruit: 'Recruit', member: 'Member', officer: 'Officer', leader: 'Leader' };
+  const rankAtLeast = (r, min) => ['recruit', 'member', 'officer', 'leader'].indexOf(r) >= ['recruit', 'member', 'officer', 'leader'].indexOf(min);
+  const pct = n => `${Math.round(n * 100)}%`;
+  const matList = mats => Object.entries(mats || {}).map(([id, n]) => `${n} ${item(id).name}`).join(', ');
+  const when = ts => { const d = Math.max(0, ts - Date.now()); const hrs = Math.round(d / 3600000); return hrs >= 48 ? `${Math.round(hrs / 24)} days` : `${hrs} hours`; };
+
   function clanView() {
-    if (S.clan) {
-      return h('div', null,
-        h('div', { class: 'card' }, h('h2', null, `${S.clan.name} [${S.clan.tag}]`), h('p', { class: 'muted small' }, `Led by ${S.clan.leader}`),
-          h('p', null, S.clan.members.join(', ')),
-          h('button', { class: 'btn danger', onclick: () => send({ t: 'clan.leave' }) }, 'Leave clan')));
-    }
+    return S.clan ? clanHome() : clanBrowse();
+  }
+
+  function clanBrowse() {
+    const R = S.content.clan;
+    const myCharter = (S.clanCharters || []).find(c => c.mine);
+    const cool = S.me.clanCooldownUntil && S.me.clanCooldownUntil > Date.now();
     const nameIn = h('input', { maxlength: 24, placeholder: 'Clan name' });
     const tagIn = h('input', { maxlength: 4, placeholder: 'Tag (2 to 4 letters)', autocapitalize: 'characters' });
     return h('div', null,
-      h('div', { class: 'section-title' }, 'Clans'),
-      S.clans.length ? h('div', { class: 'list' }, S.clans.map(c => h('div', { class: 'item' },
-        h('div', { class: 'meta' }, h('b', null, `${c.name} [${c.tag}]`), h('span', { class: 'muted small' }, `${c.members} member${c.members === 1 ? '' : 's'} · led by ${c.leader}`)),
-        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.join', id: c.id }) }, 'Join')))))
-        : h('p', { class: 'muted' }, 'No clans yet. Be the first.'),
+      h('p', { class: 'muted small' }, 'A character can belong to one clan. Clan bonuses switch on after ', `${R.trialDays} days`, ' as a member.'),
+      cool ? h('p', { class: 'small', style: 'color:var(--danger)' }, `You left a clan recently. You can join another in ${when(S.me.clanCooldownUntil)}.`) : null,
+      h('div', { class: 'section-title' }, 'Clan rankings'),
+      S.clans.length ? h('div', { class: 'list' }, S.clans.map((c, i) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${i + 1}. ${c.name} [${c.tag}]`),
+          h('span', { class: 'muted small' }, `Lv ${c.level} · ${c.tierName} · ${c.members} member${c.members === 1 ? '' : 's'} · led by ${c.leader}`)),
+        h('div', { class: 'actions' }, c.open || c.invited
+          ? h('button', { class: 'btn sm' + (c.invited ? ' primary' : ''), onclick: () => send({ t: 'clan.join', id: c.id }) }, c.invited ? 'Accept invite' : 'Join')
+          : h('span', { class: 'pill' }, 'Invite only')))))
+        : h('p', { class: 'muted' }, 'No clans yet.'),
+      (S.clanCharters || []).length ? [h('div', { class: 'section-title' }, 'Charters looking for signatures'),
+        h('div', { class: 'list' }, S.clanCharters.map(c => h('div', { class: 'item' },
+          h('div', { class: 'meta' }, h('b', null, `${c.name} [${c.tag}]`),
+            h('span', { class: 'muted small' }, `by ${c.founder} · signed ${c.signers.length}/${R.signersNeeded}${c.signers.length ? `: ${c.signers.join(', ')}` : ''}`)),
+          h('div', { class: 'actions' }, c.mine
+            ? h('button', { class: 'btn sm danger', onclick: () => send({ t: 'clan.charter.cancel' }) }, 'Tear up')
+            : h('button', { class: 'btn sm', disabled: c.signers.includes(S.me.name), onclick: () => send({ t: 'clan.sign', id: c.id }) }, c.signers.includes(S.me.name) ? 'Signed' : 'Sign')))))] : null,
       h('div', { class: 'section-title' }, 'Found a clan'),
-      h('div', { class: 'card' }, nameIn, h('div', { style: 'height:8px' }), tagIn,
-        h('button', { class: 'btn primary block', style: 'margin-top:10px', onclick: () => send({ t: 'clan.create', name: nameIn.value, tag: tagIn.value }) },
-          `Found for ${S.content.clanCost} gold`)));
+      myCharter ? h('p', { class: 'muted' }, `Your charter for ${myCharter.name} needs ${R.signersNeeded - myCharter.signers.length} more signature${R.signersNeeded - myCharter.signers.length === 1 ? '' : 's'}.`)
+      : S.me.level < R.foundLevel ? h('div', { class: 'card' }, h('p', null, `Founding a clan needs level ${R.foundLevel}, ${R.foundFee} gold and ${R.signersNeeded} players to sign your charter.`),
+          h('p', { class: 'muted small' }, `You're level ${S.me.level}. Until then, join a clan or sign someone's charter.`))
+      : h('div', { class: 'card' }, h('p', { class: 'muted small' }, `Costs ${R.foundFee} gold. Then ${R.signersNeeded} players must sign. Your fee comes back if you tear the charter up.`),
+          nameIn, h('div', { style: 'height:8px' }), tagIn,
+          h('button', { class: 'btn primary block', style: 'margin-top:10px', disabled: S.me.gold < R.foundFee,
+            onclick: () => send({ t: 'clan.charter', name: nameIn.value, tag: tagIn.value }) }, `Draw up a charter (${R.foundFee} g)`)));
+  }
+
+  function clanHome() {
+    const K = S.clan;
+    S.clanTab = S.clanTab || 'hall';
+    const sub = (id, label) => h('button', { 'aria-pressed': S.clanTab === id, onclick: () => { S.clanTab = id; render(); } }, label);
+    const body = { hall: clanHall, members: clanMembers, castle: clanCastle, shop: clanShop }[S.clanTab]();
+    return h('div', null,
+      h('div', { class: 'card' },
+        h('h2', null, `${K.name} [${K.tag}]`),
+        h('p', { class: 'muted small' }, `Level ${K.level} clan · ${K.tierName} · ${K.memberCount}/${K.memberCap} members · You: ${RANK[K.me.rank]} · ${K.me.merit} Merit`),
+        K.xpNext ? bar('xp', K.xp, K.xpNext, 'Clan XP') : h('p', { class: 'small gold' }, 'Max clan level'),
+        K.motd ? h('p', { style: 'margin-top:10px' }, '“', K.motd, '”') : null),
+      h('div', { class: 'seg' }, sub('hall', 'Hall'), sub('members', 'Members'), sub('castle', 'Castle'), sub('shop', 'Shop')),
+      body);
+  }
+
+  function clanHall() {
+    const K = S.clan, b = K.me.bonuses;
+    const trial = K.me.trialEnds > Date.now();
+    const motdIn = h('input', { maxlength: 160, placeholder: 'Message of the day', value: K.motd || '' });
+    return h('div', null,
+      h('div', { class: 'section-title' }, 'Your clan bonuses'),
+      h('div', { class: 'card' },
+        trial ? h('p', null, `Your bonuses switch on in ${when(K.me.trialEnds)}, once your trial as a Recruit ends.`)
+        : K.paused ? h('p', { style: 'color:var(--danger)' }, `Bonuses are paused: the castle upkeep of ${K.upkeep} gold wasn't paid. Donate gold to restart them.`)
+        : h('div', { class: 'stats' },
+            h('div', { class: 'stat' }, h('b', null, `+${pct(b.xp)}`), h('span', null, 'XP')),
+            h('div', { class: 'stat' }, h('b', null, `+${pct(b.gold)}`), h('span', null, 'Gold')),
+            h('div', { class: 'stat' }, h('b', null, `+${pct(b.tame)}`), h('span', null, 'Taming')),
+            h('div', { class: 'stat' }, h('b', null, pct(b.infirmary)), h('span', null, 'Loss refund'))),
+        h('p', { class: 'muted small', style: 'margin-top:8px' }, 'Build castle wings to raise these.')),
+      h('div', { class: 'section-title' }, 'Weekly clan goal'),
+      h('div', { class: 'card' },
+        h('p', null, K.goal.done ? 'Done this week! Everyone who helped earned 25 Merit.' : `Win ${K.goal.target} fights together this week. Everyone who helps earns 25 Merit.`),
+        bar('xp', Math.min(K.goal.progress, K.goal.target), K.goal.target, 'Fights won')),
+      rankAtLeast(K.me.rank, 'officer') ? h('div', { class: 'card' }, h('label', { style: 'margin-top:0' }, 'Message of the day'), motdIn,
+        h('button', { class: 'btn sm', style: 'margin-top:8px', onclick: () => send({ t: 'clan.settings', motd: motdIn.value }) }, 'Save')) : null,
+      h('div', { class: 'section-title' }, 'Clan log'),
+      K.log.length ? h('div', { class: 'log', style: 'max-height:220px' }, K.log.map(l => h('p', null, l.text))) : h('p', { class: 'muted' }, 'Nothing yet.'),
+      h('button', { class: 'btn danger block', style: 'margin-top:12px', onclick: () => {
+        if (confirm(`Leave ${K.name}? You'll lose your Merit and must wait ${S.content.clan.cooldownHours} hours to join another clan.`)) send({ t: 'clan.leave' });
+      } }, 'Leave clan'));
+  }
+
+  function clanMembers() {
+    const K = S.clan, mine = K.me.rank;
+    const inviteIn = h('input', { maxlength: 24, placeholder: 'Player name' });
+    const canManage = m => m.name !== S.me.name && (mine === 'leader' || (mine === 'officer' && !rankAtLeast(m.rank, 'officer')));
+    return h('div', null,
+      rankAtLeast(mine, 'officer') ? h('div', { class: 'card' },
+        h('form', { style: 'display:flex;gap:8px', onsubmit: e => { e.preventDefault(); send({ t: 'clan.invite', name: inviteIn.value }); inviteIn.value = ''; } },
+          inviteIn, h('button', { class: 'btn primary', type: 'submit' }, 'Invite')),
+        mine === 'leader' ? h('div', { class: 'seg', style: 'margin:10px 0 0' },
+          h('button', { 'aria-pressed': K.open, onclick: () => send({ t: 'clan.settings', open: true }) }, 'Anyone can join'),
+          h('button', { 'aria-pressed': !K.open, onclick: () => send({ t: 'clan.settings', open: false }) }, 'Invite only')) : null) : null,
+      h('div', { class: 'section-title' }, `Members ${K.memberCount}/${K.memberCap}`),
+      h('div', { class: 'list' }, K.roster.map(m => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, m.online ? '● ' : '', m.name),
+          h('span', { class: 'muted small' }, `${RANK[m.rank]} · ${m.merit} Merit · ${m.winsWeek} wins this week`)),
+        canManage(m) ? h('div', { class: 'actions' },
+          h('button', { class: 'btn sm', onclick: () => { S.sheet = { clanMember: m.name }; render(); } }, 'Manage')) : null))),
+      h('div', { class: 'section-title' }, 'Top donors this week'),
+      donorBoard('donatedWeek'),
+      h('div', { class: 'section-title' }, 'Top donors of all time'),
+      donorBoard('donated'));
+  }
+
+  function donorBoard(key) {
+    const top = [...S.clan.roster].filter(m => m[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 5);
+    return top.length ? h('div', { class: 'list' }, top.map((m, i) => h('div', { class: 'item' },
+      h('div', { class: 'meta' }, h('b', null, `${i + 1}. ${m.name}`)), h('span', { class: 'gold' }, `${m[key]} g value`))))
+      : h('p', { class: 'muted' }, 'No donations yet.');
+  }
+
+  function clanMemberSheet(name, close) {
+    const K = S.clan, m = K.roster.find(x => x.name === name);
+    if (!m) { setTimeout(close); return h('div'); }
+    const leader = K.me.rank === 'leader';
+    const setRank = r => { send({ t: 'clan.rank', name, rank: r }); close(); };
+    return h('div', null, h('h2', null, name), h('p', { class: 'muted small' }, RANK[m.rank]),
+      m.rank === 'recruit' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('member') }, 'Promote to Member') : null,
+      leader && m.rank !== 'officer' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('officer') }, 'Make Officer') : null,
+      leader && m.rank === 'officer' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('member') }, 'Demote to Member') : null,
+      leader ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { if (confirm(`Hand leadership of ${K.name} to ${name}?`)) { send({ t: 'clan.lead', name }); close(); } } }, 'Hand over leadership') : null,
+      h('button', { class: 'btn danger block', style: 'margin-top:8px', onclick: () => { if (confirm(`Remove ${name} from the clan?`)) { send({ t: 'clan.kick', name }); close(); } } }, 'Remove from clan'));
+  }
+
+  function clanCastle() {
+    const K = S.clan, R = S.content.clan;
+    const officer = rankAtLeast(K.me.rank, 'officer');
+    const goldIn = h('input', { type: 'number', min: 1, placeholder: 'Gold', inputmode: 'numeric' });
+    const mats = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'material');
+    const built = Object.keys(K.wings).length;
+    return h('div', null,
+      h('div', { class: 'card' },
+        h('h3', null, `${K.tierName} (tier ${K.tier} of ${R.tiers.length})`),
+        h('p', { class: 'muted small' }, `${built}/${K.wingSlots} wings built · wings can reach level ${K.wingMax} · upkeep ${K.upkeep} gold a week`),
+        h('p', null, h('span', { class: 'gold' }, `${K.treasury.gold} gold`), ' in the treasury', matList(K.treasury.mats) ? `, plus ${matList(K.treasury.mats)}` : ''),
+        K.nextTier ? h('div', null,
+          h('p', { class: 'small' }, `Next: ${K.nextTier.name}. Needs clan level ${K.nextTier.clanLevel}, ${K.nextTier.gold} gold${matList(K.nextTier.mats) ? `, ${matList(K.nextTier.mats)}` : ''}.`),
+          officer ? h('button', { class: 'btn primary block', onclick: () => send({ t: 'clan.build', target: 'tier' }) }, `Upgrade to ${K.nextTier.name}`) : null)
+        : h('p', { class: 'gold' }, 'Your castle is a Citadel, the highest tier.')),
+      h('div', { class: 'section-title' }, 'Donate'),
+      h('div', { class: 'card' },
+        h('p', { class: 'muted small' }, 'Every 10 gold of value you give earns you 1 Merit and grows the clan.'),
+        h('form', { style: 'display:flex;gap:8px', onsubmit: e => { e.preventDefault(); send({ t: 'clan.donate', gold: Number(goldIn.value) }); goldIn.value = ''; } },
+          goldIn, h('button', { class: 'btn primary', type: 'submit', style: 'white-space:nowrap' }, 'Give gold')),
+        mats.length ? h('div', { class: 'list', style: 'margin-top:10px' }, mats.map(([id, n]) => h('div', { class: 'item' },
+          h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`)),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.donate', item: id, qty: n }) }, 'Give all')))))
+        : h('p', { class: 'muted small', style: 'margin-top:8px' }, 'Materials you find (reeds, hides, ore...) can be donated too.')),
+      h('div', { class: 'section-title' }, 'Wings'),
+      h('div', { class: 'list' }, Object.entries(R.wings).map(([id, w]) => {
+        const lvl = K.wings[id] || 0, cost = K.wingCosts[id];
+        const locked = !lvl && built >= K.wingSlots;
+        return h('div', { class: 'item' },
+          h('div', { class: 'meta' }, h('b', null, `${w.name}${lvl ? ` · Lv ${lvl}` : ''}`),
+            h('span', { class: 'muted small' }, w.desc),
+            cost ? h('span', { class: 'muted small', style: 'display:block' }, locked ? 'No free slot: upgrade the castle' : `${lvl ? 'Next level' : 'Build'}: ${cost.gold} gold, ${cost.mat} ${item(w.mat).name}`)
+              : h('span', { class: 'muted small', style: 'display:block' }, 'At the castle\'s limit')),
+          officer && cost && !locked ? h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.build', target: id }) }, lvl ? 'Raise' : 'Build')) : null);
+      })),
+      officer ? null : h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Officers and the leader spend the treasury on upgrades.'));
+  }
+
+  function clanShop() {
+    const K = S.clan, store = K.wings.store || 0;
+    return h('div', null,
+      h('p', { class: 'muted small' }, `You have ${K.me.merit} Merit. Earn it by winning fights, donating and finishing weekly goals. Clan items can't be sold to other players.`),
+      h('div', { class: 'list' }, S.content.clan.shop.map(s => {
+        const it = item(s.id), locked = store < s.store;
+        return h('div', { class: 'item' },
+          h('div', { class: 'meta' }, h('b', null, it.name), h('span', { class: 'muted small' }, locked ? `Needs Merit Store level ${s.store}` : it.desc)),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: locked || K.me.merit < s.merit, onclick: () => send({ t: 'clan.shop.buy', item: s.id }) }, `${s.merit} Merit`)));
+      })));
   }
 
   // ---------- bottom sheets ----------
@@ -414,6 +574,7 @@
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
     else if (S.sheet.listItem) body = sellSheet(S.sheet.listItem, close);
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
+    else if (S.sheet.clanMember) body = clanMemberSheet(S.sheet.clanMember, close);
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
       h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, 'Close')));
   }

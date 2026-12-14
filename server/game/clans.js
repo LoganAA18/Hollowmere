@@ -1,0 +1,670 @@
+// Clans: the community core of Hollowmere.
+//
+// One clan per character. A clan is founded with a charter (Lv 50 founder,
+// a gold fee and 3 signers), grows a Clan Level from what its members do,
+// and builds a Clan Castle with donated gold and materials. The castle is the
+// game's big gold sink: tiers, wings with bonuses, and weekly upkeep.
+//
+// Everything here runs on the server. World wires these handlers in and calls
+// the battle hooks; nothing else in the game needs to know clan rules.
+const { ITEMS, MONSTERS } = require('./data');
+const C = require('./character');
+
+const DAY = 24 * 60 * 60 * 1000;
+const WEEK = 7 * DAY;
+
+// ---- tunable rules ----
+const RULES = {
+  foundLevel: Number(process.env.HOLLOWMERE_CLAN_FOUND_LEVEL) || 50,
+  foundFee: 1000,
+  signersNeeded: 3,
+  rejoinCooldownMs: 48 * 60 * 60 * 1000,
+  trialMs: 3 * DAY,            // perks switch on after this long in the clan
+  leaderAwayMs: 14 * DAY,      // inactive leader hands over after this long
+  maxLevel: 10,
+  logSize: 30,
+};
+
+const RANKS = ['recruit', 'member', 'officer', 'leader'];
+const RANK_NAMES = { recruit: 'Recruit', member: 'Member', officer: 'Officer', leader: 'Leader' };
+
+// Castle tiers. Tier n opens n+1 wing slots and lets each wing reach level n.
+const TIERS = [
+  null,
+  { name: 'Camp', clanLevel: 1, gold: 0, mats: {} },
+  { name: 'Hall', clanLevel: 2, gold: 2000, mats: { reed: 40, hide: 20 } },
+  { name: 'Keep', clanLevel: 4, gold: 6000, mats: { ore: 40, fang: 30 } },
+  { name: 'Castle', clanLevel: 6, gold: 15000, mats: { ore: 100, shard: 40 } },
+  { name: 'Citadel', clanLevel: 8, gold: 40000, mats: { ore: 200, shard: 100, fang: 60 } },
+];
+const MAX_TIER = TIERS.length - 1;
+
+// Wings: what the leaders choose to build. Each level costs more.
+const WINGS = {
+  training: { name: 'Training Yard', mat: 'hide', desc: '+2% XP from fights per level' },
+  treasury: { name: 'Treasury', mat: 'shard', desc: '+2% gold from fights per level' },
+  infirmary: { name: 'Infirmary', mat: 'reed', desc: 'Gives back 10% of gold lost when you fall, per level' },
+  stable: { name: 'Stable', mat: 'fang', desc: '+2% taming chance per level' },
+  barracks: { name: 'Barracks', mat: 'ore', desc: '+3 member slots per level' },
+  store: { name: 'Merit Store', mat: 'ore', desc: 'Unlocks better items in the clan shop' },
+};
+function wingCost(level) { // cost to reach `level`
+  return { gold: 500 * level * level, mat: 10 * level };
+}
+
+// Clan-only items, bought with Merit. They can't be sold on the market.
+const CLAN_ITEMS = {
+  clantonic: { name: 'Clan Field Tonic', type: 'consumable', heal: 60, price: 1, merit: 8, store: 0, clanBound: true, desc: 'Restores 60 HP. Clan issue.' },
+  clanlure: { name: 'Clan Bait Lure', type: 'consumable', tame: 0.35, price: 1, merit: 15, store: 0, clanBound: true, desc: 'A strong lure. Clan issue.' },
+  clanether: { name: 'Clan Glow Draught', type: 'consumable', mana: 35, price: 1, merit: 10, store: 1, clanBound: true, desc: 'Restores 35 MP. Clan issue.' },
+  clanblade: { name: 'Banner Blade', type: 'weapon', stats: { str: 5, agi: 1 }, price: 1, merit: 120, store: 2, clanBound: true, desc: '+5 STR, +1 AGI' },
+  clanwand: { name: 'Banner Wand', type: 'weapon', stats: { int: 6 }, price: 1, merit: 140, store: 2, clanBound: true, desc: '+6 INT' },
+  clanmail: { name: 'Banner Mail', type: 'armor', stats: { def: 5, hp: 16 }, price: 1, merit: 150, store: 3, clanBound: true, desc: '+5 DEF, +16 HP' },
+};
+Object.assign(ITEMS, CLAN_ITEMS);
+
+function xpForClanLevel(level) { return Math.round(1000 * Math.pow(level, 1.6)); }
+function memberCap(st) { return 18 + 2 * st.level + 3 * (st.wings.barracks || 0); }
+function upkeep(st) {
+  const wings = Object.values(st.wings).reduce((a, n) => a + n, 0);
+  return 100 * (st.tier - 1) * (st.tier - 1) + 25 * wings;
+}
+function goalTarget(members) { return 25 * Math.max(3, members); }
+
+function newState(now) {
+  const week = Math.floor(now / WEEK);
+  return {
+    xp: 0, level: 1, tier: 1, wings: {},
+    treasury: { gold: 0, mats: {} },
+    open: true, motd: '', invites: {}, log: [],
+    week, upkeepWeek: week, paused: false,
+    goal: { target: goalTarget(1), progress: 0, done: false },
+  };
+}
+
+function rankAtLeast(rank, min) { return RANKS.indexOf(rank) >= RANKS.indexOf(min); }
+function cleanName(s) { return String(s || '').trim(); }
+
+class Clans {
+  constructor(world) {
+    this.world = world;
+    const db = world.store.db;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS clan_state (clan_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS clan_members (
+        user_id INTEGER PRIMARY KEY, clan_id INTEGER NOT NULL, name TEXT NOT NULL, rank TEXT NOT NULL,
+        joined INTEGER NOT NULL, merit INTEGER NOT NULL DEFAULT 0, donated INTEGER NOT NULL DEFAULT 0,
+        week INTEGER NOT NULL DEFAULT 0, donated_week INTEGER NOT NULL DEFAULT 0, wins_week INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS clan_charters (
+        id INTEGER PRIMARY KEY, founder_user INTEGER UNIQUE NOT NULL, founder_name TEXT NOT NULL,
+        name TEXT UNIQUE COLLATE NOCASE NOT NULL, tag TEXT UNIQUE COLLATE NOCASE NOT NULL,
+        signers TEXT NOT NULL, created INTEGER NOT NULL);
+    `);
+    this.q = {
+      getState: db.prepare('SELECT data FROM clan_state WHERE clan_id = ?'),
+      putState: db.prepare('INSERT INTO clan_state (clan_id, data) VALUES (?, ?) ON CONFLICT(clan_id) DO UPDATE SET data = excluded.data'),
+      delState: db.prepare('DELETE FROM clan_state WHERE clan_id = ?'),
+      member: db.prepare('SELECT * FROM clan_members WHERE user_id = ?'),
+      members: db.prepare(`SELECT m.*, c.updated FROM clan_members m JOIN characters c ON c.user_id = m.user_id
+        WHERE m.clan_id = ? AND c.clan_id = m.clan_id ORDER BY m.name`),
+      addMember: db.prepare(`INSERT INTO clan_members (user_id, clan_id, name, rank, joined, week) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET clan_id = excluded.clan_id, name = excluded.name, rank = excluded.rank,
+        joined = excluded.joined, merit = 0, donated = 0, week = excluded.week, donated_week = 0, wins_week = 0`),
+      delMember: db.prepare('DELETE FROM clan_members WHERE user_id = ?'),
+      setRank: db.prepare('UPDATE clan_members SET rank = ? WHERE user_id = ?'),
+      saveMember: db.prepare('UPDATE clan_members SET merit = ?, donated = ?, week = ?, donated_week = ?, wins_week = ? WHERE user_id = ?'),
+      charUserByName: db.prepare('SELECT user_id, name, clan_id, data, updated FROM characters WHERE name = ?'),
+      setCharClan: db.prepare('UPDATE characters SET clan_id = ? WHERE user_id = ?'),
+      charsInClan: db.prepare('SELECT user_id FROM characters WHERE clan_id = ?'),
+      countMembers: db.prepare('SELECT COUNT(*) AS n FROM characters WHERE clan_id = ?'),
+      charterById: db.prepare('SELECT * FROM clan_charters WHERE id = ?'),
+      charterByFounder: db.prepare('SELECT * FROM clan_charters WHERE founder_user = ?'),
+      charters: db.prepare('SELECT * FROM clan_charters ORDER BY id DESC LIMIT 30'),
+      insertCharter: db.prepare('INSERT INTO clan_charters (founder_user, founder_name, name, tag, signers, created) VALUES (?, ?, ?, ?, ?, ?)'),
+      setSigners: db.prepare('UPDATE clan_charters SET signers = ? WHERE id = ?'),
+      delCharter: db.prepare('DELETE FROM clan_charters WHERE id = ?'),
+      clanByName: db.prepare('SELECT id FROM clans WHERE name = ? OR tag = ?'),
+      charterByNameTag: db.prepare('SELECT id FROM clan_charters WHERE name = ? OR tag = ?'),
+      allClans: db.prepare(`SELECT c.id, c.name, c.tag, c.leader, COUNT(ch.user_id) AS members
+        FROM clans c LEFT JOIN characters ch ON ch.clan_id = c.id GROUP BY c.id`),
+    };
+  }
+
+  now() { return this.world.now(); }
+  week() { return Math.floor(this.now() / WEEK); }
+
+  rules() {
+    return {
+      foundLevel: RULES.foundLevel, foundFee: RULES.foundFee, signersNeeded: RULES.signersNeeded,
+      cooldownHours: RULES.rejoinCooldownMs / 3600000, trialDays: RULES.trialMs / DAY,
+      tiers: TIERS.slice(1), wings: WINGS, maxLevel: RULES.maxLevel,
+      shop: Object.entries(CLAN_ITEMS).map(([id, it]) => ({ id, merit: it.merit, store: it.store })),
+    };
+  }
+
+  // ---- state helpers ----
+  load(clanId) {
+    const row = this.q.getState.get(clanId);
+    const st = row ? JSON.parse(row.data) : newState(this.now());
+    if (!row) this.q.putState.run(clanId, JSON.stringify(st));
+    return st;
+  }
+  store(clanId, st) { this.q.putState.run(clanId, JSON.stringify(st)); }
+  log(st, text) {
+    st.log.unshift({ ts: this.now(), text });
+    st.log.length = Math.min(st.log.length, RULES.logSize);
+  }
+
+  // Member row for a character, created on the fly for clans from before ranks existed.
+  memberRow(userId, clanId) {
+    let m = this.q.member.get(userId);
+    if (!m || m.clan_id !== clanId) {
+      const clan = this.world.store.q.clanById.get(clanId);
+      const ch = this.charOf(userId);
+      const rank = clan && ch && clan.leader === ch.name ? 'leader' : 'member';
+      this.q.addMember.run(userId, clanId, ch ? ch.name : '?', rank, 0, this.week());
+      m = this.q.member.get(userId);
+    }
+    if (m.week !== this.week()) { m.week = this.week(); m.donated_week = 0; m.wins_week = 0; this.saveMember(m); }
+    return m;
+  }
+  saveMember(m) { this.q.saveMember.run(m.merit, m.donated, m.week, m.donated_week, m.wins_week, m.user_id); }
+
+  charOf(userId) {
+    const p = this.world.online.get(userId);
+    if (p && p.ch) return p.ch;
+    const row = this.world.store.q.charByUser.get(userId);
+    return row ? JSON.parse(row.data) : null;
+  }
+  onlineByUser(userId) { const p = this.world.online.get(userId); return p && p.ch ? p : null; }
+
+  inTrial(m) { return this.now() - m.joined < RULES.trialMs; }
+
+  // Weekly rollover, upkeep, leader hand-off, recruit promotion. Called whenever a clan is looked at.
+  tick(clanId) {
+    // Characters who joined before ranks existed get a member row.
+    for (const r of this.q.charsInClan.all(clanId)) if (!this.q.member.get(r.user_id) || this.q.member.get(r.user_id).clan_id !== clanId) this.memberRow(r.user_id, clanId);
+    const st = this.load(clanId);
+    let changed = false;
+    const week = this.week();
+    if (st.week !== week) {
+      st.week = week;
+      st.goal = { target: goalTarget(this.q.countMembers.get(clanId).n), progress: 0, done: false };
+      changed = true;
+    }
+    if (st.upkeepWeek < week) {
+      const due = upkeep(st);
+      if (due === 0) { st.upkeepWeek = week; st.paused = false; }
+      else if (st.treasury.gold >= due) {
+        st.treasury.gold -= due; st.upkeepWeek = week; st.paused = false;
+        this.log(st, `Paid ${due} gold castle upkeep.`);
+      } else if (!st.paused) {
+        st.paused = true;
+        this.log(st, `Not enough gold for upkeep (${due}). Castle bonuses are paused until it is paid.`);
+      }
+      changed = true;
+    }
+    const members = this.q.members.all(clanId);
+    for (const m of members) {
+      if (m.rank === 'recruit' && !this.inTrial(m)) { this.q.setRank.run('member', m.user_id); m.rank = 'member'; }
+    }
+    const clan = this.world.store.q.clanById.get(clanId);
+    if (clan) {
+      const leader = members.find(m => m.name === clan.leader);
+      const away = !leader || (!this.onlineByUser(leader.user_id) && this.now() - leader.updated > RULES.leaderAwayMs);
+      if (away && members.length) {
+        const active = members.filter(m => m !== leader && (this.onlineByUser(m.user_id) || this.now() - m.updated <= RULES.leaderAwayMs));
+        const pick = [...active].sort((a, b) => RANKS.indexOf(b.rank) - RANKS.indexOf(a.rank) || b.merit - a.merit)[0];
+        if (pick) {
+          if (leader) this.q.setRank.run('officer', leader.user_id);
+          this.q.setRank.run('leader', pick.user_id);
+          this.world.store.q.setClanLeader.run(pick.name, clanId);
+          this.log(st, `${clan.leader} has been away too long. ${pick.name} now leads the clan.`);
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.store(clanId, st);
+    return st;
+  }
+
+  addClanXp(clanId, st, amount) {
+    if (st.level >= RULES.maxLevel) return;
+    st.xp += amount;
+    while (st.level < RULES.maxLevel && st.xp >= xpForClanLevel(st.level)) {
+      st.xp -= xpForClanLevel(st.level);
+      st.level += 1;
+      if (st.level >= RULES.maxLevel) st.xp = 0;
+      this.log(st, `The clan reached level ${st.level}!`);
+      this.store(clanId, st);
+      this.world.clanSystem(clanId, `The clan reached level ${st.level}!`);
+    }
+  }
+
+  // Bonuses this player gets right now (zero during the trial or while upkeep is unpaid).
+  bonuses(p) {
+    const none = { xp: 0, gold: 0, tame: 0, infirmary: 0, active: false };
+    if (!p.clanId) return none;
+    const st = this.load(p.clanId);
+    const m = this.memberRow(p.userId, p.clanId);
+    if (this.inTrial(m) || st.paused) return none;
+    const w = st.wings;
+    return { xp: 0.02 * (w.training || 0), gold: 0.02 * (w.treasury || 0), tame: 0.02 * (w.stable || 0),
+      infirmary: Math.min(0.5, 0.1 * (w.infirmary || 0)), active: true };
+  }
+
+  // ---- views ----
+  info(p) {
+    if (!p.clanId) return null;
+    const clan = this.world.store.q.clanById.get(p.clanId);
+    if (!clan) return null;
+    const st = this.tick(p.clanId);
+    const me = this.memberRow(p.userId, p.clanId);
+    const members = this.q.members.all(p.clanId).map(m => ({
+      name: m.name, rank: m.rank, merit: m.merit, donated: m.donated,
+      donatedWeek: m.week === this.week() ? m.donated_week : 0,
+      winsWeek: m.week === this.week() ? m.wins_week : 0,
+      online: !!this.onlineByUser(m.user_id),
+    })).sort((a, b) => RANKS.indexOf(b.rank) - RANKS.indexOf(a.rank) || a.name.localeCompare(b.name));
+    const next = st.tier < MAX_TIER ? { tier: st.tier + 1, ...TIERS[st.tier + 1] } : null;
+    return {
+      id: clan.id, name: clan.name, tag: clan.tag, leader: clan.leader,
+      motd: st.motd, open: st.open,
+      level: st.level, xp: st.xp, xpNext: st.level < RULES.maxLevel ? xpForClanLevel(st.level) : 0,
+      memberCap: memberCap(st), memberCount: members.length,
+      tier: st.tier, tierName: TIERS[st.tier].name, nextTier: next,
+      wings: st.wings, wingSlots: st.tier + 1, wingMax: st.tier,
+      wingCosts: Object.fromEntries(Object.keys(WINGS).map(id => [id, (st.wings[id] || 0) < st.tier ? wingCost((st.wings[id] || 0) + 1) : null])),
+      treasury: st.treasury, paused: st.paused, upkeep: upkeep(st),
+      upkeepDue: (st.upkeepWeek + 1) * WEEK,
+      goal: st.goal, log: st.log.slice(0, 15),
+      invites: Object.keys(st.invites),
+      members: members.map(m => m.name), // kept for older clients
+      roster: members,
+      me: { rank: me.rank, merit: me.merit, donated: me.donated, trialEnds: me.joined + RULES.trialMs, bonuses: this.bonuses(p) },
+    };
+  }
+
+  list(p) {
+    const clans = this.q.allClans.all().map(c => {
+      const st = this.load(c.id);
+      return { id: c.id, name: c.name, tag: c.tag, leader: c.leader, members: c.members,
+        level: st.level, xp: st.xp, tier: st.tier, tierName: TIERS[st.tier].name, open: st.open,
+        invited: !!(p.ch && st.invites[p.ch.name.toLowerCase()]) };
+    }).sort((a, b) => b.level - a.level || b.tier - a.tier || b.xp - a.xp || b.members - a.members).slice(0, 50);
+    const charters = this.q.charters.all().map(c => ({ id: c.id, name: c.name, tag: c.tag, founder: c.founder_name,
+      signers: JSON.parse(c.signers).map(s => s.name), mine: c.founder_user === p.userId }));
+    return { clans, charters };
+  }
+
+  // ---- membership changes ----
+  checkFree(ch, clanId, who = 'You') {
+    if (clanId) throw new C.GameError(who === 'You' ? 'Leave your clan first. A character can only be in one clan.' : `${who} is already in a clan.`);
+    if (ch.clanCooldownUntil && ch.clanCooldownUntil > this.now()) {
+      const hours = Math.ceil((ch.clanCooldownUntil - this.now()) / 3600000);
+      throw new C.GameError(who === 'You' ? `You left a clan recently. You can join another in ${hours} hour${hours === 1 ? '' : 's'}.`
+        : `${who} left a clan recently and can't join yet.`);
+    }
+  }
+
+  setClan(userId, clanId) {
+    const p = this.onlineByUser(userId);
+    if (p) { p.clanId = clanId; this.world.save(p); }
+    this.q.setCharClan.run(clanId, userId);
+  }
+
+  join(userId, name, clanId, rank, joined) {
+    this.q.addMember.run(userId, clanId, name, rank, joined, this.week());
+    this.setClan(userId, clanId);
+    const p = this.onlineByUser(userId);
+    if (p) p.send({ t: 'chat.history', channel: `clan:${clanId}`, messages: this.world.chatHistory(`clan:${clanId}`) });
+  }
+
+  // Remove a member (leave or kick) and start their cooldown.
+  remove(userId, clanId) {
+    const p = this.onlineByUser(userId);
+    const until = this.now() + RULES.rejoinCooldownMs;
+    if (p) { p.ch.clanCooldownUntil = until; p.clanId = null; this.world.save(p); this.world.sendState(p); }
+    else {
+      const row = this.world.store.q.charByUser.get(userId);
+      if (row) {
+        const ch = JSON.parse(row.data); ch.clanCooldownUntil = until;
+        this.world.store.q.saveChar.run(JSON.stringify(ch), null, this.now(), userId);
+      }
+    }
+    this.q.setCharClan.run(null, userId);
+    this.q.delMember.run(userId);
+    const rest = this.q.members.all(clanId);
+    if (rest.length === 0) {
+      this.world.store.q.deleteClan.run(clanId);
+      this.q.delState.run(clanId);
+      return;
+    }
+    const clan = this.world.store.q.clanById.get(clanId);
+    const leaderLeft = clan && !rest.some(m => m.name === clan.leader);
+    if (leaderLeft) {
+      const pick = [...rest].sort((a, b) => RANKS.indexOf(b.rank) - RANKS.indexOf(a.rank) || b.merit - a.merit)[0];
+      this.q.setRank.run('leader', pick.user_id);
+      this.world.store.q.setClanLeader.run(pick.name, clanId);
+      this.world.clanSystem(clanId, `${pick.name} now leads the clan.`);
+    }
+  }
+
+  // Charter is complete: found the clan.
+  found(charter) {
+    const signers = JSON.parse(charter.signers);
+    const founderCh = this.charOf(charter.founder_user);
+    const r = this.world.store.q.insertClan.run(charter.name, charter.tag, charter.founder_name, this.now());
+    const clanId = Number(r.lastInsertRowid);
+    this.q.delCharter.run(charter.id);
+    const st = newState(this.now());
+    st.goal.target = goalTarget(1 + signers.length);
+    this.log(st, `${charter.founder_name} founded the clan with ${signers.map(s => s.name).join(', ')}.`);
+    this.store(clanId, st);
+    const foundingJoin = this.now() - RULES.trialMs; // founding members skip the trial
+    this.join(charter.founder_user, founderCh.name, clanId, 'leader', foundingJoin);
+    for (const s of signers) this.join(s.userId, s.name, clanId, 'member', foundingJoin);
+    this.world.broadcastOnline();
+    this.world.systemChat(`${charter.founder_name} founded the clan ${charter.name} [${charter.tag}]!`);
+    for (const uid of [charter.founder_user, ...signers.map(s => s.userId)]) {
+      const o = this.onlineByUser(uid); if (o) this.world.sendState(o);
+    }
+  }
+
+  requireMember(p, min = 'recruit') {
+    if (!p.clanId) throw new C.GameError("You're not in a clan.");
+    this.tick(p.clanId);
+    const m = this.memberRow(p.userId, p.clanId);
+    if (!rankAtLeast(m.rank, min)) throw new C.GameError(`Only a clan ${RANK_NAMES[min]}${min === 'leader' ? '' : ' or higher'} can do that.`);
+    return m;
+  }
+
+  target(p, name) {
+    const row = this.q.charUserByName.get(cleanName(name));
+    if (!row || row.clan_id !== p.clanId) throw new C.GameError("That player isn't in your clan.");
+    return { row, m: this.memberRow(row.user_id, p.clanId) };
+  }
+
+  // ---- battle hooks ----
+  onBattleStart(p) {
+    const b = this.bonuses(p);
+    if (b.tame && p.battle) p.battle.tameBonus += b.tame;
+  }
+
+  onBattleEnd(p, goldBefore) {
+    const bt = p.battle;
+    if (!p.clanId || !bt || !bt.over) return;
+    const bonus = this.bonuses(p);
+    if (bt.result === 'victory') {
+      const mon = MONSTERS[bt.monster.id];
+      const goldGain = Math.max(0, p.ch.gold - goldBefore);
+      // Small fights still show a bonus: at least 1 when the wing is built.
+      const xpB = bonus.xp ? Math.max(1, Math.round(mon.xp * bonus.xp)) : 0;
+      const goldB = bonus.gold && goldGain ? Math.max(1, Math.floor(goldGain * bonus.gold)) : 0;
+      if (xpB || goldB) {
+        p.ch.gold += goldB;
+        bt.log.push(`Clan bonus: +${xpB} XP, +${goldB} gold.`);
+        if (xpB) bt.log.push(...C.gainXp(p.ch, xpB));
+      }
+      const st = this.load(p.clanId);
+      const m = this.memberRow(p.userId, p.clanId);
+      m.merit += 1; m.wins_week += 1;
+      this.saveMember(m);
+      this.addClanXp(p.clanId, st, mon.xp);
+      if (!st.goal.done) {
+        st.goal.progress += 1;
+        if (st.goal.progress >= st.goal.target) this.completeGoal(p.clanId, st);
+      }
+      this.store(p.clanId, st);
+    } else if (bt.result === 'defeat' && bonus.infirmary) {
+      const lost = Math.max(0, goldBefore - p.ch.gold);
+      const back = Math.floor(lost * bonus.infirmary);
+      if (back) { p.ch.gold += back; bt.log.push(`The clan infirmary covers ${back} gold of your losses.`); }
+    }
+  }
+
+  completeGoal(clanId, st) {
+    st.goal.done = true;
+    const reward = 25;
+    const helpers = this.q.members.all(clanId).filter(m => m.week === this.week() && m.wins_week > 0);
+    for (const m of helpers) { m.merit += reward; this.saveMember(m); }
+    this.addClanXp(clanId, st, 500 * st.level);
+    this.log(st, `Weekly goal complete! ${helpers.length} member${helpers.length === 1 ? '' : 's'} earned ${reward} Merit.`);
+    this.store(clanId, st);
+    this.world.clanSystem(clanId, `Weekly goal complete! Everyone who helped earned ${reward} Merit.`);
+  }
+}
+
+// ---- message handlers (merged into World's handler table) ----
+const HANDLERS = {
+  'clan.list'(p) { p.send({ t: 'clans', ...this.clans.list(p) }); return false; },
+
+  'clan.charter'(p, { name, tag }) {
+    const K = this.clans;
+    K.checkFree(p.ch, p.clanId);
+    if (p.ch.level < RULES.foundLevel) throw new C.GameError(`You must be level ${RULES.foundLevel} to found a clan. You can join one at any level.`);
+    if (K.q.charterByFounder.get(p.userId)) throw new C.GameError('You already have a charter going.');
+    name = cleanName(name); tag = cleanName(tag).toUpperCase();
+    if (!/^[A-Za-z][A-Za-z ']{2,23}$/.test(name)) throw new C.GameError('Clan names are 3 to 24 letters.');
+    if (!/^[A-Z]{2,4}$/.test(tag)) throw new C.GameError('Tags are 2 to 4 letters.');
+    if (K.q.clanByName.get(name, tag) || K.q.charterByNameTag.get(name, tag)) throw new C.GameError('That clan name or tag is taken.');
+    if (p.ch.gold < RULES.foundFee) throw new C.GameError(`Founding a clan costs ${RULES.foundFee} gold.`);
+    p.ch.gold -= RULES.foundFee;
+    K.q.insertCharter.run(p.userId, p.ch.name, name, tag, '[]', this.now());
+    this.systemChat(`${p.ch.name} is gathering signatures to found ${name} [${tag}]. ${RULES.signersNeeded} players are needed to sign.`);
+    p.send({ t: 'toast', message: `Charter drawn up. Find ${RULES.signersNeeded} players to sign it.` });
+    HANDLERS['clan.list'].call(this, p);
+  },
+
+  'clan.sign'(p, { id }) {
+    const K = this.clans;
+    K.checkFree(p.ch, p.clanId);
+    const c = K.q.charterById.get(Number(id));
+    if (!c) throw new C.GameError('That charter is gone.');
+    if (c.founder_user === p.userId) throw new C.GameError("You can't sign your own charter.");
+    let signers = JSON.parse(c.signers);
+    if (signers.some(s => s.userId === p.userId)) throw new C.GameError("You've already signed it.");
+    signers.push({ userId: p.userId, name: p.ch.name });
+    // Drop anyone who joined another clan since signing.
+    signers = signers.filter(s => { const r = this.store.q.charByUser.get(s.userId); return r && !r.clan_id; });
+    K.q.setSigners.run(JSON.stringify(signers), c.id);
+    this.notify(c.founder_name, `${p.ch.name} signed your clan charter (${signers.length}/${RULES.signersNeeded}).`);
+    if (signers.length >= RULES.signersNeeded) K.found({ ...c, signers: JSON.stringify(signers) });
+    else p.send({ t: 'toast', message: `You signed the charter for ${c.name}.` });
+    HANDLERS['clan.list'].call(this, p);
+  },
+
+  'clan.charter.cancel'(p) {
+    const K = this.clans;
+    const c = K.q.charterByFounder.get(p.userId);
+    if (!c) throw new C.GameError("You don't have a charter.");
+    K.q.delCharter.run(c.id);
+    p.ch.gold += RULES.foundFee;
+    p.send({ t: 'toast', message: 'Charter torn up. Your fee was returned.' });
+    HANDLERS['clan.list'].call(this, p);
+  },
+
+  'clan.join'(p, { id }) {
+    const K = this.clans;
+    K.checkFree(p.ch, p.clanId);
+    const c = this.store.q.clanById.get(Number(id));
+    if (!c) throw new C.GameError('No such clan.');
+    const st = K.tick(c.id);
+    const key = p.ch.name.toLowerCase();
+    if (!st.open && !st.invites[key]) throw new C.GameError('That clan is invite only.');
+    if (K.q.countMembers.get(c.id).n >= memberCap(st)) throw new C.GameError('That clan is full.');
+    delete st.invites[key];
+    K.log(st, `${p.ch.name} joined as a Recruit.`);
+    K.store(c.id, st);
+    K.join(p.userId, p.ch.name, c.id, 'recruit', this.now());
+    this.clanSystem(c.id, `${p.ch.name} joined the clan.`);
+    this.broadcastOnline();
+  },
+
+  'clan.invite'(p, { name }) {
+    const K = this.clans;
+    K.requireMember(p, 'officer');
+    const row = K.q.charUserByName.get(cleanName(name));
+    if (!row) throw new C.GameError('No player by that name.');
+    K.checkFree(JSON.parse(row.data), row.clan_id, row.name);
+    const st = K.load(p.clanId);
+    st.invites[row.name.toLowerCase()] = this.now();
+    K.log(st, `${p.ch.name} invited ${row.name}.`);
+    K.store(p.clanId, st);
+    const clan = this.store.q.clanById.get(p.clanId);
+    this.notify(row.name, `${p.ch.name} invited you to join ${clan.name} [${clan.tag}]. Open Social, then Clan.`);
+    p.send({ t: 'toast', message: `Invited ${row.name}.` });
+  },
+
+  'clan.leave'(p) {
+    const K = this.clans;
+    if (!p.clanId) throw new C.GameError("You're not in a clan.");
+    const id = p.clanId;
+    const st = K.load(id);
+    K.log(st, `${p.ch.name} left.`);
+    K.store(id, st);
+    K.remove(p.userId, id);
+    if (this.store.q.clanById.get(id)) this.clanSystem(id, `${p.ch.name} left the clan.`);
+    this.broadcastOnline();
+  },
+
+  'clan.kick'(p, { name }) {
+    const K = this.clans;
+    const me = K.requireMember(p, 'officer');
+    const { row, m } = K.target(p, name);
+    if (row.user_id === p.userId) throw new C.GameError('Use Leave instead.');
+    if (RANKS.indexOf(m.rank) >= RANKS.indexOf(me.rank)) throw new C.GameError('You can only remove members ranked below you.');
+    const st = K.load(p.clanId);
+    K.log(st, `${p.ch.name} removed ${row.name}.`);
+    K.store(p.clanId, st);
+    K.remove(row.user_id, p.clanId);
+    this.notify(row.name, 'You were removed from your clan.');
+    this.clanSystem(p.clanId, `${row.name} was removed from the clan.`);
+    this.broadcastOnline();
+  },
+
+  'clan.rank'(p, { name, rank }) {
+    const K = this.clans;
+    const me = K.requireMember(p, 'officer');
+    if (!['recruit', 'member', 'officer'].includes(rank)) throw new C.GameError('Unknown rank.');
+    const { row, m } = K.target(p, name);
+    if (row.user_id === p.userId) throw new C.GameError("You can't change your own rank.");
+    if (me.rank === 'officer' && (rank === 'officer' || rankAtLeast(m.rank, 'officer'))) throw new C.GameError('Only the leader can appoint or demote officers.');
+    if (m.rank === 'leader') throw new C.GameError('Hand over leadership instead.');
+    K.q.setRank.run(rank, row.user_id);
+    const st = K.load(p.clanId);
+    K.log(st, `${p.ch.name} made ${row.name} ${RANK_NAMES[rank]}.`);
+    K.store(p.clanId, st);
+    this.clanSystem(p.clanId, `${row.name} is now ${RANK_NAMES[rank] === 'Officer' ? 'an' : 'a'} ${RANK_NAMES[rank]}.`);
+  },
+
+  'clan.lead'(p, { name }) {
+    const K = this.clans;
+    K.requireMember(p, 'leader');
+    const { row } = K.target(p, name);
+    if (row.user_id === p.userId) throw new C.GameError('You already lead the clan.');
+    K.q.setRank.run('officer', p.userId);
+    K.q.setRank.run('leader', row.user_id);
+    this.store.q.setClanLeader.run(row.name, p.clanId);
+    this.clanSystem(p.clanId, `${p.ch.name} handed leadership to ${row.name}.`);
+  },
+
+  'clan.settings'(p, { open, motd }) {
+    const K = this.clans;
+    const me = K.requireMember(p, 'officer');
+    const st = K.load(p.clanId);
+    if (open !== undefined) {
+      if (me.rank !== 'leader') throw new C.GameError('Only the leader can change who may join.');
+      st.open = !!open;
+    }
+    if (motd !== undefined) st.motd = String(motd).replace(/\s+/g, ' ').trim().slice(0, 160);
+    K.store(p.clanId, st);
+    for (const o of this.online.values()) if (o.clanId === p.clanId) this.sendState(o);
+  },
+
+  'clan.donate'(p, { gold, item, qty }) {
+    const K = this.clans;
+    const m = K.requireMember(p);
+    const st = K.load(p.clanId);
+    let value = 0, what;
+    if (item) {
+      const it = ITEMS[item];
+      if (!it || it.type !== 'material') throw new C.GameError('Only gold and materials can be donated.');
+      const n = Number(qty);
+      if (!Number.isInteger(n) || n < 1 || n > 9999) throw new C.GameError('Amount must be a whole number.');
+      C.removeItem(p.ch, item, n);
+      st.treasury.mats[item] = (st.treasury.mats[item] || 0) + n;
+      value = it.price * n; what = `${n} × ${it.name}`;
+    } else {
+      const g = Number(gold);
+      if (!Number.isInteger(g) || g < 1) throw new C.GameError('Gold must be a whole number.');
+      if (p.ch.gold < g) throw new C.GameError('Not enough gold.');
+      p.ch.gold -= g;
+      st.treasury.gold += g;
+      value = g; what = `${g} gold`;
+    }
+    const merit = Math.floor(value / 10);
+    m.merit += merit; m.donated += value; m.donated_week += value;
+    K.saveMember(m);
+    K.log(st, `${p.ch.name} donated ${what}.`);
+    K.addClanXp(p.clanId, st, Math.floor(value / 2));
+    K.store(p.clanId, st);
+    if (st.paused) K.tick(p.clanId); // try to pay overdue upkeep
+    p.send({ t: 'toast', message: `Donated ${what}.${merit ? ` +${merit} Merit.` : ''}` });
+    for (const o of this.online.values()) if (o.clanId === p.clanId && o !== p) this.sendState(o);
+  },
+
+  'clan.build'(p, { target }) {
+    const K = this.clans;
+    K.requireMember(p, 'officer');
+    const st = K.load(p.clanId);
+    const pay = (gold, mats) => {
+      if (st.treasury.gold < gold) throw new C.GameError(`The treasury needs ${gold} gold.`);
+      for (const [id, n] of Object.entries(mats)) {
+        if ((st.treasury.mats[id] || 0) < n) throw new C.GameError(`The treasury needs ${n} × ${ITEMS[id].name}.`);
+      }
+      st.treasury.gold -= gold;
+      for (const [id, n] of Object.entries(mats)) { st.treasury.mats[id] -= n; if (!st.treasury.mats[id]) delete st.treasury.mats[id]; }
+    };
+    let msg;
+    if (target === 'tier') {
+      if (st.tier >= MAX_TIER) throw new C.GameError('Your castle is already a Citadel.');
+      const next = TIERS[st.tier + 1];
+      if (st.level < next.clanLevel) throw new C.GameError(`The clan must be level ${next.clanLevel} to build a ${next.name}.`);
+      pay(next.gold, next.mats);
+      st.tier += 1;
+      msg = `The clan castle grew into a ${next.name}!`;
+    } else if (WINGS[target]) {
+      const cur = st.wings[target] || 0;
+      if (cur === 0 && Object.keys(st.wings).length >= st.tier + 1) throw new C.GameError('No free wing slots. Upgrade the castle first.');
+      if (cur >= st.tier) throw new C.GameError(`Upgrade the castle to raise the ${WINGS[target].name} further.`);
+      const cost = wingCost(cur + 1);
+      pay(cost.gold, { [WINGS[target].mat]: cost.mat });
+      st.wings[target] = cur + 1;
+      msg = cur ? `${WINGS[target].name} raised to level ${cur + 1}.` : `Built the ${WINGS[target].name}.`;
+    } else throw new C.GameError('Unknown building.');
+    K.log(st, `${p.ch.name}: ${msg}`);
+    K.store(p.clanId, st);
+    this.clanSystem(p.clanId, msg);
+    if (target === 'tier') {
+      const clan = this.store.q.clanById.get(p.clanId);
+      this.systemChat(`${clan.name} [${clan.tag}] raised their castle to a ${TIERS[st.tier].name}!`);
+    }
+  },
+
+  'clan.shop.buy'(p, { item }) {
+    const K = this.clans;
+    const m = K.requireMember(p);
+    const it = CLAN_ITEMS[item];
+    if (!it) throw new C.GameError('The clan shop has no such item.');
+    const st = K.load(p.clanId);
+    if ((st.wings.store || 0) < it.store) throw new C.GameError(`Needs Merit Store level ${it.store}.`);
+    if (m.merit < it.merit) throw new C.GameError(`You need ${it.merit} Merit.`);
+    if (!C.addItem(p.ch, item, 1)) throw new C.GameError('Your bag is full.');
+    m.merit -= it.merit;
+    K.saveMember(m);
+    p.send({ t: 'toast', message: `Got ${it.name}.` });
+  },
+};
+
+module.exports = { Clans, HANDLERS, RULES, TIERS, WINGS, CLAN_ITEMS, WEEK, DAY, xpForClanLevel };
