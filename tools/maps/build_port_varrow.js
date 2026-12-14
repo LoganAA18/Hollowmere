@@ -1,5 +1,6 @@
 // Port Varrow: the grand trading city (v2, matched to Logan's revamped picture).
-//   node tools/maps/build_port_varrow.js && python3 tools/art/paint_ground.py client/maps/port_varrow.json
+//   node tools/maps/build_port_varrow.js && python3 tools/art/paint_ground.py client/maps/port_varrow_tiles.json
+// (The live Port Varrow uses Logan's painted picture: tools/maps/build_port_varrow_picture.py.)
 // Districts: Sovereign's Keep (walled, north), Clan Quarter (log halls, north-west),
 // Guild Row (north-east), Crafters' Row (west), Crown Plaza (centre), shops +
 // Auction House (east), Grand Bazaar (south-east), the Lanes (homes, south-west),
@@ -7,7 +8,7 @@
 'use strict';
 const { createMap } = require('./maplib.js');
 
-const M = createMap({ id: 'port_varrow', name: 'Port Varrow', width: 84, height: 64, seed: 23,
+const M = createMap({ id: 'port_varrow_tiles', name: 'Port Varrow (tile version)', width: 84, height: 64, seed: 23,
   props: { biome: 'coast', region: 'Varrow Coast' } });
 const { W, H, terrain, paintTerrains, place, tryPlace, building, npc, door, encounter, spawn, bld, decor, free, mark, rnd, block, unblock } = M;
 

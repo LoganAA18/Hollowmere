@@ -187,3 +187,15 @@ example `weapons`, `alchemy`, `bazaar`), `hall` (which clan hall) and
 `target` (the map an `exit` leads to). The game uses them once travel between
 maps and per-shop stock are built. Preview any map at
 `/play/?map=../maps/port_varrow.json`.
+
+## Picture maps (a painted picture is the map)
+
+Port Varrow uses a painted picture as its whole ground art. The picture is cut
+into a grid as its own tileset (`client/tiles/port_varrow_picture.png`), shown
+on a "Picture" layer; Decor/Buildings/Overhead stay free for extra props.
+Collision is guessed from the picture and then fixed by hand:
+
+    python3 tools/maps/build_port_varrow_picture.py   # uses tools/maps/art/port_varrow_clean.png
+
+Labels painted on a picture can be removed with `tools/maps/inpaint.py`.
+The older tile-built version of the city is kept as `port_varrow_tiles.json`.
