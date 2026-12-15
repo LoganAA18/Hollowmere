@@ -74,9 +74,10 @@ for (let t = 0; t < TIER_LEVEL.length; t++) {
 
 // How likely each rarity is, by who dropped it. Luck (dropMult) raises Rare and up.
 const RARITY_WEIGHTS = {
-  normal: [70, 22, 6.5, 1.4, 0.1, 0],
-  elite:  [40, 32, 17, 8, 2.7, 0.3],
-  boss:   [0, 30, 35, 22, 10, 3],
+  // Legendary and Mythic are meant to be very rare (Logan, 12-15): Mythic only from bosses.
+  normal: [70, 22, 6.5, 1.48, 0.02, 0],
+  elite:  [42, 33, 17, 7.2, 0.8, 0],
+  boss:   [0, 34, 38, 24.7, 3, 0.3],
 };
 const GEAR_CHANCE = { normal: 0.06, elite: 0.4, boss: 1 };
 // Kinds each class leans toward (40% of drops pick from these so you find usable gear).

@@ -625,12 +625,14 @@ test('gear: level requirement, charm slot, and stats reach the fight numbers', (
   assert.equal(old.equipment.charm, null);
 });
 
-test('gear: bosses always drop gear, never Common; normal monsters never drop Mythic', () => {
+test('gear: bosses always drop gear, never Common; only bosses drop Mythic', () => {
   let s = 7; const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 300; i++) {
     const id = Gear.roll(35, 'boss', 'warden', 1, rng);
     assert.ok(id && D.ITEMS[id] && D.ITEMS[id].rarity !== 'common' && D.ITEMS[id].level === 30);
     const n = Gear.roll(35, 'normal', 'warden', 1, rng);
     if (n) assert.notEqual(D.ITEMS[n].rarity, 'mythic');
+    const e = Gear.roll(35, 'elite', 'warden', 2, rng);
+    if (e) assert.notEqual(D.ITEMS[e].rarity, 'mythic'); // Mythic only from bosses
   }
 });
