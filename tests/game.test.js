@@ -685,7 +685,7 @@ test('players start on the town map and walk tile by tile; walls and jumps are r
   a.do({ t: 'map.step', x: r.x, y: r.y - 1 });
   assert.equal(world.online.get(a.id).ch.pos.y, r.y);
   a.do({ t: 'map.use' });
-  assert.deepEqual(a.last('map.use'), { t: 'map.use', action: 'townhall', name: 'Town Hall', target: null });
+  assert.deepEqual(a.last('map.use'), { t: 'map.use', action: 'townhall', name: 'Town Hall', target: null, shop: null, hall: null });
 });
 
 test('other players on the map see you arrive, move and leave', () => {
@@ -740,4 +740,31 @@ test('a new account without a character can say hello', () => {
   world.connect(id, m => inbox.push(m));
   world.handle(id, { t: 'hello' });
   assert.ok(!inbox.some(m => m.t === 'error'), JSON.stringify(inbox.filter(m => m.t === 'error')));
+});
+
+test('walking onto a town exit travels to the next map and arrives by the gate back', () => {
+  const { world, mk } = walker('Rover');
+  const a = mk();
+  const p = world.online.get(a.id);
+  const gate = world.maps.get('reedhaven').objects('place').find(o => o.name === 'Town Gate');
+  const r = world.maps.get('reedhaven').objectTiles(gate);
+  p.ch.pos = { map: 'reedhaven', x: r.x + 1, y: r.y };
+  a.do({ t: 'map.use' });
+  const tr = a.last('map.travel');
+  assert.equal(tr.to, 'port_varrow'); assert.equal(tr.name, 'Port Varrow');
+  const st = a.last('map.state');
+  assert.equal(st.map, 'port_varrow');
+  const pv = world.maps.get('port_varrow');
+  assert.ok(!pv.isSolid(st.x, st.y) && !pv.placeAt(st.x, st.y), 'arrives on an open tile');
+  const west = pv.objectTiles(pv.objects('place').find(o => o.name === 'West Gate'));
+  assert.ok(Math.abs(st.x - west.x) + Math.abs(st.y - west.y) < 6, 'arrives next to the west gate');
+  // and back again
+  p.ch.pos = { map: 'port_varrow', x: west.x, y: west.y };
+  a.do({ t: 'map.use' });
+  assert.equal(a.last('map.state').map, 'reedhaven');
+  // a road that isn't built yet
+  const east = pv.objectTiles(pv.objects('place').find(o => o.name === 'East Gate'));
+  p.ch.pos = { map: 'port_varrow', x: east.x, y: east.y };
+  a.do({ t: 'map.use' });
+  assert.match(a.last('error').message, /isn't open yet/);
 });

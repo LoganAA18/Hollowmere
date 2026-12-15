@@ -176,6 +176,19 @@ class World {
       players: this.sameMap(p).map(o => this.mapPlayer(o)) });
     this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
   }
+  // Move a player to another map. They arrive just inside the exit on the far side that
+  // leads back to where they came from (or at the map's start point if there is none).
+  travel(p, target, via) {
+    const to = this.maps.get(target);
+    if (!to) throw new C.GameError("That road isn't open yet.");
+    const from = p.ch.pos.map;
+    this.mapBroadcast(p, { t: 'map.left', name: p.ch.name });
+    const at = arrivalPoint(to, from);
+    p.ch.pos = { map: target, x: at.x, y: at.y };
+    p.send({ t: 'map.travel', from, to: target, name: mapProps(to.json).name || target, via: via || null });
+    this.mapJoin(p);
+    return false;
+  }
   // Something happened while walking (rare NPC etc.).
   rareVisit(p, id) {
     const n = RARE_NPCS[id];
@@ -208,6 +221,27 @@ class World {
       else { console.error(e); p.send({ t: 'error', message: 'Something went wrong.', ref: msg && msg.t }); }
     }
   }
+}
+
+// Where you appear on `map` when you come from map `from`: the nearest open tile next to
+// the exit that leads back to `from`, so walking back the way you came returns you.
+function arrivalPoint(map, from) {
+  const back = map.objects('place').find(o => mapProps(o).action === 'exit' && mapProps(o).target === from);
+  if (!back) return map.spawn();
+  const r = map.objectTiles(back);
+  const start = { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
+  const seen = new Set([`${start.x},${start.y}`]);
+  const queue = [start];
+  while (queue.length) {
+    const c = queue.shift();
+    if (!map.isSolid(c.x, c.y) && !map.placeAt(c.x, c.y)) return c;
+    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const n = { x: c.x + dx, y: c.y + dy }, k = `${n.x},${n.y}`;
+      if (seen.has(k) || n.x < 0 || n.y < 0 || n.x >= map.width || n.y >= map.height || seen.size > 400) continue;
+      seen.add(k); queue.push(n);
+    }
+  }
+  return map.spawn();
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
@@ -272,11 +306,14 @@ const HANDLERS = {
   },
 
   // Use the door / board / stall the player is standing on.
+  // Walking onto a door enters it; walking onto an exit with a target map travels there.
   'map.use'(p) {
     const map = this.ensurePos(p);
     const place = map.placeAt(p.ch.pos.x, p.ch.pos.y);
     if (!place) throw new C.GameError('There is nothing here to use.');
-    p.send({ t: 'map.use', action: place.action, name: place.name, target: mapProps(place.obj).target || null });
+    const extra = mapProps(place.obj);
+    if (place.action === 'exit' && extra.target) return this.travel(p, extra.target, place.name);
+    p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop: extra.shop || null, hall: extra.hall || null });
     return false;
   },
 

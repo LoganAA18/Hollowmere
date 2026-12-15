@@ -158,3 +158,11 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .pad button { padding: 0; background: rgba(27,26,23,.85); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 15px; }
 .pad [data-d=up] { grid-area: 1 / 2; } .pad [data-d=left] { grid-area: 2 / 1; } .pad [data-d=right] { grid-area: 2 / 3; } .pad [data-d=down] { grid-area: 3 / 2; }
 @media (hover: hover) and (pointer: fine) { .pad { display: none; } }
+
+/* walking between places: a black curtain with the place name */
+.curtain { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none; transition: opacity .35s ease; }
+.curtain.on { opacity: 1; pointer-events: auto; }
+.curtain-name { font: 600 28px Georgia, serif; color: var(--gold, #d4a94f); letter-spacing: .04em; transform: translateY(6px); transition: transform .6s ease; }
+.curtain.on .curtain-name { transform: none; }
+.curtain-sub { margin-top: 6px; font-size: 13px; color: #9a958a; }

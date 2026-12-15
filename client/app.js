@@ -107,7 +107,8 @@
       case 'map.left': if (MV) MV.removePlayer(m.name); break;
       case 'map.pos': if (MV) MV.correct(m.x, m.y); updatePlaceBar(); break;
       case 'map.event': S.sheet = { visitor: m }; render(); break;
-      case 'map.use': openPlace(m); break;
+      case 'map.use': enterPlace(m); break;
+      case 'map.travel': startTravel(m); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
     }
@@ -252,7 +253,7 @@
     MV = new HMMapView(canvas, {
       spriteBase: 'sprites/map/',
       onStep: (x, y) => send({ t: 'map.step', x, y }),
-      onArrive: () => updatePlaceBar(),
+      onArrive: () => { updatePlaceBar(); autoEnter(); },
       onTalk: n => { S.sheet = { npc: n }; render(); },
       onAction: () => { if (S.map.place) send({ t: 'map.use' }); },
     });
@@ -275,6 +276,8 @@
     MV.setHero({ x: p.x, y: p.y, sprite: p.sprite, name: S.me ? S.me.name : 'You' });
     MV.setPlayers(p.players || []);
     updatePlaceBar();
+    S.map.entered = S.map.place; // arriving on a door doesn't walk you straight back in
+    endTravel();
     if (S.tab === 'town') render();
   }
   function updatePlaceBar() {
@@ -291,14 +294,58 @@
       bar.hidden = false;
     } else bar.hidden = true;
   }
+  // ---- walking into places ----
+  // Stepping onto a door (and stopping there, or walking in with the keys) enters it.
+  // Exits that lead to another map travel there; the server answers with map.travel.
+  function autoEnter() {
+    const pl = S.map.place, h = MV && MV.hero;
+    if (!pl) { S.map.entered = null; return; }
+    if (S.map.entered === pl.obj || !h || (h.path.length && !MV.held.size) || S.sheet || S.map.traveling) return;
+    S.map.entered = pl.obj;
+    h.path = []; MV.held.clear();
+    send({ t: 'map.use' });
+  }
+  // A black curtain with the name of where you're going, over the map.
+  function curtain() {
+    let c = document.getElementById('curtain');
+    if (!c) { c = h('div', { id: 'curtain', class: 'curtain' }, h('div', { class: 'curtain-name' }), h('div', { class: 'curtain-sub' })); document.body.append(c); }
+    return c;
+  }
+  function showCurtain(name, sub) {
+    const c = curtain();
+    c.querySelector('.curtain-name').textContent = name || '';
+    c.querySelector('.curtain-sub').textContent = sub || '';
+    c.classList.add('on');
+  }
+  const hideCurtain = () => { const c = document.getElementById('curtain'); if (c) c.classList.remove('on'); };
+  function startTravel(m) {
+    S.map.traveling = { at: performance.now() };
+    if (MV) MV.paused = true;
+    showCurtain(m.name, m.via ? `via ${m.via}` : '');
+  }
+  function endTravel() {
+    const t = S.map.traveling;
+    if (!t) return;
+    // keep the name card up long enough to read, then lift the curtain
+    setTimeout(() => { S.map.traveling = null; if (MV) MV.paused = !!S.sheet; hideCurtain(); }, Math.max(0, 900 - (performance.now() - t.at)));
+  }
+  // Doors: a short fade with the building's name, then what's inside opens.
+  function enterPlace(m) {
+    if (m.action === 'exit') return openPlace(m);
+    showCurtain(m.name, '');
+    if (MV) MV.paused = true;
+    setTimeout(() => { openPlace(m); setTimeout(hideCurtain, 120); }, 420);
+  }
+
   // The server confirmed we are standing at a door: open what it leads to.
   function openPlace(m) {
     switch (m.action) {
       case 'inn': S.sheet = 'inn'; break;
-      case 'shop': S.sheet = 'shop'; break;
+      case 'shop': S.shopName = m.name; S.sheet = 'shop'; break;
       case 'market': S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); break;
       case 'clanhall': S.tab = 'social'; S.socialTab = 'clan'; send({ t: 'clan.list' }); break;
       case 'exit': S.tab = 'explore'; break;
+      case 'smithy': S.shopName = m.name; S.sheet = 'shop'; break;
       default: S.sheet = { info: m.name };
     }
     render();
@@ -313,7 +360,7 @@
       h('div', { class: 'list' },
         place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.sheet = 'inn'; render(); } }, 'Rest')),
         place("Odd Marten's Stall", 'Supplies, simple gear, and he buys anything.',
-          h('button', { class: 'btn sm', onclick: () => { S.sheet = 'shop'; render(); } }, 'Trade')),
+          h('button', { class: 'btn sm', onclick: () => { S.shopName = null; S.sheet = 'shop'; render(); } }, 'Trade')),
         place('Market Board', 'Buy from and sell to other players.',
           h('button', { class: 'btn sm', onclick: () => { S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); render(); } }, 'Open')),
         place('Clan Hall', S.clan ? `You belong to ${S.clan.name}.` : 'Found or join a clan.',
@@ -623,7 +670,8 @@
   }
 
   function shopSheet() {
-    return h('div', null, h('h2', null, "Odd Marten's Stall"), h('p', { class: 'muted small' }, `You have ${S.me.gold} gold.`),
+    const shopName = S.shopName || "Odd Marten's Stall";
+    return h('div', null, h('h2', null, shopName), h('p', { class: 'muted small' }, `You have ${S.me.gold} gold.`),
       h('div', { class: 'list' }, S.content.shop.map(id => {
         const it = item(id);
         return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, it.name), h('span', { class: 'muted small' }, it.desc)),
