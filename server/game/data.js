@@ -69,6 +69,7 @@ const RESET_ITEM = 'unwinding';
 
 // Skills, effects and race kits live in skills-data.js.
 const SK = require('./skills-data');
+const B = require('./bestiary');
 
 // ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
@@ -209,44 +210,19 @@ const ITEMS = {
   // special
   unwinding: { name: 'Unwinding Draught', type: 'special', price: 300, desc: 'Returns every stat point you spent so you can place them again.' },
   ironmail: { name: 'Bog Iron Mail', type: 'armor', stats: { def: 4, hp: 12 }, price: 110, desc: '+4 DEF, +12 HP' },
+  // materials, relics and boss trophies from the hunting zones
+  ...B.LOOT_ITEMS,
 };
 
 // Monsters. tameRate is the base chance at 0% HP; it scales down as HP rises.
-const MONSTERS = {
-  sludgepup: { name: 'Sludgepup', level: 1, hp: 22, str: 4, def: 1, agi: 3, xp: 8, gold: [2, 6],
-    drops: [['reed', 0.6], ['tonic', 0.1]], tameRate: 0.6, inflicts: { id: 'poison', turns: 3, chance: 0.2 } },
-  reedskulk: { name: 'Reedskulk', level: 2, hp: 30, str: 6, def: 2, agi: 5, xp: 12, gold: [4, 9],
-    drops: [['reed', 0.5], ['hide', 0.4]], tameRate: 0.45, inflicts: { id: 'bleed', turns: 2, chance: 0.2 } },
-  mirebeetle: { name: 'Mire Beetle', level: 3, hp: 42, str: 7, def: 5, agi: 2, xp: 18, gold: [6, 12],
-    drops: [['hide', 0.5], ['ore', 0.25]], tameRate: 0.4 },
-  gnarlboar: { name: 'Gnarlboar', level: 5, hp: 60, str: 10, def: 4, agi: 4, xp: 30, gold: [10, 20],
-    drops: [['fang', 0.5], ['hide', 0.5], ['rustblade', 0.05]], tameRate: 0.3 },
-  wispling: { name: 'Wispling', level: 6, hp: 48, str: 12, def: 3, agi: 9, xp: 36, gold: [12, 24], magic: true,
-    drops: [['shard', 0.5], ['ether', 0.2], ['wispwand', 0.04]], tameRate: 0.25, inflicts: { id: 'slow', turns: 2, chance: 0.3 } },
-  bogwarden: { name: 'Drowned Sentinel', level: 9, hp: 140, str: 16, def: 8, agi: 4, xp: 110, gold: [40, 70],
-    drops: [['ore', 0.9], ['shard', 0.6], ['ironmail', 0.1]], tameRate: 0.08, boss: true, inflicts: { id: 'stun', turns: 1, chance: 0.2 } },
-};
-
-const ZONES = {
-  mossbarrow: {
-    name: 'Mossbarrow Fen', minLevel: 1,
-    blurb: 'Shallow pools and reed beds just past the town gate.',
-    monsters: [['sludgepup', 5], ['reedskulk', 4], ['mirebeetle', 2]],
-    groupSize: [[1, 9], [2, 1]], // [how many, weight]; gentle for new players
-  },
-  gloamwood: {
-    name: 'Gloamwood Edge', minLevel: 4,
-    blurb: 'Twisted trees where the marsh-lights drift after dusk.',
-    monsters: [['mirebeetle', 3], ['gnarlboar', 4], ['wispling', 3]],
-    groupSize: [[1, 5], [2, 4], [3, 1]],
-  },
-  sunkenspire: {
-    name: 'Sunken Spire', minLevel: 8,
-    blurb: 'A half-drowned tower. Something old still keeps watch.',
-    monsters: [['wispling', 4], ['gnarlboar', 3], ['bogwarden', 1]],
-    groupSize: [[1, 4], [2, 4], [3, 2]],
-  },
-};
+// Monsters, zones and loot live in bestiary.js. MONSTERS is a plain table of every monster
+// at its home zone's middle level (companions and old saves use it); fights build monsters
+// at their real level with bestiary.encounter().
+const MONSTERS = B.monsterTable();
+const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [id, {
+  name: z.name, biome: z.biome, minLevel: z.levels[0], levels: z.levels, blurb: z.blurb,
+  monsters: z.monsters, groupSize: z.groupSize, boss: z.boss,
+}]));
 
 // The town NPC trader. Prices come from ITEMS; selling pays 40%.
 const SHOP = ['tonic', 'ether', 'lure', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];

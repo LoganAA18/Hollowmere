@@ -7,6 +7,7 @@
 const D = require('./data');
 const { MONSTERS, ZONES, CLASSES, ITEMS, DEFEAT, REST_SPOTS, SKILLS, EFFECTS, STAT_RULES, RACE_KITS } = D;
 const C = require('./character');
+const B = require('./bestiary');
 
 const MAX_FOES = 4;
 const MAX_RESOLVE = 5;
@@ -28,9 +29,10 @@ function monsterUnit(id, key) {
 function foeUnit(m, key) {
   return {
     key, kind: 'foe', id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.hp, boss: !!m.boss, effects: [],
+    rank: m.rank || (m.boss ? 'boss' : 'normal'), moves: m.moves || [], cds: {}, once: [], zone: m.zone || null,
     st: { str: m.str, def: m.def, mdef: m.mdef ?? Math.round(m.def * 0.6), agi: m.agi, magic: !!m.magic, inflicts: m.inflicts || null,
       weak: m.weak || [], resist: m.resist || [] },
-    reward: MONSTERS[m.id] ? { xp: m.xp, gold: m.gold, drops: m.drops } : null,
+    reward: m.reward || null,
   };
 }
 
@@ -49,17 +51,10 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
     const zone = ZONES[zoneId];
     if (!zone) throw new C.GameError('Unknown place.');
     if (ch.level < zone.minLevel) throw new C.GameError(`You need level ${zone.minLevel} to go there.`);
-    let ids = forced;
-    if (!ids) {
-      const first = pickWeighted(zone.monsters, rng);
-      ids = [first];
-      if (!MONSTERS[first].boss) {
-        const size = Math.min(MAX_FOES, pickWeighted(zone.groupSize || [[1, 1]], rng));
-        const pool = zone.monsters.filter(([id]) => !MONSTERS[id].boss);
-        while (ids.length < size) ids.push(pickWeighted(pool, rng));
-      }
-    }
-    foes = ids.map((id, i) => monsterUnit(id, 'f' + i));
+    // forced: a list of monster ids (tests, map events), at the zone's lowest level (bosses at their own)
+    const list = forced ? forced.map(id => B.monsterAt(id, MONSTERS[id].boss ? MONSTERS[id].level : zone.levels[0], MONSTERS[id].boss ? 'boss' : 'normal', forced.length, zoneId))
+      : B.encounter(zoneId, ch.level, rng);
+    foes = list.map((m, i) => foeUnit({ ...m, zone: zoneId }, 'f' + i));
   }
   if (ch.hp <= 0) throw new C.GameError('You are too hurt to fight. Rest in town first.');
   nameFoes(foes);
@@ -351,9 +346,94 @@ function allyTurn(ch, b, u, rng) {
 
 function foeTurn(ch, b, foe, rng) {
   const player = me(b);
+  // a wound-up blow lands now (the turn before, it warned you)
+  const wind = foe.effects.find(e => e.id === 'windup');
+  if (wind) {
+    foe.effects = foe.effects.filter(e => e !== wind);
+    b.log.push(`The ${foe.name} brings down its ${wind.move}!`);
+    strike(ch, b, foe, player, { power: wind.power }, rng);
+    return;
+  }
+  for (const id of foe.moves || []) if (tryMove(ch, b, foe, id, rng)) return;
   const magic = foe.st.magic && rng() < 0.5;
   const dmg = strike(ch, b, foe, player, { magic }, rng);
   if (dmg > 0 && foe.st.inflicts) tryInflict(ch, b, player, foe.st.inflicts, unitStats(ch, foe), rng);
+}
+
+// Monster moves (see bestiary.js MOVES). Returns true if the monster used its turn.
+function tryMove(ch, b, foe, id, rng) {
+  const mv = B.MOVES[id];
+  if (!mv || (foe.cds[id] || 0) > b.round) return false;
+  const player = me(b);
+  const hurt = u => u.hp / u.maxHp;
+  const once = () => foe.once.includes(id);
+  let ok;
+  switch (mv.kind) {
+    case 'heal': ok = hurt(foe) < 0.5; break;
+    case 'mend': ok = liveFoes(b).some(f => hurt(f) < 0.6); break;
+    case 'shield': ok = !mv.effects.every(e => hasEffect(foe, e.id)); break;
+    case 'enrage': ok = !once() && hurt(foe) < mv.below; break;
+    // at most one call per fight (two for a boss), and helpers can't call more help
+    case 'call': ok = !once() && b.round >= 2 && liveFoes(b).length < MAX_FOES && !!foe.zone && (b.calls || 0) < (foe.boss ? 2 : 1); break;
+    case 'hex': ok = !hasEffect(player, mv.effect.id); break;
+    case 'rally': ok = liveFoes(b).some(f => !mv.effects.every(e => hasEffect(f, e.id))); break;
+    default: ok = true;
+  }
+  if (!ok) return false;
+  if (mv.kind !== 'enrage' && rng() >= (mv.chance ?? 1)) return false;
+  if (mv.cd) foe.cds[id] = b.round + mv.cd + 1;
+  const who = `The ${foe.name}`;
+  switch (mv.kind) {
+    case 'heal': {
+      const amt = Math.round(foe.maxHp * mv.pct * (foe.boss ? 0.5 : 1)); // bosses have huge HP pools foe.hp = Math.min(foe.maxHp, foe.hp + amt);
+      b.log.push(`${who} uses ${mv.name} and recovers ${amt} HP.`); break;
+    }
+    case 'mend': {
+      const t = liveFoes(b).reduce((a, f) => (hurt(f) < hurt(a) ? f : a));
+      const amt = Math.round(t.maxHp * mv.pct * (t.boss ? 0.5 : 1)); t.hp = Math.min(t.maxHp, t.hp + amt);
+      b.log.push(`${who} uses ${mv.name}: ${t === foe ? 'itself' : 'the ' + t.name} recovers ${amt} HP.`); break;
+    }
+    case 'shield': case 'enrage':
+      for (const e of mv.effects) addEffect(ch, b, foe, e);
+      if (mv.kind === 'enrage') foe.once.push(id);
+      b.log.push(mv.kind === 'enrage' ? `${who} flies into a rage!` : `${who} uses ${mv.name}.`); break;
+    case 'rally':
+      for (const f of liveFoes(b)) for (const e of mv.effects) addEffect(ch, b, f, e);
+      b.log.push(`${who} lets out a ${mv.name}! Its allies are inspired.`); break;
+    case 'call': {
+      foe.once.push(id);
+      const m = B.helper(foe.zone, foe.level, rng, liveFoes(b).length + 1);
+      if (!m) return false;
+      const used = new Set(b.foes.map(f => f.key));
+      let n = 0; while (used.has('f' + n)) n++;
+      const u = foeUnit({ ...m, zone: foe.zone, moves: m.moves.filter(x => x !== 'call') }, 'f' + n);
+      b.calls = (b.calls || 0) + 1;
+      b.foes.push(u);
+      b.log.push(`${who} calls for help! A ${u.name} answers.`); break;
+    }
+    case 'slam':
+      foe.effects.push({ id: 'windup', turns: 2, power: mv.power, move: mv.name });
+      b.log.push(`${who} winds up a ${mv.name}! Brace yourself.`); break;
+    case 'flurry': {
+      b.log.push(`${who} uses ${mv.name}!`);
+      for (let i = 0; i < mv.hits && player.hp > 0 && ch.hp > 0; i++) strike(ch, b, foe, player, { power: mv.power }, rng);
+      break;
+    }
+    case 'hex': {
+      b.log.push(`${who} uses ${mv.name}!`);
+      const d = strike(ch, b, foe, player, { power: mv.power, magic: !!mv.magic }, rng);
+      if (d > 0) tryInflict(ch, b, player, { ...mv.effect, chance: 1 }, unitStats(ch, foe), rng);
+      break;
+    }
+    case 'drain': {
+      b.log.push(`${who} uses ${mv.name}!`);
+      const d = strike(ch, b, foe, player, { power: mv.power, magic: foe.st.magic }, rng);
+      if (d > 0) { const amt = Math.round(d * mv.heal); foe.hp = Math.min(foe.maxHp, foe.hp + amt); }
+      break;
+    }
+    default: return false;
+  }
+  return true;
 }
 
 // Ends the fight if one side is down. Returns true when over.
@@ -411,7 +491,7 @@ function act(ch, b, action, rng = Math.random) {
     case 'tame': {
       if (ch.pets.length >= C.MAX_PETS) throw new C.GameError(`You can keep at most ${C.MAX_PETS} companions.`);
       const t = pick();
-      if (!MONSTERS[t.id]) throw new C.GameError("That can't be tamed.");
+      if (!MONSTERS[t.id] || t.boss) throw new C.GameError("That can't be tamed.");
       if (rng() < tameChance(ch, b, t)) {
         const uid = Date.now().toString(36) + Math.floor(rng() * 1e6).toString(36);
         const pet = { uid, id: t.id, nickname: MONSTERS[t.id].name };
@@ -423,6 +503,13 @@ function act(ch, b, action, rng = Math.random) {
       } else {
         b.log.push(`The ${t.name} resists your call.`);
       }
+      break;
+    }
+    case 'guard': {
+      // brace: the next hit is halved (good against a wound-up blow) and you build Resolve
+      addEffect(ch, b, self, { id: 'guard', turns: 2 });
+      self.resolve = Math.min(MAX_RESOLVE, self.resolve + 1);
+      b.log.push('You brace yourself.');
       break;
     }
     case 'flee': {
@@ -561,7 +648,7 @@ function tameChance(ch, b, t) {
   const m = MONSTERS[t.id];
   const hpFrac = t.hp / t.maxHp;
   const cls = ch.cls && CLASSES[ch.cls];
-  const p = m.tameRate * (1 - hpFrac * 0.85) + (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
+  const p = m.tameRate * (t.rank === 'elite' ? 0.5 : 1) * (1 - hpFrac * 0.85) + (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
   return Math.max(0, Math.min(0.95, p));
 }
 
@@ -588,7 +675,7 @@ function win(ch, b, rng) {
   for (const r of rewards) {
     gold += r.gold[0] + Math.floor(rng() * (r.gold[1] - r.gold[0] + 1));
     xp += r.xp;
-    for (const [item, chance] of r.drops) if (rng() < Math.min(0.95, chance * dropMult) && C.addItem(ch, item, 1)) loot.push(item);
+    for (const [item, chance] of r.drops) if ((chance >= 1 || rng() < Math.min(0.95, chance * dropMult)) && C.addItem(ch, item, 1)) loot.push(item);
   }
   xp = Math.round(xp * (kit(ch).passive.xpMult || 1));
   ch.gold += gold;
@@ -612,7 +699,7 @@ function view(ch, b) {
     readyAt: b.readyAt || {},
     pet: b.allies.find(u => u.kind === 'pet') ? { name: b.allies.find(u => u.kind === 'pet').name } : null,
     spirit: b.allies.find(u => u.kind === 'spirit' && u.turnsLeft > 0) ? true : false,
-    foes: b.foes.map(f => ({ key: f.key, name: f.name, level: f.level, hp: f.hp, maxHp: f.maxHp, boss: f.boss, effects: fx(f) })),
+    foes: b.foes.map(f => ({ key: f.key, name: f.name, level: f.level, hp: f.hp, maxHp: f.maxHp, boss: f.boss, rank: f.rank, effects: fx(f) })),
     next: b.queue.map(k => unitByKey(b, k)).filter(u => u && alive(ch, u)).map(u => (u.kind === 'player' ? 'You' : u.name)),
   };
 }

@@ -163,11 +163,11 @@ test('world: stat points, class choice and path choice over the network API', ()
 
 test('combat: attacking until victory gives xp, gold and loot', () => {
   const ch = C.createCharacter('Cor', 'orc');
-  const b = Combat.startBattle(ch, 'mossbarrow', () => 0); // first monster: sludgepup
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
   assert.equal(b.foes.length, 1);
   assert.equal(b.foes[0].id, 'sludgepup');
   let guard = 0;
-  while (!b.over && guard++ < 50) Combat.act(ch, b, { type: 'attack' }, () => 0.1);
+  while (!b.over && guard++ < 50) Combat.act(ch, b, { type: 'attack' }, () => 0.3);
   assert.equal(b.result, 'victory');
   assert.ok(ch.xp > 0 && ch.gold > 25);
   assert.ok(ch.inventory.reed >= 1);
@@ -175,7 +175,7 @@ test('combat: attacking until victory gives xp, gold and loot', () => {
 
 test('combat: taming a weakened creature adds a companion', () => {
   const ch = C.createCharacter('Dax', 'human');
-  const b = Combat.startBattle(ch, 'mossbarrow', () => 0);
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
   b.foes[0].hp = 1;
   Combat.act(ch, b, { type: 'tame' }, () => 0.1);
   assert.equal(b.result, 'tamed');
@@ -196,8 +196,8 @@ test('combat v2: groups of monsters get letters and all must fall', () => {
 
 test('combat v2: faster foes act before you; turn order is by speed', () => {
   const ch = C.createCharacter('Slow', 'automaton');
-  ch.level = 6; C.rest(ch);
-  const b = Combat.startBattle(ch, 'gloamwood', () => 0.5, { foes: ['wispling'] }); // agi 9 vs your speed ~6
+  ch.level = 8; C.rest(ch);
+  const b = Combat.startBattle(ch, 'sunkenspire', () => 0.5, { foes: ['wispling'] }); // Lv 8 wispling: agi 7 vs your speed ~6.6
   assert.ok(b.log.some(l => l.includes('Wispling hits you') || l.includes('dodge')), b.log.join('\n'));
   assert.ok(b.turn);
   const fast = C.createCharacter('Fast', 'elf');
@@ -555,4 +555,48 @@ test('every race has its own full kit, built from the same slots', () => {
   assert.equal(D.SKILLS.dragonoid_rend.effect.id, 'burn');
   assert.ok(D.SKILLS.dragonoid_sanguinefeast.consumeBurn);
   assert.equal(D.SKILLS.dragonoid_heartseeker.fromRound, 3);
+});
+
+// ---------- step 3: bestiary, zones, loot ----------
+const B = require('../server/game/bestiary');
+
+test('every zone points at real monsters, a real boss, and real loot items', () => {
+  for (const [id, z] of Object.entries(B.ZONE_DEFS)) {
+    for (const [m] of z.monsters) assert.ok(D.MONSTERS[m], `${id}: monster ${m}`);
+    assert.ok(D.MONSTERS[z.boss] && D.MONSTERS[z.boss].boss, `${id}: boss ${z.boss}`);
+    for (const [it] of B.dropsFor(z, 'boss')) assert.ok(D.ITEMS[it], `${id}: item ${it}`);
+  }
+});
+
+test('zone encounters stay inside the zone level range and at most 2 above the player', () => {
+  let s = 1; const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 200; i++) {
+    for (const f of B.encounter('gloamwood', 5, rng, { boss: false })) {
+      assert.ok(f.level >= 4 && f.level <= 7, `level ${f.level}`);
+    }
+  }
+  const [boss] = B.encounter('gloamwood', 5, rng, { boss: true });
+  assert.equal(boss.rank, 'boss'); assert.equal(boss.level, B.ZONE_DEFS.gloamwood.levels[1]);
+});
+
+test('elites are tougher than normal monsters and bosses always drop their trophy', () => {
+  const n = B.monsterAt('gnarlboar', 10, 'normal'), e = B.monsterAt('gnarlboar', 10, 'elite');
+  assert.ok(e.hp > n.hp * 2 && e.str > n.str);
+  const drops = B.dropsFor(B.ZONE_DEFS.mossbarrow, 'boss');
+  assert.ok(drops.some(([id, c]) => id === 'mudjaw_trophy' && c >= 1));
+});
+
+test('a boss wind-up lands next turn, and guarding cuts the blow', () => {
+  const hitWith = guard => {
+    const ch = hero('human', 'warden', null, 20);
+    const units = [Combat.foeUnit(B.monsterAt('mudjaw', 20, 'boss'), 'f0')];
+    const b = Combat.startBattle(ch, 'practice', () => 0.5, { units });
+    b.foes[0].effects.push({ id: 'windup', turns: 2, power: 2.2, move: 'Crushing Blow' });
+    const before = ch.hp;
+    Combat.act(ch, b, guard ? { type: 'guard' } : { type: 'attack', target: 'f0' }, () => 0.5);
+    assert.ok(b.log.some(l => /Crushing Blow/.test(l)));
+    return before - ch.hp;
+  };
+  const open = hitWith(false), braced = hitWith(true);
+  assert.ok(braced < open, `guarded ${braced} vs open ${open}`);
 });

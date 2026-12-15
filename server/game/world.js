@@ -69,7 +69,7 @@ class World {
     return {
       town: TOWN,
       races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name })),
-      zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, blurb: z.blurb })),
+      zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, levels: z.levels, biome: z.biome, blurb: z.blurb })),
       items: ITEMS,
       shop: SHOP,
       sellRate: SELL_RATE,

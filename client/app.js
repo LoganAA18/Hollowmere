@@ -251,7 +251,7 @@
       h('div', { class: 'list' }, S.content.zones.map(z => {
         const locked = S.me.level < z.minLevel;
         return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, h('b', null, z.name), h('span', { class: 'muted small' }, locked ? `Requires level ${z.minLevel}` : z.blurb)),
+          h('div', { class: 'meta' }, h('b', null, z.name), h('span', { class: 'muted small' }, locked ? `Requires level ${z.minLevel}` : `${z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ` : ''}${z.blurb}`)),
           h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt')));
       })),
       S.me.hp <= 0 ? h('p', { class: 'muted', style: 'margin-top:12px' }, "You're knocked out. Rest at the inn first.") : null);
@@ -268,7 +268,7 @@
       onclick: f.hp > 0 ? () => { S.target = f.key; render(); } : null },
       h('div', { class: 'portrait' + (f.boss ? ' boss' : '') }, f.name[0]),
       h('div', { class: 'foe-info' },
-        h('div', { class: 'row' }, h('b', null, f.name), h('span', { class: 'muted small' }, `Lv ${f.level}`)),
+        h('div', { class: 'row' }, h('b', null, f.name), f.rank && f.rank !== 'normal' ? h('span', { class: 'pill' + (f.rank === 'boss' ? ' fx bad' : '') }, f.rank === 'boss' ? 'Boss' : 'Elite') : null, h('span', { class: 'muted small' }, `Lv ${f.level}`)),
         bar('hp', f.hp, f.maxHp, f.hp > 0 ? 'HP' : 'Defeated'),
         f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null));
     return h('div', null,
@@ -295,7 +295,8 @@
             h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => { S.sheet = 'skills'; render(); } }, `Skills (${m.skills.length})`),
             h('button', { class: 'btn', disabled: !b.yourTurn || !consumables.length, onclick: () => { S.sheet = 'battleItems'; render(); } }, 'Item'),
             h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'tame', target: S.target }) }, 'Tame'),
-            h('button', { class: 'btn', style: 'grid-column: span 2', disabled: !b.yourTurn, onclick: () => act({ type: 'flee' }) }, 'Flee')));
+            h('button', { class: 'btn', disabled: !b.yourTurn, title: 'Brace: take much less damage for 2 turns (good against a big wind-up)', onclick: () => act({ type: 'guard' }) }, 'Guard'),
+            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'flee' }) }, 'Flee')));
   }
   function skillsSheet(close) {
     const m = S.me;

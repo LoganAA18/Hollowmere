@@ -46,6 +46,7 @@ const EFFECTS = {
   overclock:{ name: 'Overclocked', desc: 'Faster, skills 25% stronger. Slowed afterwards.' },
   thorns:  { name: 'Thorns', desc: 'Foes that hit you with weapons take a quarter of the damage back.' },
   exposed: { name: 'Exposed', bad: true, desc: "Can't dodge." },
+  windup:  { name: 'Winding up', desc: 'A huge blow lands next turn. Guard to halve it.' },
 };
 
 const SKILLS = {

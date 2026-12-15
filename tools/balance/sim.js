@@ -117,6 +117,9 @@ function chooseAction(ch, b) {
     if (v > bestVal) { bestVal = v; best = { type: 'skill', skill: id, target: target.key }; }
   }
   if (hpFrac < 0.3 && best.type === 'attack' && (ch.inventory.tonic || 0) > 0) return { type: 'item', item: 'tonic' };
+  // a foe is winding up a big blow: brace for it unless we're about to heal
+  const winding = live.some(f => has(f, 'windup'));
+  if (winding && !has(self, 'guard') && !(best.type === 'skill' && D.SKILLS[best.skill].heal) && (hpFrac < 0.75 || live.some(f => f.boss))) return { type: 'guard' };
   return best;
 }
 
