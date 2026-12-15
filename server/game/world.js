@@ -71,6 +71,7 @@ class World {
       races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name })),
       zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, levels: z.levels, biome: z.biome, blurb: z.blurb })),
       items: ITEMS,
+      rarities: require('./gear').RARITIES.map(({ id, name, color }) => ({ id, name, color })),
       shop: SHOP,
       sellRate: SELL_RATE,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),

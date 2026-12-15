@@ -4,6 +4,7 @@ const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, SKILLS, STAT_RULES: R, PROM
 const STAT_KEYS = R.keys;
 const MAX_INVENTORY = 40;
 const MAX_PETS = 6;
+const SLOTS = ['weapon', 'armor', 'charm'];
 
 function xpForLevel(level) {
   // XP needed to go from `level` to `level + 1`.
@@ -26,7 +27,7 @@ function createCharacter(name, raceId) {
     hp: 0, mp: 0,
     alloc: zeroStats(), points: 0, freeReset: false,
     inventory: { tonic: 3 },
-    equipment: { weapon: null, armor: null },
+    equipment: { weapon: null, armor: null, charm: null },
     pets: [], activePet: null,
     zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
@@ -72,7 +73,7 @@ function baseStats(ch) {
   const promo = promotionBonus(ch);
   const out = {};
   for (const k of STAT_KEYS) out[k] = R.start + (ch.alloc[k] || 0) + (race[k] || 0) + promo[k];
-  for (const slot of ['weapon', 'armor']) {
+  for (const slot of SLOTS) {
     const id = ch.equipment[slot];
     if (id && ITEMS[id]) for (const [k, v] of Object.entries(ITEMS[id].stats)) if (k in out) out[k] += v;
   }
@@ -85,8 +86,8 @@ function stats(ch) {
   const e = Object.fromEntries(STAT_KEYS.map(k => [k, effective(base[k])]));
   const mods = ch.cls ? CLASSES[ch.cls].mods : NOVICE.mods;
   const L = ch.level;
-  const gear = { hp: 0, mp: 0, def: 0 };
-  for (const slot of ['weapon', 'armor']) {
+  const gear = { hp: 0, mp: 0, def: 0, mdef: 0, atk: 0, matk: 0, spd: 0, crit: 0, dodge: 0 };
+  for (const slot of SLOTS) {
     const id = ch.equipment[slot];
     if (id && ITEMS[id]) for (const [k, v] of Object.entries(ITEMS[id].stats)) if (k in gear) gear[k] += v;
   }
@@ -95,23 +96,23 @@ function stats(ch) {
     ...base,
     hp: (20 + 4 * L + 4 * e.vit) * mods.hp * (passive.hpMult || 1) + gear.hp,
     mp: (10 + 2 * L + 2 * e.int + 2 * e.spi) * mods.mp + gear.mp,
-    atk: e.str + 0.5 * L,                    // weapon damage
-    matk: 1.1 * e.int + 0.5 * L,             // spell damage
+    atk: e.str + 0.5 * L + gear.atk,         // weapon damage
+    matk: 1.1 * e.int + 0.5 * L + gear.matk, // spell damage
     def: 0.5 * e.vit + 0.3 * L + gear.def,   // cuts weapon damage taken
-    mdef: 0.6 * e.spi + 0.3 * L,             // cuts spell damage taken
-    spd: e.agi + 0.2 * L,                    // turn order and fleeing
+    mdef: 0.6 * e.spi + 0.3 * L + gear.mdef, // cuts spell damage taken
+    spd: e.agi + 0.2 * L + gear.spd,                    // turn order and fleeing
   };
   if (D.ARMOR.enabled) {
     const a = D.ARMOR[ch.cls || 'novice'];
     const at = ([lo, hi]) => lo + (hi - lo) * (L - 10) / 90;
     out.armor = Math.max(0, Math.round(at(a.armor))); out.ward = Math.max(0, Math.round(at(a.ward)));
     out.def = out.armor + 0.5 * e.vit + gear.def;
-    out.mdef = out.ward + 0.6 * e.spi;
+    out.mdef = out.ward + 0.6 * e.spi + gear.mdef;
   }
   for (const k of ['hp', 'mp', 'atk', 'matk', 'def', 'mdef', 'spd']) out[k] = Math.max(1, Math.floor(out[k]));
   // chances are 0..1
-  out.dodge = Math.min(R.maxDodge, Math.min(R.statDodgeMax, R.dodgePerAgi * e.agi + R.dodgePerLuk * e.luk) + (passive.dodge || 0));
-  out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk + (passive.crit || 0));
+  out.dodge = Math.min(R.maxDodge, Math.min(R.statDodgeMax, R.dodgePerAgi * e.agi + R.dodgePerLuk * e.luk) + gear.dodge + (passive.dodge || 0));
+  out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk + gear.crit + (passive.crit || 0));
   out.dropMult = 1 + 0.004 * e.luk;
   out.tameBonus = 0.001 * e.luk + (passive.tame || 0);
   return out;
@@ -231,7 +232,8 @@ function removeItem(ch, id, qty = 1) {
 
 function equip(ch, id) {
   const it = ITEMS[id];
-  if (!it || (it.type !== 'weapon' && it.type !== 'armor')) throw new GameError("That can't be equipped.");
+  if (!it || !SLOTS.includes(it.type)) throw new GameError("That can't be equipped.");
+  if (it.level && ch.level < it.level) throw new GameError(`You need level ${it.level} to use that.`);
   removeItem(ch, id, 1);
   const old = ch.equipment[it.type];
   if (old) addItem(ch, old, 1);
@@ -240,7 +242,7 @@ function equip(ch, id) {
 }
 
 function unequip(ch, slot) {
-  if (!['weapon', 'armor'].includes(slot)) throw new GameError('Bad slot.');
+  if (!SLOTS.includes(slot)) throw new GameError('Bad slot.');
   const id = ch.equipment[slot];
   if (!id) return;
   if (!addItem(ch, id, 1)) throw new GameError('Your bag is full.');
@@ -271,6 +273,7 @@ function load(json) {
   }
   if (ch.cls && !CLASSES[ch.cls]) ch.cls = null;
   if (ch.path === undefined) ch.path = null;
+  ch.equipment = { weapon: null, armor: null, charm: null, ...(ch.equipment || {}) };
   if (!ch.restSpot || !D.REST_SPOTS[ch.restSpot]) ch.restSpot = D.DEFAULT_REST_SPOT;
   clampVitals(ch);
   return ch;

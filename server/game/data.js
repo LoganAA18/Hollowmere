@@ -70,6 +70,7 @@ const RESET_ITEM = 'unwinding';
 // Skills, effects and race kits live in skills-data.js.
 const SK = require('./skills-data');
 const B = require('./bestiary');
+const G = require('./gear');
 
 // ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
@@ -212,6 +213,8 @@ const ITEMS = {
   ironmail: { name: 'Bog Iron Mail', type: 'armor', stats: { def: 4, hp: 12 }, price: 110, desc: '+4 DEF, +12 HP' },
   // materials, relics and boss trophies from the hunting zones
   ...B.LOOT_ITEMS,
+  // gear that drops from monsters (gear.js): 10 tiers x 9 kinds x 6 rarities
+  ...G.ITEMS,
 };
 
 // Monsters. tameRate is the base chance at 0% HP; it scales down as HP rises.

@@ -600,3 +600,37 @@ test('a boss wind-up lands next turn, and guarding cuts the blow', () => {
   const open = hitWith(false), braced = hitWith(true);
   assert.ok(braced < open, `guarded ${braced} vs open ${open}`);
 });
+
+// ---------- step 5: gear and rarities ----------
+const Gear = require('../server/game/gear');
+
+test('gear: 6 rarities from Common to Mythic, and rarer means stronger', () => {
+  assert.deepEqual(Gear.RARITIES.map(r => r.name), ['Common', 'Uncommon', 'Rare', 'Notable', 'Legendary', 'Mythic']);
+  const atk = r => D.ITEMS[Gear.gearId(4, 'blade', r)].stats.atk;
+  for (let i = 1; i < 6; i++) assert.ok(atk(Gear.RARITIES[i].id) > atk(Gear.RARITIES[i - 1].id));
+  assert.equal(Object.keys(D.ITEMS[Gear.gearId(4, 'blade', 'mythic')].stats).length, 6); // base + 5 extra lines
+});
+
+test('gear: level requirement, charm slot, and stats reach the fight numbers', () => {
+  const ch = hero('human', 'duelist', null, 12);
+  const before = C.stats(ch);
+  C.addItem(ch, 'g2_blade_rare'); // Lv 20
+  assert.throws(() => C.equip(ch, 'g2_blade_rare'), /level 20/);
+  C.addItem(ch, 'g1_blade_rare'); C.equip(ch, 'g1_blade_rare');
+  C.addItem(ch, 'g1_amulet_notable'); C.equip(ch, 'g1_amulet_notable');
+  const after = C.stats(ch);
+  assert.ok(after.atk > before.atk && after.hp > before.hp && after.dodge > before.dodge);
+  assert.equal(ch.equipment.charm, 'g1_amulet_notable');
+  const old = C.load({ ...JSON.parse(JSON.stringify(ch)), equipment: { weapon: null, armor: null } });
+  assert.equal(old.equipment.charm, null);
+});
+
+test('gear: bosses always drop gear, never Common; normal monsters never drop Mythic', () => {
+  let s = 7; const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 300; i++) {
+    const id = Gear.roll(35, 'boss', 'warden', 1, rng);
+    assert.ok(id && D.ITEMS[id] && D.ITEMS[id].rarity !== 'common' && D.ITEMS[id].level === 30);
+    const n = Gear.roll(35, 'normal', 'warden', 1, rng);
+    if (n) assert.notEqual(D.ITEMS[n].rarity, 'mythic');
+  }
+});

@@ -118,6 +118,10 @@
   const raceSprite = (race, cls = '') => h('img', { class: 'sprite ' + cls, src: `sprites/races/${race}.png`, alt: '', draggable: 'false' });
   const raceName = id => ((S.content && S.content.races || S.creation && S.creation.races || []).find(r => r.id === id) || {}).name || '';
   const item = id => (S.content && S.content.items[id]) || { name: id, type: '?', price: 0 };
+  // an item's name, colored by its rarity (Common grey ... Mythic orange)
+  const rarityOf = id => { const r = item(id).rarity; return r && S.content.rarities && S.content.rarities.find(x => x.id === r); };
+  const itemName = (id, suffix = '') => { const r = rarityOf(id); return h('b', r ? { style: `color:${r.color}` } : null, item(id).name + suffix); };
+  const EQUIP_SLOTS = ['weapon', 'armor', 'charm'];
   const zoneName = id => (S.content && S.content.zones.find(z => z.id === id) || {}).name || id;
   function bar(kind, cur, max, label) {
     const pct = max > 0 ? Math.max(0, Math.min(100, (cur / max) * 100)) : 0;
@@ -325,8 +329,8 @@
     const pct = v => `${Math.round(v * 100)}%`;
     const eq = slot => {
       const id = m.equipment[slot];
-      return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('span', { class: 'muted small' }, slot === 'weapon' ? 'Weapon' : 'Armor'),
-        h('b', null, id ? item(id).name : 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null),
+      return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
+        id ? itemName(id) : h('b', null, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null),
         id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null);
     };
     return h('div', null,
@@ -348,7 +352,7 @@
         h('div', { class: 'stat' }, h('b', null, pct(s.dodge)), h('span', null, 'Dodge')),
         h('div', { class: 'stat' }, h('b', null, pct(s.crit)), h('span', null, 'Critical'))),
       h('div', { class: 'section-title' }, 'Equipped'),
-      h('div', { class: 'list' }, eq('weapon'), eq('armor')),
+      h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
       h('div', { class: 'section-title' }, `Companions (${m.pets.length}/6)`),
       m.pets.length ? h('div', { class: 'list' }, m.pets.map(p => h('div', { class: 'item' },
         h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `${S.content.monsters[p.id].name}${m.activePet === p.uid ? ' · with you' : ''}`)),
@@ -413,15 +417,15 @@
   // ---------- bag ----------
   function bagView() {
     const m = S.me;
-    const entries = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type));
+    const entries = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type) || (item(b[0]).level || 0) - (item(a[0]).level || 0));
     return h('div', null,
       h('h2', null, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
         const it = item(id);
         const canUse = it.type === 'consumable' && !it.tame;
-        const canEquip = it.type === 'weapon' || it.type === 'armor';
+        const canEquip = EQUIP_SLOTS.includes(it.type);
         return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, h('b', null, `${it.name}${n > 1 ? ` ×${n}` : ''}`), h('span', { class: 'muted small' }, it.desc)),
+          h('div', { class: 'meta' }, itemName(id, n > 1 ? ` ×${n}` : ''), h('span', { class: 'muted small' }, it.desc)),
           h('div', { class: 'actions' },
             canUse ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.use', item: id }) }, 'Use') : null,
             canEquip ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.equip', item: id }) }, 'Equip') : null,
@@ -474,7 +478,7 @@
     const mine = S.market.filter(l => l.seller.toLowerCase() === S.me.name.toLowerCase());
     const others = S.market.filter(l => l.seller.toLowerCase() !== S.me.name.toLowerCase());
     const row = (l, own) => h('div', { class: 'item' },
-      h('div', { class: 'meta' }, h('b', null, `${item(l.item).name}${l.qty > 1 ? ` ×${l.qty}` : ''}`),
+      h('div', { class: 'meta' }, itemName(l.item, l.qty > 1 ? ` ×${l.qty}` : ''), rarityOf(l.item) ? h('span', { class: 'muted small' }, item(l.item).desc) : null,
         h('span', { class: 'muted small' }, own ? 'Your listing' : `from ${l.seller}`)),
       h('div', { class: 'actions' },
         own ? h('button', { class: 'btn sm', onclick: () => send({ t: 'market.cancel', id: l.id }) }, 'Take back')

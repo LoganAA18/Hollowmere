@@ -189,7 +189,7 @@ const LOOT_ITEMS = {
 // one trophy per boss
 for (const [zoneId, z] of Object.entries(ZONE_DEFS)) {
   const b = MONSTER_DEFS[z.boss];
-  LOOT_ITEMS[`${z.boss}_trophy`] = { name: b.trophy, type: 'material', rarity: 'trophy', price: Math.round(60 + z.levels[1] * 8),
+  LOOT_ITEMS[`${z.boss}_trophy`] = { name: b.trophy, type: 'material', rarity: 'notable', price: Math.round(60 + z.levels[1] * 8),
     desc: `Taken from ${b.name}. Proof of the hunt, and worth a lot to collectors.` };
 }
 
@@ -212,6 +212,8 @@ function dropsFor(zone, rank) {
   return out;
 }
 
+const GEARED = 1.12;
+
 // ---------- building monsters ----------
 // The stats of monster `id` at `level`, as `rank`, when it comes with groupN foes in total.
 function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
@@ -224,7 +226,8 @@ function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
   // normal fights get a little tougher as you level, so mid and late zones still cost HP;
   // `power` fine-tunes a single boss
   const late = rank === 'boss' ? 1 : 1 + 0.25 * (level / 100);
-  const pw = d.power || 1;
+  // GEARED: monsters assume you wear gear of about your level (step 5)
+  const pw = (d.power || 1) * GEARED;
   return {
     id, name: rank === 'elite' ? `Elite ${d.name}` : d.name, level, rank, boss: rank === 'boss',
     hp: Math.max(5, Math.round(CURVE.hp(level) * role.hp * r.hp * g.hp * pw * late)),
@@ -233,7 +236,7 @@ function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
     agi: Math.round(CURVE.agi(level) * role.agi * r.agi),
     magic: !!role.magic,
     moves: d.moves,
-    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank) } : null,
+    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank } } : null,
   };
 }
 

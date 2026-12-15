@@ -8,6 +8,7 @@ const D = require('./data');
 const { MONSTERS, ZONES, CLASSES, ITEMS, DEFEAT, REST_SPOTS, SKILLS, EFFECTS, STAT_RULES, RACE_KITS } = D;
 const C = require('./character');
 const B = require('./bestiary');
+const G = require('./gear');
 
 const MAX_FOES = 4;
 const MAX_RESOLVE = 5;
@@ -676,12 +677,19 @@ function win(ch, b, rng) {
     gold += r.gold[0] + Math.floor(rng() * (r.gold[1] - r.gold[0] + 1));
     xp += r.xp;
     for (const [item, chance] of r.drops) if ((chance >= 1 || rng() < Math.min(0.95, chance * dropMult)) && C.addItem(ch, item, 1)) loot.push(item);
+    if (r.gear) {
+      const rolls = r.gear.rank === 'boss' ? 2 : 1; // bosses: one sure piece, a second at the normal-boss odds below
+      for (let i = 0; i < rolls; i++) {
+        const id = i === 0 ? G.roll(r.gear.level, r.gear.rank, ch.cls, dropMult, rng) : (rng() < 0.35 ? G.roll(r.gear.level, 'boss', ch.cls, dropMult, rng) : null);
+        if (id && C.addItem(ch, id, 1)) loot.push(id);
+      }
+    }
   }
   xp = Math.round(xp * (kit(ch).passive.xpMult || 1));
   ch.gold += gold;
   ch.wins += rewards.length;
   b.log.push(`Victory! +${xp} XP, +${gold} gold.`);
-  if (loot.length) b.log.push(`Found: ${loot.map(id => ITEMS[id].name).join(', ')}.`);
+  if (loot.length) b.log.push(`Found: ${loot.map(id => ITEMS[id].rarity && ITEMS[id].stats ? `${ITEMS[id].name} (${G.RARITY[ITEMS[id].rarity].name})` : ITEMS[id].name).join(', ')}.`);
   b.log.push(...C.gainXp(ch, xp));
   b.loot = loot;
 }

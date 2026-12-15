@@ -4,6 +4,7 @@
 //
 //   node tools/balance/zones.js          markdown report
 //   N=40 ZONES=mossbarrow,ashfall node tools/balance/zones.js
+//   GEAR=uncommon node tools/balance/zones.js   (everyone wears class gear of that rarity)
 const path = require('node:path');
 const G = path.join(__dirname, '..', '..', 'server', 'game');
 const D = require(path.join(G, 'data'));
@@ -11,6 +12,18 @@ const C = require(path.join(G, 'character'));
 const Combat = require(path.join(G, 'combat'));
 const B = require(path.join(G, 'bestiary'));
 const S = require('./sim');
+const Gear = require(path.join(G, 'gear'));
+
+// GEAR=common|uncommon|...|mythic dresses every hero in their class's gear of that rarity, at their tier.
+const GEAR = process.env.GEAR || null;
+function mk(race, cls, p, L) {
+  const ch = S.makeChar(race, cls, p, L); ch.inventory = {};
+  if (GEAR) {
+    for (const kind of Gear.CLASS_KINDS[cls]) ch.equipment[Gear.KINDS[kind].slot] = Gear.gearId(Gear.tierFor(L), kind, GEAR);
+    C.rest(ch);
+  }
+  return ch;
+}
 
 const N = Number(process.env.N || 24);
 const ONLY = process.env.ZONES ? process.env.ZONES.split(',') : null;
@@ -46,15 +59,15 @@ function zoneReport(zoneId) {
       let w = 0, bossWins = 0;
       for (let i = 0; i < N; i++) {
         const rng = S.rngFrom(seed++);
-        let ch = S.makeChar(race, cls, p, L); ch.inventory = {};
+        let ch = mk(race, cls, p, L);
         const r = run1(ch, zoneId, { boss: false, elite: false }, rng);
         w += r.won; nr += r.rounds; hpLost += r.won ? 1 - ch.hp / C.stats(ch).hp : 1;
-        ch = S.makeChar(race, cls, p, L); ch.inventory = {};
+        ch = mk(race, cls, p, L);
         ew += run1(ch, zoneId, { boss: false, elite: true }, rng).won;
-        ch = S.makeChar(race, cls, p, L); ch.inventory = {};
+        ch = mk(race, cls, p, L);
         const rb = run1(ch, zoneId, { boss: true }, rng); bossWins += rb.won; br += rb.rounds;
         // fights in a row with no rest (stop at 8, or when HP falls under 25%)
-        ch = S.makeChar(race, cls, p, L); ch.inventory = {};
+        ch = mk(race, cls, p, L);
         let k = 0;
         while (k < 8) { const rr = run1(ch, zoneId, { boss: false, elite: false }, rng); if (!rr.won) break; k++; if (ch.hp < C.stats(ch).hp * 0.25) break; ch.mp = C.stats(ch).mp; }
         chain += k;
