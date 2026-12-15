@@ -605,7 +605,7 @@ test('a boss wind-up lands next turn, and guarding cuts the blow', () => {
 const Gear = require('../server/game/gear');
 
 test('gear: 6 rarities from Common to Mythic, and rarer means stronger', () => {
-  assert.deepEqual(Gear.RARITIES.map(r => r.name), ['Common', 'Uncommon', 'Rare', 'Notable', 'Legendary', 'Mythic']);
+  assert.deepEqual(Gear.RARITIES.map(r => r.name), ['Common', 'Uncommon', 'Rare', 'Notable', 'Legendary', 'Mythic', 'One of One']);
   const atk = r => D.ITEMS[Gear.gearId(4, 'blade', r)].stats.atk;
   for (let i = 1; i < 6; i++) assert.ok(atk(Gear.RARITIES[i].id) > atk(Gear.RARITIES[i - 1].id));
   assert.equal(Object.keys(D.ITEMS[Gear.gearId(4, 'blade', 'mythic')].stats).length, 6); // base + 5 extra lines
@@ -635,4 +635,17 @@ test('gear: bosses always drop gear, never Common; only bosses drop Mythic', () 
     const e = Gear.roll(35, 'elite', 'warden', 2, rng);
     if (e) assert.notEqual(D.ITEMS[e].rarity, 'mythic'); // Mythic only from bosses
   }
+});
+
+test('One of One: a named item per boss, stronger than Mythic, and only one copy can ever drop', () => {
+  const oo = D.ITEMS.oo_mudjaw, my = D.ITEMS[Gear.gearId(oo.tier, oo.kind, 'mythic')];
+  assert.equal(oo.rarity, 'oneofone'); assert.ok(oo.stats.atk > my.stats.atk);
+  assert.equal(Object.keys(Gear.ONE_OF_ONE_DEFS).length, 12);
+  for (const boss of Object.keys(Gear.ONE_OF_ONE_DEFS)) assert.ok(D.ITEMS[`oo_${boss}`], boss);
+  Gear.setRegistry(Gear.memoryRegistry());
+  const lucky = () => 0; // every roll hits
+  assert.equal(Gear.rollOneOfOne('rimefang', lucky), 'oo_rimefang');
+  assert.equal(Gear.claimOneOfOne('oo_rimefang', 'First'), true);
+  assert.equal(Gear.claimOneOfOne('oo_rimefang', 'Second'), false);
+  assert.equal(Gear.rollOneOfOne('rimefang', lucky), null); // never drops again
 });

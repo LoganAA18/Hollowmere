@@ -13,6 +13,11 @@ const MAX_LISTINGS = 10;
 class World {
   constructor(store, { rng = Math.random, now = Date.now } = {}) {
     this.store = store;
+    // One of One items: only one copy ever, recorded in the database
+    if (store.q.uniqueOwner) require('./gear').setRegistry({
+      isClaimed: id => !!store.q.uniqueOwner.get(id),
+      claim: (id, owner) => store.q.claimUnique.run(id, owner, this.now ? this.now() : Date.now()).changes === 1,
+    });
     this.rng = rng;
     this.now = now;
     this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat }
@@ -71,7 +76,7 @@ class World {
       races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name })),
       zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, levels: z.levels, biome: z.biome, blurb: z.blurb })),
       items: ITEMS,
-      rarities: require('./gear').RARITIES.map(({ id, name, color }) => ({ id, name, color })),
+      rarities: require('./gear').RARITIES.map(({ id, name, color, shadow }) => ({ id, name, color, shadow: !!shadow })),
       shop: SHOP,
       sellRate: SELL_RATE,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
@@ -232,6 +237,7 @@ const HANDLERS = {
   'shop.sell'(p, { item, qty }) {
     qty = int(qty ?? 1, 1, 999, 'Amount');
     if (!ITEMS[item]) throw new C.GameError('Unknown item.');
+    if (ITEMS[item].unique) throw new C.GameError("A One of One can't be sold to the trader. Trade it to another player instead.");
     C.removeItem(p.ch, item, qty);
     const gold = Math.max(1, Math.floor(ITEMS[item].price * SELL_RATE)) * qty;
     p.ch.gold += gold;
@@ -281,6 +287,7 @@ const HANDLERS = {
     Combat.act(p.ch, p.battle, action, this.rng);
     if (p.battle.over && p.battle.result === 'victory') {
       for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
+      if (p.battle.oneOfOne) this.systemChat(`${p.ch.name} has found ${ITEMS[p.battle.oneOfOne].name}, a One of One. No other copy will ever exist.`);
     }
   },
   'fight.leave'(p) {

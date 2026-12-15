@@ -683,6 +683,11 @@ function win(ch, b, rng) {
         const id = i === 0 ? G.roll(r.gear.level, r.gear.rank, ch.cls, dropMult, rng) : (rng() < 0.35 ? G.roll(r.gear.level, 'boss', ch.cls, dropMult, rng) : null);
         if (id && C.addItem(ch, id, 1)) loot.push(id);
       }
+      // One of One: first finder only; needs a free bag slot so it can't be lost
+      const oo = r.gear.boss && G.rollOneOfOne(r.gear.boss, rng);
+      if (oo && !ch.inventory[oo] && Object.keys(ch.inventory).length < 40 && G.claimOneOfOne(oo, ch.name) && C.addItem(ch, oo, 1)) {
+        loot.push(oo); b.oneOfOne = oo;
+      }
     }
   }
   xp = Math.round(xp * (kit(ch).passive.xpMult || 1));

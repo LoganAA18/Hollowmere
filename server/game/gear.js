@@ -10,6 +10,9 @@ const RARITIES = [
   { id: 'notable',   name: 'Notable',   color: '#e3c341', mult: 1.75, price: 10 },
   { id: 'legendary', name: 'Legendary', color: '#e5484d', mult: 2.10, price: 30 },
   { id: 'mythic',    name: 'Mythic',    color: '#ff8a1f', mult: 2.50, price: 100 },
+  // One of One: a single named item per boss. Only one copy can ever exist on the server;
+  // once found it never drops again. Shown as a black name with a shadow tag.
+  { id: 'oneofone',  name: 'One of One', color: '#0b0b0b', shadow: true, mult: 3.00, price: 400 },
 ];
 const RARITY = Object.fromEntries(RARITIES.map((r, i) => [r.id, { ...r, index: i }]));
 
@@ -47,7 +50,8 @@ function gearStats(tier, kind, rarity) {
   const out = {};
   const add = (key, v) => { out[key] = (out[key] || 0) + v; };
   for (const [key, f] of Object.entries(k.base)) add(key, f(L) * r.mult);
-  for (let i = 0; i < r.index; i++) add(k.extras[i], EXTRA[k.extras[i]](L));
+  const steps = Math.min(5, r.index), extraMult = r.index > 5 ? 1.5 : 1;
+  for (let i = 0; i < steps; i++) add(k.extras[i], EXTRA[k.extras[i]](L) * extraMult);
   for (const key of Object.keys(out)) out[key] = CHANCE.has(key) ? Math.round(out[key] * 1000) / 1000 : Math.max(1, Math.round(out[key]));
   return out;
 }
@@ -62,6 +66,7 @@ const ITEMS = {};
 for (let t = 0; t < TIER_LEVEL.length; t++) {
   for (const [kind, k] of Object.entries(KINDS)) {
     for (const r of RARITIES) {
+      if (r.id === 'oneofone') continue;
       const stats = gearStats(t, kind, r.id);
       ITEMS[gearId(t, kind, r.id)] = {
         name: `${TIER_NAME[t]} ${k.noun}`, type: k.slot, kind, tier: t, level: TIER_LEVEL[t], rarity: r.id,
@@ -74,16 +79,36 @@ for (let t = 0; t < TIER_LEVEL.length; t++) {
 
 // How likely each rarity is, by who dropped it. Luck (dropMult) raises Rare and up.
 const RARITY_WEIGHTS = {
-  // Legendary and Mythic are meant to be very rare (Logan, 12-15): Mythic only from bosses.
+  // Legendary and Mythic are meant to be very rare (Logan, 12-15): Mythic only from bosses,
+  // about 1 boss kill in 1,000. One of One is rolled on its own (ONE_OF_ONE_CHANCE).
   normal: [70, 22, 6.5, 1.48, 0.02, 0],
   elite:  [42, 33, 17, 7.2, 0.8, 0],
-  boss:   [0, 34, 38, 24.7, 3, 0.3],
+  boss:   [0, 34, 38, 24.9, 3.03, 0.07],
 };
 const GEAR_CHANCE = { normal: 0.06, elite: 0.4, boss: 1 };
 // Kinds each class leans toward (40% of drops pick from these so you find usable gear).
 const CLASS_KINDS = {
   warden: ['blade', 'plate', 'amulet'], duelist: ['blade', 'leather', 'ring'],
   arcanist: ['staff', 'robe', 'ring'], stalker: ['bow', 'leather', 'totem'],
+};
+
+// ---------- One of One ----------
+// One named item per boss, at that boss's zone tier. ONE_OF_ONE_CHANCE per boss kill
+// (Luck doesn't help), and only while nobody has found it yet.
+const ONE_OF_ONE_CHANCE = 0.0002; // about 1 boss kill in 5,000
+const ONE_OF_ONE_DEFS = {
+  mudjaw:          ['blade',   'Tuskbreaker',                  'Carved from the last tusk of Old Mudjaw.'],
+  hollowstag:      ['staff',   'Antlerlight',                  'It still glows with marsh-light.'],
+  bogwarden:       ['plate',   "The Sentinel's Vigil",         'The drowned watch passes to you.'],
+  brinemother:     ['amulet',  "Brinemother's Heart",          'A pearl that beats like a heart.'],
+  barnacle:        ['bow',     "The Captain's Last Volley",    'Strung with rope from a sunken mast.'],
+  thornmother:     ['totem',   "Thornmother's Cradle",         'Every thorn in the wood bends toward it.'],
+  elderroot:       ['plate',   'Elderbark Aegis',              'Bark older than any kingdom.'],
+  wormqueen:       ['ring',    'Coil of the Wormqueen',        'It tightens when danger is near.'],
+  sunkensovereign: ['staff',   'Scepter of the Drowned Sun',   'Light from a city under the sand.'],
+  rimefang:        ['blade',   'Rimefang',                     'Named for the beast it was cut from.'],
+  frozenherald:    ['robe',    'Mantle of the Frozen Herald',  'Its hem never thaws.'],
+  emberking:       ['leather', "Cinderhide of the Ember King", 'Still warm.'],
 };
 
 const tierFor = level => { let t = 0; for (let i = 0; i < TIER_LEVEL.length; i++) if (level >= TIER_LEVEL[i]) t = i; return t; };
@@ -103,4 +128,28 @@ function roll(level, rank, cls, dropMult, rng) {
   return gearId(tierFor(level), kind, rollRarity(rank, dropMult, rng));
 }
 
-module.exports = { RARITIES, RARITY, TIER_LEVEL, TIER_NAME, KINDS, ITEMS, RARITY_WEIGHTS, GEAR_CHANCE, CLASS_KINDS, gearId, gearStats, tierFor, roll, describe };
+function oneOfOneItems(zoneTopByBoss) {
+  const out = {};
+  for (const [boss, [kind, name, flavor]] of Object.entries(ONE_OF_ONE_DEFS)) {
+    const t = tierFor(zoneTopByBoss[boss] || 1), stats = gearStats(t, kind, 'oneofone');
+    out[`oo_${boss}`] = { name, type: KINDS[kind].slot, kind, tier: t, level: TIER_LEVEL[t], rarity: 'oneofone', unique: true, boss,
+      stats, price: Math.round((10 + 4 * TIER_LEVEL[t]) * 400), desc: `One of One · Lv ${TIER_LEVEL[t]} · ${describe(stats)}. ${flavor}` };
+  }
+  return out;
+}
+
+// Who holds each One of One. The server swaps in a database-backed registry (world.js);
+// this in-memory one is for tests and tools. claim() returns true only for the first finder.
+const memoryRegistry = () => { const m = new Map(); return { isClaimed: id => m.has(id), claim: (id, owner) => (m.has(id) ? false : (m.set(id, owner), true)) }; };
+let registry = memoryRegistry();
+const setRegistry = r => { registry = r; };
+
+// The One of One a boss kill finds, or null.
+function rollOneOfOne(boss, rng) {
+  const id = `oo_${boss}`;
+  if (!ONE_OF_ONE_DEFS[boss] || rng() >= ONE_OF_ONE_CHANCE || registry.isClaimed(id)) return null;
+  return id;
+}
+const claimOneOfOne = (id, owner) => registry.claim(id, owner);
+
+module.exports = { ONE_OF_ONE_CHANCE, ONE_OF_ONE_DEFS, oneOfOneItems, setRegistry, memoryRegistry, rollOneOfOne, claimOneOfOne, RARITIES, RARITY, TIER_LEVEL, TIER_NAME, KINDS, ITEMS, RARITY_WEIGHTS, GEAR_CHANCE, CLASS_KINDS, gearId, gearStats, tierFor, roll, describe };

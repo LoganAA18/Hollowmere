@@ -120,7 +120,13 @@
   const item = id => (S.content && S.content.items[id]) || { name: id, type: '?', price: 0 };
   // an item's name, colored by its rarity (Common grey ... Mythic orange)
   const rarityOf = id => { const r = item(id).rarity; return r && S.content.rarities && S.content.rarities.find(x => x.id === r); };
-  const itemName = (id, suffix = '') => { const r = rarityOf(id); return h('b', r ? { style: `color:${r.color}` } : null, item(id).name + suffix); };
+  const itemName = (id, suffix = '') => {
+    const r = rarityOf(id);
+    if (r && r.shadow) // One of One: black name with a shadow tag
+      return h('span', null, h('b', { style: 'color:#0b0b0b;text-shadow:0 0 2px #fff,0 0 6px rgba(255,255,255,.55)' }, item(id).name + suffix), ' ',
+        h('span', { class: 'pill', style: 'background:#000;color:#fff;box-shadow:0 0 8px 2px rgba(0,0,0,.85);font-size:.7em' }, 'One of One'));
+    return h('b', r ? { style: `color:${r.color}` } : null, item(id).name + suffix);
+  };
   const EQUIP_SLOTS = ['weapon', 'armor', 'charm'];
   const zoneName = id => (S.content && S.content.zones.find(z => z.id === id) || {}).name || id;
   function bar(kind, cur, max, label) {
