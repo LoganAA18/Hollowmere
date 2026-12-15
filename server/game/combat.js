@@ -700,7 +700,7 @@ function view(ch, b) {
   const fx = u => u.effects.map(e => ({ id: e.id, name: EFFECTS[e.id].name, turns: e.turns, bad: !!EFFECTS[e.id].bad }));
   const self = me(b);
   return {
-    zone: b.zone, round: b.round, over: b.over, result: b.result, log: b.log.slice(-40),
+    zone: b.zone, place: b.place || null, round: b.round, over: b.over, result: b.result, log: b.log.slice(-40),
     yourTurn: !!b.turn,
     me: { effects: fx(self), resolve: self.resolve, combo: self.combo, charge: self.charge },
     used: b.used,
@@ -712,4 +712,17 @@ function view(ch, b) {
   };
 }
 
-module.exports = { startBattle, act, tameChance, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };
+// A monster met on a map tile (spawn zones in the map editor) at a chosen level. It uses
+// the loot of its home hunting zone. Returns null if the monster is unknown or you're down.
+function startEncounter(ch, monsterId, level, placeName, rng = Math.random) {
+  if (!B.MONSTER_DEFS[monsterId] || ch.hp <= 0) return null;
+  const home = Object.keys(B.ZONE_DEFS).find(z => B.ZONE_DEFS[z].monsters.some(([id]) => id === monsterId) || B.ZONE_DEFS[z].boss === monsterId) || null;
+  level = Math.max(1, Math.min(100, Math.round(level || (MONSTERS[monsterId] || {}).level || 1)));
+  const m = B.monsterAt(monsterId, level, B.MONSTER_DEFS[monsterId].boss ? 'boss' : 'normal', 1, home);
+  const b = startBattle(ch, home, rng, { units: [foeUnit({ ...m, zone: home }, 'f0')] });
+  b.place = placeName || null;
+  b.log.unshift(`A wild ${m.name} (Lv ${level}) jumps out${placeName ? ` in ${placeName}` : ''}!`);
+  return b;
+}
+
+module.exports = { startEncounter, startBattle, act, tameChance, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };

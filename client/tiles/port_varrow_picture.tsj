@@ -1,0 +1,22 @@
+{
+ "type": "tileset",
+ "version": "1.10",
+ "tiledversion": "1.10.2",
+ "name": "port_varrow picture",
+ "image": "port_varrow_picture.png",
+ "imagewidth": 2688,
+ "imageheight": 2048,
+ "tilewidth": 32,
+ "tileheight": 32,
+ "columns": 84,
+ "tilecount": 5376,
+ "margin": 0,
+ "spacing": 0,
+ "properties": [
+  {
+   "name": "picture",
+   "type": "string",
+   "value": "true"
+  }
+ ]
+}
