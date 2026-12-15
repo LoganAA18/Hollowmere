@@ -3,6 +3,7 @@
 const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS } = require('./data');
 const C = require('./character');
 const Combat = require('./combat');
+const Gear = require('./gear');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -14,7 +15,7 @@ class World {
   constructor(store, { rng = Math.random, now = Date.now } = {}) {
     this.store = store;
     // One of One items: only one copy ever, recorded in the database
-    if (store.q.uniqueOwner) require('./gear').setRegistry({
+    if (store.q.uniqueOwner) Gear.setRegistry({
       isClaimed: id => !!store.q.uniqueOwner.get(id),
       claim: (id, owner) => store.q.claimUnique.run(id, owner, this.now ? this.now() : Date.now()).changes === 1,
     });
@@ -76,7 +77,7 @@ class World {
       races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name })),
       zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, levels: z.levels, biome: z.biome, blurb: z.blurb })),
       items: ITEMS,
-      rarities: require('./gear').RARITIES.map(({ id, name, color, shadow }) => ({ id, name, color, shadow: !!shadow })),
+      rarities: Gear.RARITIES.map(({ id, name, color, shadow }) => ({ id, name, color, shadow: !!shadow })),
       shop: SHOP,
       sellRate: SELL_RATE,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
@@ -103,6 +104,19 @@ class World {
   save(p) {
     if (!p.ch || this.closed) return;
     this.store.q.saveChar.run(JSON.stringify(p.ch), p.clanId ?? null, this.now(), p.userId);
+  }
+
+  // Gives a One of One to a player (for events, quests and blacksmithing to call).
+  // Only the first award of each item ever succeeds; the whole server hears about it.
+  awardOneOfOne(ch, id, how = 'earned') {
+    const it = ITEMS[id];
+    if (!it || !it.unique) throw new C.GameError('Not a One of One.');
+    if (!Gear.isOneOfOneFree(id)) return false;
+    if (!ch.inventory[id] && Object.keys(ch.inventory).length >= 40) throw new C.GameError('Make room in your bag first.');
+    if (!Gear.claimOneOfOne(id, ch.name)) return false;
+    C.addItem(ch, id, 1);
+    this.systemChat(`${ch.name} has ${how} ${it.name}, a One of One. No other copy will ever exist.`);
+    return true;
   }
 
   clanTag(id) { const c = this.store.q.clanById.get(id); return c ? c.tag : null; }
@@ -287,7 +301,6 @@ const HANDLERS = {
     Combat.act(p.ch, p.battle, action, this.rng);
     if (p.battle.over && p.battle.result === 'victory') {
       for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
-      if (p.battle.oneOfOne) this.systemChat(`${p.ch.name} has found ${ITEMS[p.battle.oneOfOne].name}, a One of One. No other copy will ever exist.`);
     }
   },
   'fight.leave'(p) {

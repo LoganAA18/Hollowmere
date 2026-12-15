@@ -236,7 +236,7 @@ function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
     agi: Math.round(CURVE.agi(level) * role.agi * r.agi),
     magic: !!role.magic,
     moves: d.moves,
-    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank, boss: rank === 'boss' ? id : null } } : null,
+    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank } } : null,
   };
 }
 

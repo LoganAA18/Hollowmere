@@ -637,15 +637,16 @@ test('gear: bosses always drop gear, never Common; only bosses drop Mythic', () 
   }
 });
 
-test('One of One: a named item per boss, stronger than Mythic, and only one copy can ever drop', () => {
-  const oo = D.ITEMS.oo_mudjaw, my = D.ITEMS[Gear.gearId(oo.tier, oo.kind, 'mythic')];
+test('One of One: named items, stronger than Mythic, never from monsters, only one copy ever', () => {
+  const oo = D.ITEMS.oo_rimefang, my = D.ITEMS[Gear.gearId(oo.tier, oo.kind, 'mythic')];
   assert.equal(oo.rarity, 'oneofone'); assert.ok(oo.stats.atk > my.stats.atk);
-  assert.equal(Object.keys(Gear.ONE_OF_ONE_DEFS).length, 12);
-  for (const boss of Object.keys(Gear.ONE_OF_ONE_DEFS)) assert.ok(D.ITEMS[`oo_${boss}`], boss);
+  let s = 11; const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2000; i++) { const id = Gear.roll(80, 'boss', 'duelist', 2, rng); assert.ok(!D.ITEMS[id].unique); }
   Gear.setRegistry(Gear.memoryRegistry());
-  const lucky = () => 0; // every roll hits
-  assert.equal(Gear.rollOneOfOne('rimefang', lucky), 'oo_rimefang');
-  assert.equal(Gear.claimOneOfOne('oo_rimefang', 'First'), true);
-  assert.equal(Gear.claimOneOfOne('oo_rimefang', 'Second'), false);
-  assert.equal(Gear.rollOneOfOne('rimefang', lucky), null); // never drops again
+  const w = new World(DB.open(':memory:'));
+  const a = C.createCharacter('Firsty', 'human'), b = C.createCharacter('Second', 'elf');
+  assert.equal(w.awardOneOfOne(a, 'oo_rimefang', 'forged'), true);
+  assert.equal(a.inventory.oo_rimefang, 1);
+  assert.equal(w.awardOneOfOne(b, 'oo_rimefang', 'forged'), false);
+  assert.equal(b.inventory.oo_rimefang, undefined);
 });

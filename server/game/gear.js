@@ -10,8 +10,8 @@ const RARITIES = [
   { id: 'notable',   name: 'Notable',   color: '#e3c341', mult: 1.75, price: 10 },
   { id: 'legendary', name: 'Legendary', color: '#e5484d', mult: 2.10, price: 30 },
   { id: 'mythic',    name: 'Mythic',    color: '#ff8a1f', mult: 2.50, price: 100 },
-  // One of One: a single named item per boss. Only one copy can ever exist on the server;
-  // once found it never drops again. Shown as a black name with a shadow tag.
+  // One of One: named items from events, quests or blacksmithing, never from monsters.
+  // Only one copy of each can ever exist on the server. Black name with a shadow tag.
   { id: 'oneofone',  name: 'One of One', color: '#0b0b0b', shadow: true, mult: 3.00, price: 400 },
 ];
 const RARITY = Object.fromEntries(RARITIES.map((r, i) => [r.id, { ...r, index: i }]));
@@ -80,7 +80,7 @@ for (let t = 0; t < TIER_LEVEL.length; t++) {
 // How likely each rarity is, by who dropped it. Luck (dropMult) raises Rare and up.
 const RARITY_WEIGHTS = {
   // Legendary and Mythic are meant to be very rare (Logan, 12-15): Mythic only from bosses,
-  // about 1 boss kill in 1,000. One of One is rolled on its own (ONE_OF_ONE_CHANCE).
+  // about 1 boss kill in 1,000. One of One never drops (see below).
   normal: [70, 22, 6.5, 1.48, 0.02, 0],
   elite:  [42, 33, 17, 7.2, 0.8, 0],
   boss:   [0, 34, 38, 24.9, 3.03, 0.07],
@@ -93,22 +93,22 @@ const CLASS_KINDS = {
 };
 
 // ---------- One of One ----------
-// One named item per boss, at that boss's zone tier. ONE_OF_ONE_CHANCE per boss kill
-// (Luck doesn't help), and only while nobody has found it yet.
-const ONE_OF_ONE_CHANCE = 0.0002; // about 1 boss kill in 5,000
+// Named items that never drop from monsters. They are handed out by events, quests or
+// blacksmithing (not built yet: those systems call World.awardOneOfOne). Only one copy of
+// each can ever exist on the server. Add new ones here: id -> [kind, level, name, flavor].
 const ONE_OF_ONE_DEFS = {
-  mudjaw:          ['blade',   'Tuskbreaker',                  'Carved from the last tusk of Old Mudjaw.'],
-  hollowstag:      ['staff',   'Antlerlight',                  'It still glows with marsh-light.'],
-  bogwarden:       ['plate',   "The Sentinel's Vigil",         'The drowned watch passes to you.'],
-  brinemother:     ['amulet',  "Brinemother's Heart",          'A pearl that beats like a heart.'],
-  barnacle:        ['bow',     "The Captain's Last Volley",    'Strung with rope from a sunken mast.'],
-  thornmother:     ['totem',   "Thornmother's Cradle",         'Every thorn in the wood bends toward it.'],
-  elderroot:       ['plate',   'Elderbark Aegis',              'Bark older than any kingdom.'],
-  wormqueen:       ['ring',    'Coil of the Wormqueen',        'It tightens when danger is near.'],
-  sunkensovereign: ['staff',   'Scepter of the Drowned Sun',   'Light from a city under the sand.'],
-  rimefang:        ['blade',   'Rimefang',                     'Named for the beast it was cut from.'],
-  frozenherald:    ['robe',    'Mantle of the Frozen Herald',  'Its hem never thaws.'],
-  emberking:       ['leather', "Cinderhide of the Ember King", 'Still warm.'],
+  tuskbreaker:   ['blade',   5,  'Tuskbreaker',                  'Carved from a tusk older than Reedhaven.'],
+  antlerlight:   ['staff',   9,  'Antlerlight',                  'It still glows with marsh-light.'],
+  vigil:         ['plate',   13, "The Sentinel's Vigil",         'The drowned watch passes to you.'],
+  brineheart:    ['amulet',  18, 'Brineheart',                   'A pearl that beats like a heart.'],
+  lastvolley:    ['bow',     24, "The Captain's Last Volley",    'Strung with rope from a sunken mast.'],
+  thorncradle:   ['totem',   32, 'Thorncradle',                  'Every thorn in the wood bends toward it.'],
+  elderbark:     ['plate',   41, 'Elderbark Aegis',              'Bark older than any kingdom.'],
+  wormcoil:      ['ring',    51, 'Coil of the Wormqueen',        'It tightens when danger is near.'],
+  drownedsun:    ['staff',   61, 'Scepter of the Drowned Sun',   'Light from a city under the sand.'],
+  rimefang:      ['blade',   72, 'Rimefang',                     'Cut from the fang of a winter beast.'],
+  heraldmantle:  ['robe',    84, 'Mantle of the Frozen Herald',  'Its hem never thaws.'],
+  cinderhide:    ['leather', 100, 'Cinderhide',                  'Still warm.'],
 };
 
 const tierFor = level => { let t = 0; for (let i = 0; i < TIER_LEVEL.length; i++) if (level >= TIER_LEVEL[i]) t = i; return t; };
@@ -128,11 +128,11 @@ function roll(level, rank, cls, dropMult, rng) {
   return gearId(tierFor(level), kind, rollRarity(rank, dropMult, rng));
 }
 
-function oneOfOneItems(zoneTopByBoss) {
+function oneOfOneItems() {
   const out = {};
-  for (const [boss, [kind, name, flavor]] of Object.entries(ONE_OF_ONE_DEFS)) {
-    const t = tierFor(zoneTopByBoss[boss] || 1), stats = gearStats(t, kind, 'oneofone');
-    out[`oo_${boss}`] = { name, type: KINDS[kind].slot, kind, tier: t, level: TIER_LEVEL[t], rarity: 'oneofone', unique: true, boss,
+  for (const [key, [kind, lvl, name, flavor]] of Object.entries(ONE_OF_ONE_DEFS)) {
+    const t = tierFor(lvl), stats = gearStats(t, kind, 'oneofone');
+    out[`oo_${key}`] = { name, type: KINDS[kind].slot, kind, tier: t, level: TIER_LEVEL[t], rarity: 'oneofone', unique: true,
       stats, price: Math.round((10 + 4 * TIER_LEVEL[t]) * 400), desc: `One of One · Lv ${TIER_LEVEL[t]} · ${describe(stats)}. ${flavor}` };
   }
   return out;
@@ -144,12 +144,7 @@ const memoryRegistry = () => { const m = new Map(); return { isClaimed: id => m.
 let registry = memoryRegistry();
 const setRegistry = r => { registry = r; };
 
-// The One of One a boss kill finds, or null.
-function rollOneOfOne(boss, rng) {
-  const id = `oo_${boss}`;
-  if (!ONE_OF_ONE_DEFS[boss] || rng() >= ONE_OF_ONE_CHANCE || registry.isClaimed(id)) return null;
-  return id;
-}
+const isOneOfOneFree = id => !registry.isClaimed(id);
 const claimOneOfOne = (id, owner) => registry.claim(id, owner);
 
-module.exports = { ONE_OF_ONE_CHANCE, ONE_OF_ONE_DEFS, oneOfOneItems, setRegistry, memoryRegistry, rollOneOfOne, claimOneOfOne, RARITIES, RARITY, TIER_LEVEL, TIER_NAME, KINDS, ITEMS, RARITY_WEIGHTS, GEAR_CHANCE, CLASS_KINDS, gearId, gearStats, tierFor, roll, describe };
+module.exports = { ONE_OF_ONE_DEFS, oneOfOneItems, setRegistry, memoryRegistry, isOneOfOneFree, claimOneOfOne, RARITIES, RARITY, TIER_LEVEL, TIER_NAME, KINDS, ITEMS, RARITY_WEIGHTS, GEAR_CHANCE, CLASS_KINDS, gearId, gearStats, tierFor, roll, describe };

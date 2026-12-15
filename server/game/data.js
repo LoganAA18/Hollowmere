@@ -215,8 +215,8 @@ const ITEMS = {
   ...B.LOOT_ITEMS,
   // gear that drops from monsters (gear.js): 10 tiers x 9 kinds x 6 rarities
   ...G.ITEMS,
-  // One of One: a single named item per boss, only one copy ever (gear.js)
-  ...G.oneOfOneItems(Object.fromEntries(Object.values(B.ZONE_DEFS).map(z => [z.boss, z.levels[1]]))),
+  // One of One: from events, quests or blacksmithing; only one copy ever (gear.js)
+  ...G.oneOfOneItems(),
 };
 
 // Monsters. tameRate is the base chance at 0% HP; it scales down as HP rises.
