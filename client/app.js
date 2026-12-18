@@ -485,7 +485,7 @@
       h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
       h('div', { class: 'section-title' }, `Companions (${m.pets.length}/6)`),
       m.pets.length ? h('div', { class: 'list' }, m.pets.map(p => h('div', { class: 'item' },
-        h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `${S.content.monsters[p.id].name}${m.activePet === p.uid ? ' · with you' : ''}`)),
+        h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `${p.quality ? p.quality[0].toUpperCase() + p.quality.slice(1) + ' ' : ''}${S.content.monsters[p.id].name}${m.activePet === p.uid ? ' · with you' : ''}`)),
         h('div', { class: 'actions' },
           m.activePet === p.uid ? null : h('button', { class: 'btn sm', onclick: () => send({ t: 'pet.active', uid: p.uid }) }, 'Bring'),
           h('button', { class: 'btn sm', onclick: () => { S.sheet = { pet: p.uid }; render(); } }, 'More')))))

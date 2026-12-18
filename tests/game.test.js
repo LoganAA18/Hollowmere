@@ -768,3 +768,60 @@ test('walking onto a town exit travels to the next map and arrives by the gate b
   a.do({ t: 'map.use' });
   assert.match(a.last('error').message, /isn't open yet/);
 });
+
+test('taming step 1: odds follow the rules (low HP boost, elite, level gap, disabled, cap)', () => {
+  const ch = C.createCharacter('Rules', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  const t = b.foes[0];
+  const full = Combat.tameChance(ch, b, t);
+  t.hp = Math.floor(t.maxHp * 0.2);
+  const low = Combat.tameChance(ch, b, t);
+  assert.ok(low > full * 3, 'low HP raises odds a lot');
+  t.effects.push({ id: 'stun', turns: 1 });
+  assert.ok(Math.abs(Combat.tameChance(ch, b, t) - low - 0.10) < 1e-9, 'stunned gives +10%');
+  t.effects = [];
+  t.level = ch.level + 3;
+  assert.ok(Math.abs(low - Combat.tameChance(ch, b, t) - 0.12) < 1e-9, '-4% per level above you');
+  t.level = ch.level;
+  t.rank = 'elite';
+  assert.ok(Combat.tameChance(ch, b, t) < low, 'elites are harder');
+  t.rank = 'normal';
+  b.tameBonus[t.key] = 5;
+  assert.equal(Combat.tameChance(ch, b, t), 0.90, 'capped at 90%');
+});
+
+test('taming step 1: a miss can make the monster run away, and the fight ends as escaped', () => {
+  const ch = C.createCharacter('Miss', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  // rolls: quality (0 = common), tame (0.99 = miss), flee (0.01 < 5% = runs)
+  const rolls = [0, 0.99, 0.01];
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => rolls.length ? rolls.shift() : 0.5);
+  assert.equal(ch.pets.length, 0);
+  assert.equal(b.foes.length, 0);
+  assert.equal(b.result, 'escaped');
+  assert.ok(b.log.some(l => l.includes('bolts into the wild')));
+});
+
+test('taming step 1: a miss that does not flee gives a hint, never a number', () => {
+  const ch = C.createCharacter('Hint', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  const rolls = [0, 0.99, 0.99];
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => rolls.length ? rolls.shift() : 0.5);
+  const line = b.log.find(l => l.includes('resists your call'));
+  assert.ok(line && /snarls|warily|breathing hard|unsure/.test(line));
+  assert.ok(!/%/.test(line));
+});
+
+test('taming step 1: quality is rolled hidden, kept on the companion, never Mythic from the wild', () => {
+  const ch = C.createCharacter('Qual', 'human');
+  const seen = new Set();
+  for (let i = 0; i < 2000; i++) seen.add(Combat.rollQuality(ch, Math.random));
+  assert.ok(seen.has('common') && seen.has('rare'));
+  assert.ok(!seen.has('mythic'));
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  b.foes[0].hp = 1;
+  Combat.act(ch, b, { type: 'tame' }, () => 0.1);
+  assert.equal(ch.pets[0].quality, 'common');
+  const elite = { quality: 'legendary', rank: 'elite' };
+  assert.ok(Math.abs(Combat.fleeChance(elite) - 0.45) < 1e-9);
+});

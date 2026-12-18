@@ -486,23 +486,29 @@ function act(ch, b, action, rng = Math.random) {
       const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`You drink a ${it.name} and recover ${ch.hp - before} HP.`); }
       if (it.mana) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + it.mana); b.log.push(`You drink a ${it.name} and recover ${ch.mp - before} MP.`); }
-      if (it.tame) { const t = pick(); b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + it.tame; b.log.push(`You toss a ${it.name}. The ${t.name} sniffs at it.`); }
+      if (it.tame) { const t = pick(); b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + it.tame; b.log.push(`You toss a ${it.name}. The ${t.name} sniffs at it. It ${tameHint(ch, b, t)}`); }
       break;
     }
     case 'tame': {
       if (ch.pets.length >= C.MAX_PETS) throw new C.GameError(`You can keep at most ${C.MAX_PETS} companions.`);
       const t = pick();
       if (!MONSTERS[t.id] || t.boss) throw new C.GameError("That can't be tamed.");
+      if (!t.quality) t.quality = rollQuality(ch, rng); // hidden until it joins you
       if (rng() < tameChance(ch, b, t)) {
         const uid = Date.now().toString(36) + Math.floor(rng() * 1e6).toString(36);
-        const pet = { uid, id: t.id, nickname: MONSTERS[t.id].name };
+        const pet = { uid, id: t.id, nickname: MONSTERS[t.id].name, quality: t.quality };
         ch.pets.push(pet);
         if (!ch.activePet) ch.activePet = uid;
-        b.log.push(`The ${t.name} bows its head. It joins you!`);
+        const q = qualityDef(t.quality);
+        b.log.push(`The ${t.name} bows its head. It joins you! (${q.name})`);
         b.foes = b.foes.filter(f => f !== t);
         b.tamed = (b.tamed || 0) + 1;
+      } else if (rng() < fleeChance(t)) {
+        b.log.push(`The ${t.name} resists your call and bolts into the wild!`);
+        b.foes = b.foes.filter(f => f !== t);
+        b.escaped = (b.escaped || 0) + 1;
       } else {
-        b.log.push(`The ${t.name} resists your call.`);
+        b.log.push(`The ${t.name} resists your call. It ${tameHint(ch, b, t)}`);
       }
       break;
     }
@@ -645,12 +651,37 @@ function chargeTick(ch, b, self) {
   if (k.twist.chargeEvery) self.charge = Math.min(k.twist.chargeEvery - 1, self.charge + 1);
 }
 
+// Hidden tame odds (never shown; see TAME in data.js).
 function tameChance(ch, b, t) {
+  const T = D.TAME;
   const m = MONSTERS[t.id];
   const hpFrac = t.hp / t.maxHp;
   const cls = ch.cls && CLASSES[ch.cls];
-  const p = m.tameRate * (t.rank === 'elite' ? 0.5 : 1) * (1 - hpFrac * 0.85) + (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
-  return Math.max(0, Math.min(0.95, p));
+  let p = m.tameRate * (1 - hpFrac * T.hpWeight);
+  if (hpFrac < T.lowHpBelow) p *= T.lowHpMult;
+  if (t.rank === 'elite') p *= T.eliteMult;
+  p -= Math.max(0, (t.level || 0) - ch.level) * T.levelGapPenalty;
+  if (t.effects.some(e => T.disabledEffects.includes(e.id))) p += T.disabledBonus;
+  p += (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
+  return Math.max(0, Math.min(T.cap, p));
+}
+
+function qualityDef(id) { return D.TAME.qualities.find(q => q.id === id) || D.TAME.qualities[0]; }
+
+// Luck nudges the roll toward better quality, like gear drops.
+function rollQuality(ch, rng) {
+  const luck = C.stats(ch).dropMult;
+  const qs = D.TAME.qualities.filter(q => q.weight > 0).map((q, i) => [q.id, i === 0 ? q.weight : q.weight * luck]);
+  return pickWeighted(qs, rng);
+}
+
+function fleeChance(t) {
+  return qualityDef(t.quality).flee + (t.rank === 'elite' ? D.TAME.eliteFlee : 0);
+}
+
+function tameHint(ch, b, t) {
+  const p = tameChance(ch, b, t);
+  return D.TAME.hints.find(([min]) => p >= min)[1];
 }
 
 // ---------- endings ----------
@@ -667,7 +698,7 @@ function defeat(ch, b) {
 
 function win(ch, b, rng) {
   b.over = true; b.turn = null;
-  b.result = b.defeated.length ? 'victory' : 'tamed';
+  b.result = b.defeated.length ? 'victory' : b.tamed ? 'tamed' : 'escaped';
   const rewards = b.defeated.map(f => f.reward).filter(Boolean);
   if (!rewards.length) return;
   let gold = 0, xp = 0;
@@ -725,4 +756,4 @@ function startEncounter(ch, monsterId, level, placeName, rng = Math.random) {
   return b;
 }
 
-module.exports = { startEncounter, startBattle, act, tameChance, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };
+module.exports = { startEncounter, startBattle, act, tameChance, fleeChance, rollQuality, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };

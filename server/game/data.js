@@ -19,6 +19,37 @@ const STAT_RULES = {
   maxCrit: 0.50,       // critical hit chance never goes above this
 };
 
+// Taming rules (design doc "Hollowmere taming and companions", Logan 2026-12-18).
+// Odds are never shown to the player; the fight log gives hints instead.
+const TAME = {
+  cap: 0.90,                 // never a sure thing
+  hpWeight: 0.85,            // HP factor = 1 - hpWeight x HP left
+  lowHpBelow: 0.25,          // under this much HP...
+  lowHpMult: 1.25,           // ...the odds get this extra boost
+  eliteMult: 0.5,            // elites tame at half odds (bosses never)
+  levelGapPenalty: 0.04,     // minus this per level the monster is above you
+  disabledBonus: 0.10,       // bonus while the monster is stunned, frozen, dazed or slowed (rooted)
+  disabledEffects: ['stun', 'freeze', 'daze', 'slow'],
+  eliteFlee: 0.10,           // extra chance an elite runs off after a miss
+  // Hidden quality, rolled the first time you try to tame a monster, kept if it joins you.
+  // weight: share of wild monsters; flee: chance it runs off after a missed tame; growth: stat points per level (step 2+).
+  qualities: [
+    { id: 'common',    name: 'Common',    weight: 0.60,  flee: 0.05, growth: 3.0 },
+    { id: 'uncommon',  name: 'Uncommon',  weight: 0.25,  flee: 0.10, growth: 3.3 },
+    { id: 'rare',      name: 'Rare',      weight: 0.11,  flee: 0.15, growth: 3.6 },
+    { id: 'notable',   name: 'Notable',   weight: 0.035, flee: 0.25, growth: 3.9 },
+    { id: 'legendary', name: 'Legendary', weight: 0.005, flee: 0.35, growth: 4.35 },
+    { id: 'mythic',    name: 'Mythic',    weight: 0,     flee: 0.35, growth: 4.8 }, // never wild: evolving or breeding only
+  ],
+  // Fight-log hints by how good the odds are (highest threshold first).
+  hints: [
+    [0.60, 'looks at you, unsure.'],
+    [0.35, 'is breathing hard.'],
+    [0.15, 'eyes you warily.'],
+    [0, 'snarls at you.'],
+  ],
+};
+
 // Class armor (on since 2026-12-12). Rules:
 //   Defense = class armor + half Vitality, Ward = class ward + 0.6 Spirit
 //   hit Power (attack x skill multiplier) above Defense: damage = Power - Defense
@@ -248,5 +279,5 @@ const RARE_NPCS = {
 };
 
 module.exports = {
-  STAT_RULES, ARMOR, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
+  STAT_RULES, TAME, ARMOR, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
   RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN, RARE_NPCS };
