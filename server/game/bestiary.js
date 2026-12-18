@@ -22,7 +22,7 @@ const RANKS = {
   elite:  { hp: 2.2, str: 1.2, def: 1.15, agi: 1.05, xp: 3, gold: 3 },
   boss:   { hp: KINDS.boss.hp, str: KINDS.boss.str, def: KINDS.boss.def, agi: KINDS.boss.agi, xp: 8, gold: 8 },
 };
-const ELITE_CHANCE = 0.06;   // chance the first foe of a fight is an elite
+const ELITE_CHANCE = 0.01;   // chance the first foe of a fight is an elite (Logan 2026-12-18: super rare, 1 in 100)
 // several foes at once are each weaker, so a group is about as dangerous as 1.5 to 2 normal foes
 const GROUP = { 1: { hp: 1, str: 1 }, 2: { hp: 0.7, str: 0.85 }, 3: { hp: 0.55, str: 0.72 }, 4: { hp: 0.45, str: 0.65 } };
 
