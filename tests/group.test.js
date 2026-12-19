@@ -332,3 +332,23 @@ test('party: a Warden guarding calls the monsters onto them', () => {
 test('party: Taunting Roar taunts every foe for 3 rounds', () => {
   assert.equal(D.SKILLS.tauntroar.taunt, 3);
 });
+
+test('world: clanmates in a party fight both earn Merit, and the clan bonus goes in each player\'s own notes', () => {
+  const { world, mk } = worldWith();
+  const a = mk('Ash'), z = mk('Zed');
+  const clanId = Number(world.store.q.insertClan.run('Reed Wolves', 'RW', 'Ash', 0).lastInsertRowid);
+  world.clans.join(a.id, 'Ash', clanId, 'leader', -1e10); // joined long ago: past the trial
+  world.clans.join(z.id, 'Zed', clanId, 'member', -1e10);
+  const st = world.clans.load(clanId); st.wings.treasury = 1; world.clans.store(clanId, st);
+  a.do({ t: 'party.invite', name: 'Zed' });
+  z.do({ t: 'party.accept', from: 'Ash' });
+  a.do({ t: 'fight.start', zone: 'mossbarrow' });
+  let n = 0;
+  while (!a.p().battle.over && n++ < 200) (a.last('state').battle.yourTurn ? a : z).do({ t: 'fight.act', action: { type: 'attack' } });
+  const b = a.p().battle;
+  assert.equal(b.result, 'victory');
+  const wins = b.defeated.length;
+  for (const c of [a, z]) assert.equal(world.clans.memberRow(c.id, clanId).merit, wins);
+  assert.ok(b.notes.Ash.some(l => /^Clan bonus/.test(l)) && b.notes.Zed.some(l => /^Clan bonus/.test(l)));
+  assert.ok(!b.log.some(l => /^Clan bonus/.test(l)), 'not in the shared log');
+});

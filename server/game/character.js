@@ -1,4 +1,5 @@
 const D = require('./data');
+const J = require('./jobs');
 const { MOVES } = require('./bestiary');
 const B_MOVE_NAME = id => (MOVES[id] ? MOVES[id].name : id);
 const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, SKILLS, STAT_RULES: R, PROMOTIONS } = D;
@@ -8,9 +9,13 @@ const MAX_INVENTORY = 40;
 const MAX_PETS = 1; // you carry one companion; the rest wait in the stable (Logan 2026-12-19)
 const SLOTS = ['weapon', 'armor', 'charm'];
 
+const XP_SLOW = 160; // 340 = ~150 h to Lv 100, 160 = ~300 h, 75 = ~630 h
 function xpForLevel(level) {
   // XP needed to go from `level` to `level + 1`.
-  return Math.round(20 * Math.pow(level, 1.6));
+  // Logan 12-19: leveling should be a marathon, not a sprint. The (1 + L^2/XP_SLOW) factor keeps
+  // the first levels quick and stretches the late game: at about 80 fights an hour, level 25 in
+  // ~7 hours, 50 in ~45 and 100 in ~300 (was ~13 hours to 100). See tools/balance/economy.js.
+  return Math.round(20 * Math.pow(level, 1.6) * (1 + (level * level) / XP_SLOW));
 }
 
 function validName(name) {
@@ -30,9 +35,11 @@ function createCharacter(name, raceId) {
     alloc: zeroStats(), points: 0, freeReset: false,
     inventory: { tonic: 3 },
     equipment: { weapon: null, armor: null, charm: null },
-    pets: [], activePet: null, stable: [], stableSlots: 2, eggs: [],
+    pets: [], activePet: null, stable: [], stableSlots: 2, eggs: [], recipes: [],
     zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
+    job: null, // one job for good, picked from level 5 (jobs.js)
+    spots: {}, // personal gathering spots (gather.js)
   };
   rest(ch);
   return ch;
@@ -111,11 +118,13 @@ function stats(ch) {
     out.def = out.armor + 0.5 * e.vit + gear.def;
     out.mdef = out.ward + 0.6 * e.spi + gear.mdef;
   }
+  const ex = require('./brew').elixirMods(ch, ITEMS); // a brewed elixir (brew.js)
+  if (ex) for (const k of ['atk', 'matk', 'def', 'mdef', 'spd']) if (ex[k]) out[k] *= 1 + ex[k];
   for (const k of ['hp', 'mp', 'atk', 'matk', 'def', 'mdef', 'spd']) out[k] = Math.max(1, Math.floor(out[k]));
   // chances are 0..1
   out.dodge = Math.min(R.maxDodge, Math.min(R.statDodgeMax, R.dodgePerAgi * e.agi + R.dodgePerLuk * e.luk) + gear.dodge + (passive.dodge || 0));
   out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk + gear.crit + (passive.crit || 0));
-  out.dropMult = 1 + 0.004 * e.luk;
+  out.dropMult = 1 + 0.004 * e.luk + (ex && ex.dropMult ? ex.dropMult : 0);
   out.tameBonus = 0.001 * e.luk + (passive.tame || 0);
   return out;
 }
@@ -222,10 +231,11 @@ function rollBabyQuality(qa, qb, rng) {
   if (r < T.breed.up + T.breed.same) return order[hi];
   return order[lo];
 }
-function breedPets(ch, uidA, uidB, now, rng = Math.random) {
+// Checks that two companions can breed now (also used when posting a breeding order).
+function breedPair(owner, uidA, uidB, now, orderId) {
   const B = T.breed;
   if (uidA === uidB) throw new GameError('Pick two different companions.');
-  const a = findPet(ch, uidA), b = findPet(ch, uidB);
+  const a = findPet(owner, uidA), b = findPet(owner, uidB);
   if (!a || !b) throw new GameError('No such companion.');
   if (a.id !== b.id) throw new GameError('Only two of the same kind can breed.');
   for (const p of [a, b]) {
@@ -233,31 +243,55 @@ function breedPets(ch, uidA, uidB, now, rng = Math.random) {
     if ((p.bond || 1) < B.minBond) throw new GameError(`${p.nickname} needs bond ${B.minBond} or higher.`);
     if ((p.breeds || 0) >= B.lifetime) throw new GameError(`${p.nickname} has bred ${B.lifetime} times already.`);
     if ((p.breedReadyAt || 0) > now) throw new GameError(`${p.nickname} is still resting from breeding.`);
+    if (p.order && p.order !== orderId) throw new GameError(`${p.nickname} is already promised to a breeding order.`);
   }
+  return [a, b];
+}
+// A Breeder (ch) breeds two companions. They belong to ch, or to owner for a breeding order;
+// then the egg sits in the Breeder's pen and the baby goes to the owner when it hatches.
+function breedPets(ch, uidA, uidB, now, rng = Math.random, owner = ch, orderId) {
+  const B = T.breed, BR = require('./breeder');
+  try { BR.mustBeBreeder(ch, 'breed companions'); } catch (e) { throw new GameError(e.message); }
+  const L = ch.job.level, P = BR.BREEDER.perks;
+  const [a, b] = breedPair(owner, uidA, uidB, now, orderId);
   ch.eggs = ch.eggs || [];
-  if (ch.eggs.length >= B.maxEggs) throw new GameError(`You can only keep ${B.maxEggs} eggs at once.`);
+  const pens = BR.BREEDER.pens(L);
+  if (ch.eggs.length >= pens) throw new GameError(`Your ${pens === 1 ? 'pen holds 1 egg' : `${pens} pens hold ${pens} eggs`} at once. Hatch one first.`);
   const fee = breedFee(a, b);
-  if (ch.gold < fee) throw new GameError(`Breeding these two costs ${fee} gold.`);
+  if (ch.gold < fee) throw new GameError(`Breeding these two costs ${fee} gold for the pen.`);
   if ((ch.inventory.beasttreat || 0) < B.treats) throw new GameError('Breeding needs a Beast Treat.');
   removeItem(ch, 'beasttreat', B.treats);
   ch.gold -= fee;
   for (const p of [a, b]) { p.breeds = (p.breeds || 0) + 1; p.breedReadyAt = now + B.restMs; }
-  const egg = { eid: now.toString(36) + Math.floor(rng() * 1e6).toString(36), id: a.id, quality: rollBabyQuality(a.quality, b.quality, rng), hatchAt: now + B.hatchMs };
-  ch.eggs.push(egg);
-  return { egg, fee };
+  const odds = BR.qualityOdds(ch, T, a.quality, b.quality);
+  const hatchAt = now + Math.round(B.hatchMs * BR.BREEDER.hatchMult(L));
+  const lay = n => ({ eid: now.toString(36) + Math.floor(rng() * 1e6).toString(36) + n, id: a.id, quality: BR.pickFromOdds(odds, rng), hatchAt, ...(owner !== ch ? { for: owner.name } : {}) });
+  for (const p of [a, b]) delete p.order;
+  const eggs = [lay(0)];
+  if (L >= P.twins && ch.eggs.length + 1 < pens && rng() < P.twinChance) eggs.push(lay(1));
+  ch.eggs.push(...eggs);
+  return { egg: eggs[0], eggs, fee, xp: BR.breedXp(T, a, b) };
 }
-function hatchEgg(ch, eid, now) {
+// A Breeder hatches an egg in their pen. An egg from an order (egg.for) hatches for its
+// owner: pass the owner's character, and the baby goes to them.
+function hatchEgg(ch, eid, now, owner = ch) {
   const i = (ch.eggs || []).findIndex(e => e.eid === eid);
   if (i < 0) throw new GameError('No such egg.');
   const egg = ch.eggs[i];
+  const BR = require('./breeder');
+  try { BR.mustBeBreeder(ch, 'hatch eggs'); } catch (e) { throw new GameError(e.message); }
   if (egg.hatchAt > now) throw new GameError('The egg is still warm. Give it time.');
-  const where = roomForPet(ch);
-  if (!where) throw new GameError('No room: free a stable space first.');
+  if ((egg.for || ch.name) !== owner.name) throw new GameError('That egg belongs to someone else.');
+  const where = roomForPet(owner);
+  if (!where) throw new GameError(owner === ch ? 'No room: free a stable space first.' : `${owner.name} has no room for the baby. Ask them to free a stable space.`);
   ch.eggs.splice(i, 1);
-  const pet = makePet(ch, egg.id, 1, egg.quality, 'e' + egg.eid);
-  pet.bond = T.bond.bredStart; pet.bondPts = 0;
-  if (where === 'party') { ch.pets.push(pet); if (!ch.activePet) ch.activePet = pet.uid; } else ch.stable.push(pet);
-  return { pet, where };
+  const pet = makePet(owner, egg.id, 1, egg.quality, 'e' + egg.eid);
+  pet.bond = BR.has(ch, 'strongBond') ? BR.BREEDER.perks.strongBondStart : T.bond.bredStart; pet.bondPts = 0;
+  const xp = BR.hatchXp(ch, T, egg);
+  ch.bredSpecies = ch.bredSpecies || [];
+  if (!ch.bredSpecies.includes(egg.id)) ch.bredSpecies.push(egg.id);
+  if (where === 'party') { owner.pets.push(pet); if (!owner.activePet) owner.activePet = pet.uid; } else owner.stable.push(pet);
+  return { pet, where, xp, owner: egg.for || null };
 }
 
 // ---------- trading companions ----------
@@ -267,6 +301,7 @@ function takePet(ch, uid) {
     const i = list.findIndex(x => x.uid === uid);
     if (i >= 0) {
       if (list[i].bound) throw new GameError(`${list[i].nickname} can't be traded.`);
+      if (list[i].order) throw new GameError(`${list[i].nickname} is promised to a breeding order. Cancel the order first.`);
       const [pet] = list.splice(i, 1);
       if (ch.activePet === uid) ch.activePet = ch.pets[0]?.uid ?? null;
       return pet;
@@ -308,13 +343,22 @@ function bondUnlockText(pet) {
   if (pet.bond === b.comboAt) return ' You can now fight Together in battle.';
   return '';
 }
-function feedPet(ch, uid) {
+function feedPet(ch, uid, item = 'beasttreat') {
   const pet = [...ch.pets, ...(ch.stable || [])].find(x => x.uid === uid);
   if (!pet) throw new GameError('No such companion.');
-  if ((pet.bond || 1) >= BD().max) throw new GameError(`${pet.nickname}'s bond is already as strong as it gets.`);
-  if (!(ch.inventory.beasttreat > 0)) throw new GameError('You have no Beast Treats.');
-  removeItem(ch, 'beasttreat', 1);
-  return [`${pet.nickname} gobbles the treat happily.`, ...addBond(ch, pet, BD().treat)];
+  const it = ITEMS[item];
+  if (!it || !it.treat) throw new GameError("Companions won't eat that.");
+  const full = (pet.bond || 1) >= BD().max;
+  if (full && !it.petXp) throw new GameError(`${pet.nickname}'s bond is already as strong as it gets.`);
+  if (!(ch.inventory[item] > 0)) throw new GameError(`You have no ${it.name}.`);
+  removeItem(ch, item, 1);
+  // a Beast Treat gives the standard bond step; brewed feasts give their own amount and XP
+  const log = [`${pet.nickname} gobbles the ${item === 'beasttreat' ? 'treat' : it.name} happily.`];
+  if (!full) log.push(...addBond(ch, pet, item === 'beasttreat' ? BD().treat : it.treat));
+  if (it.petXp) log.push(...petGainXp(ch, pet, it.petXp));
+  const care = require('./breeder');
+  if (care.isBreeder(ch) && care.BREEDER.xp.feed[item]) log.push(...gainJobXp(ch, care.BREEDER.xp.feed[item]));
+  return log;
 }
 const moveList = pet => (D.MONSTERS[pet.id] && D.MONSTERS[pet.id].moves) || [];
 
@@ -342,6 +386,8 @@ function petGainXp(ch, pet, amount) {
     pet.xp -= petXpForLevel(pet.level);
     pet.level += 1;
     log.push(`${pet.nickname} reached level ${pet.level}!`);
+    const BR = require('./breeder');
+    if (BR.isBreeder(ch)) log.push(...gainJobXp(ch, BR.BREEDER.xp.petLevelUp(pet.level)));
   }
   if (pet.level >= max) pet.xp = 0;
   return log;
@@ -402,6 +448,7 @@ function gainXp(ch, amount) {
     for (const id of skills(ch)) if (!knownBefore.includes(id)) log.push(`New skill: ${SKILLS[id].name}!`);
     if (ch.level === D.CLASS_LEVEL && !ch.cls) log.push('You can now choose a class on your Hero page.');
     if (ch.level === D.PATH_LEVEL && ch.cls && !ch.path) log.push('You can now choose your path on your Hero page.');
+    if (ch.level === J.JOB_LEVEL && !ch.job) log.push('You can now choose a job on your Hero page.');
   }
   return log;
 }
@@ -460,6 +507,12 @@ function choosePath(ch, pathId) {
   ch.freeReset = true; // one free stat reset to fit the new path
   rest(ch);
 }
+
+// Jobs (jobs.js): picks the character's one job, for good.
+function chooseJob(ch, id) {
+  try { return J.chooseJob(ch, id); } catch (e) { if (e instanceof J.JobError) throw new GameError(e.message); throw e; }
+}
+const gainJobXp = (ch, amount) => J.gainJobXp(ch, amount);
 
 function addItem(ch, id, qty = 1) {
   if (!ITEMS[id]) throw new GameError('Unknown item.');
@@ -525,15 +578,19 @@ function load(json) {
   if (!Array.isArray(ch.pets)) ch.pets = [];
   if (!Array.isArray(ch.stable)) ch.stable = [];
   if (!Array.isArray(ch.eggs)) ch.eggs = [];
+  if (!Array.isArray(ch.bredSpecies)) ch.bredSpecies = [];
+  if (!Array.isArray(ch.recipes)) ch.recipes = []; // hidden recipes learned from scrolls
   if (!ch.stableSlots) ch.stableSlots = T.stable.start;
   for (const pet of [...ch.pets, ...ch.stable]) fixPet(ch, pet);
+  J.fixJob(ch);
+  if (!ch.spots || typeof ch.spots !== 'object') ch.spots = {};
   clampVitals(ch);
   return ch;
 }
 
 // What other players and the client are allowed to see.
 function publicView(ch) {
-  return { name: ch.name, race: RACES[ch.race].name, raceId: ch.race, title: title(ch), level: ch.level };
+  return { name: ch.name, race: RACES[ch.race].name, raceId: ch.race, title: title(ch), level: ch.level, job: J.jobTitle(ch.job) };
 }
 
 function selfView(ch) {
@@ -558,6 +615,8 @@ function selfView(ch) {
     pets: (ch.pets || []).map(pet => petView(ch, pet)),
     stable: (ch.stable || []).map(pet => petView(ch, pet)),
     stableSlots: stableSlots(ch), nextStableCost: nextStableCost(ch), maxPets: MAX_PETS,
+    ...J.jobView(ch),
+    breeder: require('./breeder').view(ch, T),
   };
 }
 
@@ -588,7 +647,7 @@ function spiritAtk(p, level) {
 
 module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
-  spendPoints, resetPoints, chooseClass, choosePath,
+  spendPoints, resetPoints, chooseClass, choosePath, chooseJob, gainJobXp,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
-  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, takePet, receivePet, petRoom, petSummary, addBond, breedPets, hatchEgg, breedFee, rollBabyQuality, findPet, feedPet, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
+  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, takePet, receivePet, petRoom, petSummary, addBond, breedPets, breedPair, hatchEgg, breedFee, rollBabyQuality, findPet, feedPet, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
 };

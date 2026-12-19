@@ -322,7 +322,8 @@ test('world: player market moves items and gold between players', () => {
   b.do({ t: 'market.buy', id: listing.id });
   assert.equal(b.last('state').me.inventory.tonic, 5);
   assert.equal(b.last('state').me.gold, 5);
-  assert.equal(a.last('state').me.gold, 45);
+  // 25 start - 10 listing fee (1 day) + 20 - 1 tax (5%)
+  assert.equal(a.last('state').me.gold, 34);
   assert.ok(a.inbox.some(m => m.t === 'toast' && m.message.includes('Bren bought')));
   // offline seller still gets paid
   a.do({ t: 'market.list', item: 'tonic', qty: 1, price: 3 });
@@ -330,27 +331,204 @@ test('world: player market moves items and gold between players', () => {
   world.disconnect(a.id, world.online.get(a.id).send);
   b.do({ t: 'market.buy', id: l2.id });
   const row = world.store.q.charByName.get('Alia');
-  assert.equal(JSON.parse(row.data).gold, 48);
+  assert.equal(JSON.parse(row.data).gold, 27); // 34 - 10 fee + 3 (tax rounds to 0)
 });
 
-test('world: clan founding and private clan chat', () => {
-  const { mk, world } = setup();
-  const a = mk('alice'), b = mk('bob'), c = mk('cara');
-  a.do({ t: 'char.create', name: 'Alia', race: 'human', cls: 'warden' });
-  b.do({ t: 'char.create', name: 'Bren', race: 'human', cls: 'warden' });
-  c.do({ t: 'char.create', name: 'Cass', race: 'human', cls: 'warden' });
-  world.online.get(a.id).ch.gold = 200;
-  a.do({ t: 'clan.create', name: 'Reed Wardens', tag: 'rw' });
+function clanSetup() {
+  let clock = Date.UTC(2027, 0, 4);
+  const store = DB.open(':memory:');
+  const world = new World(store, { rng: () => 0.5, now: () => clock });
+  const players = {};
+  const mk = (username, name) => {
+    const id = Number(store.q.insertUser.run(username, 's', 'h', clock).lastInsertRowid);
+    const inbox = [];
+    world.connect(id, m => inbox.push(m));
+    const pl = { id, inbox, last: t => [...inbox].reverse().find(m => m.t === t), do: m => world.handle(id, m),
+      get p() { return world.online.get(id); }, err: () => pl.last('error') && pl.last('error').message };
+    pl.do({ t: 'char.create', name, race: 'human', cls: 'warden' });
+    players[name] = pl;
+    return pl;
+  };
+  const found = () => {
+    const a = mk('alice', 'Alia'), b = mk('bob', 'Bren'), c = mk('cara', 'Cass'), d = mk('dan', 'Dorn');
+    a.p.ch.level = 50; a.p.ch.gold = 1500;
+    a.do({ t: 'clan.charter', name: 'Reed Wardens', tag: 'rw' });
+    const charter = a.last('clans').charters[0];
+    for (const x of [b, c, d]) x.do({ t: 'clan.sign', id: charter.id });
+    return { a, b, c, d, clan: a.last('state').clan };
+  };
+  return { store, world, mk, found, tick: ms => { clock += ms; }, now: () => clock };
+}
+
+test('clans: founding needs level 50, a fee and 3 signers', () => {
+  const { mk, world } = clanSetup();
+  const a = mk('alice', 'Alia'), b = mk('bob', 'Bren'), c = mk('cara', 'Cass'), d = mk('dan', 'Dorn');
+  a.p.ch.gold = 5000;
+  a.do({ t: 'clan.charter', name: 'Reed Wardens', tag: 'rw' });
+  assert.match(a.err(), /level 50/);
+  a.p.ch.level = 50;
+  a.do({ t: 'clan.charter', name: 'Reed Wardens', tag: 'rw' });
+  assert.equal(a.last('state').me.gold, 4000);
+  const charter = a.last('clans').charters[0];
+  assert.equal(charter.tag, 'RW');
+  a.do({ t: 'clan.sign', id: charter.id });
+  assert.match(a.err(), /own charter/);
+  b.do({ t: 'clan.sign', id: charter.id });
+  c.do({ t: 'clan.sign', id: charter.id });
+  assert.equal(a.last('state').clan, null);
+  d.do({ t: 'clan.sign', id: charter.id });
   const clan = a.last('state').clan;
-  assert.equal(clan.tag, 'RW');
-  b.do({ t: 'clan.join', id: clan.id });
-  assert.deepEqual(b.last('state').clan.members.sort(), ['Alia', 'Bren']);
-  world.online.get(b.id).lastChat = 0;
-  b.do({ t: 'chat.send', channel: 'clan', text: 'secret plan' });
-  assert.ok(a.inbox.some(m => m.t === 'chat' && m.message.text === 'secret plan'));
-  assert.ok(!c.inbox.some(m => m.t === 'chat' && m.message.text === 'secret plan'));
-  a.do({ t: 'clan.leave' });
-  assert.equal(b.last('state').clan.leader, 'Bren');
+  assert.equal(clan.name, 'Reed Wardens');
+  assert.equal(clan.leader, 'Alia');
+  assert.equal(clan.memberCount, 4);
+  assert.equal(clan.me.rank, 'leader');
+  assert.equal(d.last('state').clan.me.rank, 'member');
+  assert.ok(d.last('state').clan.me.bonuses !== undefined);
+  assert.equal(world.store.q.listClans.all().length, 1);
+});
+
+test('clans: one clan per character, rejoin cooldown, invites and private chat', () => {
+  const { mk, found, tick, world } = clanSetup();
+  const { a, b, clan } = found();
+  const e = mk('erin', 'Edda');
+  a.do({ t: 'clan.settings', open: false });
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /invite only/);
+  b.do({ t: 'clan.invite', name: 'Edda' });
+  assert.match(b.err(), /Officer/);
+  a.do({ t: 'clan.invite', name: 'Edda' });
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.equal(e.last('state').clan.me.rank, 'recruit');
+  assert.equal(e.last('state').clan.me.bonuses.active, false);
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /one clan/);
+  e.p.lastChat = 0;
+  e.do({ t: 'chat.send', channel: 'clan', text: 'secret plan' });
+  assert.ok(b.inbox.some(m => m.t === 'chat' && m.message.text === 'secret plan'));
+  e.do({ t: 'clan.leave' });
+  a.do({ t: 'clan.settings', open: true });
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /14 days/);
+  tick(13 * 24 * 3600 * 1000);
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /24 hours/);
+  tick(24 * 3600 * 1000 + 1);
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.equal(e.last('state').clan.name, 'Reed Wardens');
+  tick(3 * 24 * 3600 * 1000);
+  world.sendState(e.p);
+  assert.equal(e.last('state').clan.me.rank, 'member');
+});
+
+test('clans: ranks, kicking and leadership', () => {
+  const { found } = clanSetup();
+  const { a, b, c, d } = found();
+  a.do({ t: 'clan.rank', name: 'Bren', rank: 'officer' });
+  assert.equal(b.last('state').clan.me.rank, 'officer');
+  b.do({ t: 'clan.kick', name: 'Alia' });
+  assert.match(b.err(), /below you/);
+  b.do({ t: 'clan.kick', name: 'Cass' });
+  assert.equal(c.last('state').clan, null);
+  assert.ok(c.last('state').me);
+  b.do({ t: 'clan.rank', name: 'Dorn', rank: 'officer' });
+  assert.match(b.err(), /leader/);
+  a.do({ t: 'clan.lead', name: 'Dorn' });
+  assert.equal(d.last('state').clan.leader, 'Dorn');
+  assert.equal(a.last('state').clan.me.rank, 'officer');
+  d.do({ t: 'clan.leave' });
+  const leader = a.last('state').clan.leader;
+  assert.ok(['Alia', 'Bren'].includes(leader));
+});
+
+test('clans: an inactive leader hands over after 14 days', () => {
+  const { found, tick, world } = clanSetup();
+  const { a, b } = found();
+  a.do({ t: 'clan.rank', name: 'Bren', rank: 'officer' });
+  world.disconnect(a.id, a.p.send);
+  tick(15 * 24 * 3600 * 1000);
+  b.do({ t: 'hello' });
+  b.do({ t: 'clan.settings', motd: 'Hunt at dusk' });
+  const clan = b.last('state').clan;
+  assert.equal(clan.leader, 'Bren');
+  assert.equal(clan.motd, 'Hunt at dusk');
+});
+
+test('clans: donations fund the castle, earn Merit, and wings give bonuses', () => {
+  const { found, world } = clanSetup();
+  const { a, b, clan } = found();
+  b.p.ch.gold = 10000;
+  b.do({ t: 'clan.donate', gold: 6000 });
+  let st = b.last('state').clan;
+  assert.equal(st.treasury.gold, 6000);
+  assert.equal(st.me.merit, 600);
+  b.p.ch.inventory.reed = 50; b.p.ch.inventory.hide = 70;
+  b.do({ t: 'clan.donate', item: 'reed', qty: 50 });
+  b.do({ t: 'clan.donate', item: 'hide', qty: 70 });
+  b.do({ t: 'clan.donate', item: 'tonic', qty: 1 });
+  assert.match(b.err(), /materials/);
+  b.do({ t: 'clan.build', target: 'tier' });
+  assert.match(b.err(), /Officer/);
+  a.do({ t: 'clan.build', target: 'tier' });
+  st = a.last('state').clan;
+  assert.ok(st.level >= 2, 'donations raise clan level');
+  assert.equal(st.tierName, 'Hall');
+  assert.equal(st.treasury.gold, 4000);
+  a.do({ t: 'clan.build', target: 'training' });
+  st = a.last('state').clan;
+  assert.equal(st.wings.training, 1);
+  assert.equal(st.treasury.gold, 3500);
+  a.do({ t: 'clan.build', target: 'training' });
+  st = a.last('state').clan;
+  assert.equal(st.wings.training, 2);
+  a.do({ t: 'clan.build', target: 'training' });
+  assert.match(a.err(), /Upgrade the castle/);
+  assert.equal(a.last('state').clan.me.bonuses.xp, 0.04);
+  // shop: Merit buys clan items, which can't go on the market
+  b.do({ t: 'clan.shop.buy', item: 'clantonic' });
+  assert.equal(b.last('state').me.inventory.clantonic, 1);
+  b.do({ t: 'clan.shop.buy', item: 'clanmail' });
+  assert.match(b.err(), /Merit Store level 3/);
+  b.do({ t: 'market.list', item: 'clantonic', qty: 1, price: 5 });
+  assert.match(b.err(), /Clan items/);
+  // wins feed clan XP, Merit and the weekly goal, and the training yard adds XP
+  const p = a.p;
+  p.ch.hp = 9999;
+  a.do({ t: 'fight.start', zone: 'mossbarrow' });
+  let guard = 0;
+  while (!p.battle.over && guard++ < 60) a.do({ t: 'fight.act', action: { type: 'attack' } });
+  assert.equal(p.battle.result, 'victory');
+  assert.ok(p.battle.log.some(l => l.startsWith('Clan bonus')));
+  assert.equal(a.last('state').clan.goal.progress, 1);
+  assert.ok(clan.id);
+});
+
+test('clans: weekly upkeep pauses bonuses until it is paid', () => {
+  const { found, tick, world } = clanSetup();
+  const { a, b } = found();
+  b.p.ch.gold = 100000;
+  b.p.ch.inventory.reed = 40; b.p.ch.inventory.hide = 30;
+  b.do({ t: 'clan.donate', gold: 3000 });
+  b.do({ t: 'clan.donate', item: 'reed', qty: 40 });
+  b.do({ t: 'clan.donate', item: 'hide', qty: 30 });
+  a.do({ t: 'clan.build', target: 'tier' });
+  a.do({ t: 'clan.build', target: 'training' });
+  let st = a.last('state').clan;
+  assert.equal(st.upkeep, 125);
+  assert.equal(st.treasury.gold, 500);
+  a.do({ t: 'clan.build', target: 'treasury' });
+  assert.match(a.err(), /Wisp Shard/);
+  tick(7 * 24 * 3600 * 1000);
+  world.sendState(a.p);
+  st = a.last('state').clan;
+  assert.equal(st.paused, false);
+  assert.equal(st.treasury.gold, 375);
+  for (let i = 0; i < 4; i++) { tick(7 * 24 * 3600 * 1000); world.sendState(a.p); }
+  st = a.last('state').clan;
+  assert.equal(st.paused, true);
+  assert.equal(st.me.bonuses.active, false);
+  b.do({ t: 'clan.donate', gold: 200 });
+  st = a.last('state').clan;
+  assert.equal(st.paused, false);
 });
 
 test('network: two players sign up, see each other, and chat', async () => {
@@ -1018,6 +1196,8 @@ test('breeding: two of a kind make an egg that hatches into a Lv 1, bond 3 baby'
   a.bond = 5; b.bond = 5;
   ch.pets.push(a); ch.activePet = 'a'; ch.stable.push(b);
   const now = 1_000_000;
+  assert.throws(() => C.breedPets(ch, 'a', 'b', now), /Only Breeders/);
+  ch.job = { id: 'breeder', level: 1, xp: 0 };
   assert.throws(() => C.breedPets(ch, 'a', 'a', now), /two different/);
   const { egg, fee } = C.breedPets(ch, 'a', 'b', now, () => 0.1); // 0.1 < 20%: one step up from Rare
   assert.equal(fee, 20 * 55);
@@ -1059,7 +1239,7 @@ test('trading: sell a companion on the market; the buyer starts at bond 1', () =
   assert.equal(got[0].quality, 'rare');
   assert.equal(got[0].bond, 1);
   assert.equal(bren.gold, 700);
-  assert.equal(alia.gold, 25 + 300);
+  assert.equal(alia.gold, 25 - 10 + 300 - 15); // listing fee and 5% tax
 });
 
 test('trading: direct offer swaps companions, items and gold when accepted', () => {
@@ -1084,4 +1264,1053 @@ test('trading: direct offer swaps companions, items and gold when accepted', () 
   assert.equal(bren.gold, 35); assert.equal(alia.gold, 15);
   b.do({ t: 'trade.list' });
   assert.equal(b.last('trades').trades.length, 0);
+});
+
+test('clans: castle rest point, shared vault with a daily limit, and the Workshop wing', () => {
+  const { found, mk, tick, world } = clanSetup();
+  const { a, b, c } = found();
+  // rest at the castle: free, and you wake there
+  c.p.ch.hp = 1;
+  c.do({ t: 'clan.rest' });
+  assert.equal(c.p.ch.restSpot, 'clan_castle');
+  assert.equal(c.p.ch.hp, C.stats(c.p.ch).hp);
+  assert.ok(c.last('state').clan.atCastle);
+  // vault: anyone deposits, members take up to 10 a day, officers have no limit
+  b.p.ch.inventory.reed = 30;
+  b.do({ t: 'clan.vault.put', item: 'reed', qty: 30 });
+  assert.equal(a.last('state').clan.vault.reed, 30);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 8 });
+  assert.equal(c.p.ch.inventory.reed, 8);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 5 });
+  assert.match(c.err(), /10 items a day from the vault \(2 left/);
+  a.do({ t: 'clan.vault.take', item: 'reed', qty: 15 });
+  assert.equal(a.last('state').clan.vault.reed, 7);
+  tick(24 * 3600 * 1000);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 5 });
+  assert.equal(c.p.ch.inventory.reed, 13);
+  // recruits can store but not take
+  const e = mk('erin', 'Edda');
+  e.do({ t: 'clan.join', id: a.p.clanId });
+  e.do({ t: 'clan.vault.take', item: 'reed', qty: 1 });
+  assert.match(e.err(), /Member/);
+  // leaving drops the castle rest spot
+  c.do({ t: 'clan.leave' });
+  assert.equal(c.p.ch.restSpot, 'reedhaven_inn');
+  // Workshop wing: 10% off job fees and +1 market listing per level
+  b.p.ch.gold = 5000; b.p.ch.inventory.hide = 20;
+  b.do({ t: 'clan.donate', gold: 1000 });
+  b.do({ t: 'clan.donate', item: 'hide', qty: 20 });
+  a.do({ t: 'clan.build', target: 'workshop' });
+  const bon = a.last('state').clan.me.bonuses;
+  assert.equal(bon.workshop, 0.1);
+  assert.equal(bon.listings, 1);
+  assert.ok(world);
+});
+
+test('clans: General and Treasurer ranks; only Leader and Treasurer spend the treasury', () => {
+  const { found } = clanSetup();
+  const { a, b, c, d } = found();
+  a.do({ t: 'clan.rank', name: 'Bren', rank: 'treasurer' });
+  a.do({ t: 'clan.rank', name: 'Cass', rank: 'general' });
+  a.do({ t: 'clan.rank', name: 'Dorn', rank: 'officer' });
+  assert.equal(b.last('state').clan.me.rank, 'treasurer');
+  d.p.ch.gold = 5000; d.p.ch.inventory.hide = 20;
+  d.do({ t: 'clan.donate', gold: 1000 });
+  d.do({ t: 'clan.donate', item: 'hide', qty: 20 });
+  d.do({ t: 'clan.build', target: 'training' });
+  assert.match(d.err(), /Leader and the Treasurer/);
+  b.do({ t: 'clan.build', target: 'training' });
+  assert.equal(b.last('state').clan.wings.training, 1);
+  // only one Treasurer: appointing Dorn moves Bren back to Officer
+  a.do({ t: 'clan.rank', name: 'Dorn', rank: 'treasurer' });
+  assert.equal(b.last('state').clan.roster.find(m => m.name === 'Bren').rank, 'officer');
+  c.do({ t: 'clan.rank', name: 'Dorn', rank: 'member' });
+  assert.match(c.err(), /Only the leader/);
+});
+
+test('clans: armory lends gear that can be recalled and cannot be sold', () => {
+  const { found, world } = clanSetup();
+  const { a, b, c, d } = found();
+  const gear = Object.keys(require('../server/game/data').ITEMS).find(id => { const it = require('../server/game/data').ITEMS[id]; return it.type === 'weapon' && !it.clanBound && !it.unique && !(it.level > 1); });
+  b.p.ch.inventory[gear] = 1;
+  b.do({ t: 'clan.armory.give', item: gear });
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  c.do({ t: 'clan.armory.borrow', item: gear });
+  assert.equal(c.p.ch.inventory[gear], 1);
+  c.do({ t: 'shop.sell', item: gear, qty: 1 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'market.list', item: gear, qty: 1, price: 5 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'clan.vault.put', item: gear, qty: 1 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'inv.equip', item: gear });
+  assert.equal(c.p.ch.equipment.weapon, gear);
+  // a member can't recall; the leader can, even while it's worn
+  d.do({ t: 'clan.armory.recall', name: 'Cass' });
+  assert.match(d.err(), /Officer/);
+  a.do({ t: 'clan.armory.recall', name: 'Cass' });
+  assert.equal(c.p.ch.equipment.weapon, null);
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  // lend to someone, then they leave: it comes back
+  a.do({ t: 'clan.armory.lend', item: gear, name: 'Dorn' });
+  assert.equal(d.p.ch.inventory[gear], 1);
+  d.do({ t: 'clan.leave' });
+  assert.ok(!d.p.ch.inventory[gear]);
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  assert.ok(world);
+});
+
+// ---- pubs: local chat inside an inn or pub ----
+function atDoor(world, a, mapId, name) {
+  const map = world.maps.get(mapId);
+  const r = map.objectTiles(map.objects('place').find(o => o.name === name));
+  world.online.get(a.id).ch.pos = { map: mapId, x: r.x, y: r.y };
+  a.do({ t: 'map.use' });
+}
+
+test('every village and city has exactly one pub; inns are only for resting', () => {
+  const { Maps } = require('../server/game/maps');
+  const maps = new Maps();
+  for (const id of ['reedhaven', 'port_varrow', 'port_varrow_tiles']) {
+    const pubs = maps.get(id).objects('place').filter(o => o.properties.some(p => p.name === 'action' && p.value === 'pub'));
+    assert.equal(pubs.length, 1, id);
+  }
+  const { world, mk } = walker('Ashe');
+  const a = mk();
+  atDoor(world, a, 'reedhaven', 'The Lantern Inn');
+  assert.equal(a.last('map.use').action, 'inn');
+  assert.equal(a.last('pub.state'), undefined, 'the inn has no chat');
+  assert.equal(world.online.get(a.id).pub, null);
+});
+
+test('walking into a pub puts you in its room; only people inside hear pub chat', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn'), c = mk2('Cato');
+  atDoor(world, a, 'reedhaven', 'The Mudlark');
+  const st = a.last('pub.state');
+  assert.equal(st.pub.name, 'The Mudlark');
+  assert.deepEqual(st.people.map(x => x.name), ['Ashe']);
+  atDoor(world, b, 'reedhaven', 'The Mudlark');
+  assert.deepEqual(b.last('pub.state').people.map(x => x.name), ['Ashe', 'Bryn']);
+  assert.equal(a.last('pub.people').notice, 'Bryn walks in.');
+
+  a.do({ t: 'chat.send', channel: 'pub', text: 'Anyone seen the bog warden?' });
+  assert.equal(b.last('pub.chat').message.text, 'Anyone seen the bog warden?');
+  assert.equal(a.last('pub.chat').message.name, 'Ashe');
+  assert.ok(!c.inbox.some(m => m.t === 'pub.chat'), 'someone outside hears nothing');
+  assert.ok(!c.inbox.some(m => m.t === 'chat' && m.message.text.includes('bog warden')), 'not sent to global chat');
+
+  // someone who walks in later sees what was said recently
+  atDoor(world, c, 'reedhaven', 'The Mudlark');
+  assert.equal(c.last('pub.state').messages.at(-1).text, 'Anyone seen the bog warden?');
+});
+
+test('pub chat is separate per pub, and leaving, walking off or signing out takes you out', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn');
+  atDoor(world, a, 'port_varrow', 'The Salt Lantern');
+  atDoor(world, b, 'reedhaven', 'The Mudlark');
+  a.do({ t: 'chat.send', channel: 'pub', text: 'Hello Varrow' });
+  assert.ok(!b.inbox.some(m => m.t === 'pub.chat'), 'the pub in another town hears nothing');
+
+  // b goes to Port Varrow's pub: leaves the Mudlark, joins the Salt Lantern
+  atDoor(world, b, 'port_varrow', 'The Salt Lantern');
+  assert.deepEqual(b.last('pub.state').people.map(x => x.name), ['Ashe', 'Bryn']);
+  assert.equal(world.pubs.rooms.size, 1, 'empty pubs are tidied away');
+
+  b.do({ t: 'pub.leave' });
+  assert.equal(b.last('pub.left').t, 'pub.left');
+  assert.equal(a.last('pub.people').notice, 'Bryn heads out.');
+  b.do({ t: 'chat.send', channel: 'pub', text: 'still here?' });
+  assert.equal(b.last('error').message, "You're not in a pub.");
+
+  atDoor(world, b, 'port_varrow', 'The Salt Lantern');
+  const { x, y } = world.online.get(b.id).ch.pos;
+  b.do({ t: 'map.step', x, y: y + 1 });
+  assert.equal(world.online.get(b.id).pub, null, 'walking off leaves the pub');
+  assert.equal(a.last('pub.people').people.length, 1);
+
+  world.disconnect(a.id, world.online.get(a.id).send);
+  assert.equal(world.pubs.rooms.size, 0);
+});
+
+test('players from different clans talk in the same pub and see each other\'s tags', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn');
+  // Clans v2 founds clans by charter; put each player straight into their own clan here.
+  const mkClan = (pl, name, tag) => {
+    const clanId = Number(world.store.q.insertClan.run(name, tag, pl.id === a.id ? 'Ashe' : 'Bryn', 0).lastInsertRowid);
+    world.clans.join(pl.id, world.online.get(pl.id).ch.name, clanId, 'leader', 0);
+  };
+  mkClan(a, 'Reed Wolves', 'RW');
+  mkClan(b, 'Iron Tide', 'IT');
+  atDoor(world, a, 'reedhaven', 'The Mudlark');
+  atDoor(world, b, 'reedhaven', 'The Mudlark');
+  assert.deepEqual(b.last('pub.state').people.map(x => `${x.name} [${x.clan}]`), ['Ashe [RW]', 'Bryn [IT]']);
+  b.do({ t: 'chat.send', channel: 'pub', text: 'Truce for a drink?' });
+  assert.equal(a.last('pub.chat').message.text, 'Truce for a drink?');
+});
+
+// ---------- jobs, step J1 ----------
+const Jobs = require('../server/game/jobs');
+
+test('jobs: five jobs; pick one from level 5, and it is for good', () => {
+  assert.deepEqual(Object.keys(Jobs.JOBS), ['mining', 'fishing', 'smithing', 'brewing', 'breeder']);
+  assert.ok(Jobs.JOBS.mining.exclusive && Jobs.JOBS.breeder.exclusive && !Jobs.JOBS.smithing.exclusive);
+  const ch = C.createCharacter('Tamsin', 'human');
+  assert.equal(ch.job, null);
+  assert.throws(() => C.chooseJob(ch, 'mining'), /level 5/);
+  levelTo(ch, 5);
+  assert.equal(C.selfView(ch).canChooseJob, true);
+  assert.throws(() => C.chooseJob(ch, 'farming'), C.GameError);
+  C.chooseJob(ch, 'smithing');
+  assert.deepEqual(ch.job, { id: 'smithing', level: 1, xp: 0, trained: 0 });
+  assert.throws(() => C.chooseJob(ch, 'mining'), /for good/);
+  const v = C.selfView(ch);
+  assert.equal(v.canChooseJob, false);
+  assert.equal(v.job.title, 'Novice Smith');
+  assert.equal(v.job.xpNext, Jobs.jobXpForLevel(1));
+});
+
+test('jobs: job XP levels up, titles at 25/50/75/100, capped at 100', () => {
+  const ch = C.createCharacter('Brann', 'human');
+  levelTo(ch, 5);
+  C.chooseJob(ch, 'mining');
+  ch.job.trained = 9; // trainers are tested on their own
+  let need = 0; for (let l = 1; l < 25; l++) need += Jobs.jobXpForLevel(l);
+  const log = C.gainJobXp(ch, need);
+  assert.equal(ch.job.level, 25);
+  assert.ok(log.includes('You are now an Apprentice Miner.'));
+  assert.equal(Jobs.jobTitle(ch.job), 'Apprentice Miner');
+  C.gainJobXp(ch, 1e9);
+  assert.equal(ch.job.level, 100);
+  assert.equal(ch.job.xp, 0);
+  assert.equal(Jobs.jobTitle(ch.job), 'Grandmaster Miner');
+  assert.deepEqual(C.gainJobXp(ch, 500), []);
+  assert.equal(C.selfView(ch).job.xpNext, 0);
+});
+
+test('jobs: race bonus gives +10% job XP only in that race\'s job', () => {
+  const dwarf = C.createCharacter('Durgin', 'dwarf'); levelTo(dwarf, 5); C.chooseJob(dwarf, 'smithing');
+  const dwarf2 = C.createCharacter('Durgan', 'dwarf'); levelTo(dwarf2, 5); C.chooseJob(dwarf2, 'fishing');
+  C.gainJobXp(dwarf, 40); C.gainJobXp(dwarf2, 40);
+  assert.equal(dwarf.job.xp, 44);
+  assert.equal(dwarf2.job.xp, 40);
+  assert.equal(C.selfView(dwarf).job.raceBonus, true);
+  for (const race of Object.keys(require('../server/game/data').RACES)) assert.ok(Jobs.JOBS[Jobs.RACE_JOB_BONUS[race]], `${race} has a job bonus`);
+});
+
+test('jobs: old saves load with no job; bad saved jobs are cleaned up', () => {
+  const ch = C.createCharacter('Oldie', 'elf');
+  delete ch.job;
+  assert.equal(C.load(JSON.stringify(ch)).job, null);
+  ch.job = { id: 'tailoring', level: 9, xp: 3 };
+  assert.equal(C.load(JSON.stringify(ch)).job, null);
+  ch.job = { id: 'breeder', level: 400, xp: -5 };
+  assert.deepEqual(C.load(JSON.stringify(ch)).job, { id: 'breeder', level: 100, xp: 0, trained: 9 });
+});
+
+test('jobs: choosing a job over the network announces it and shows in state', () => {
+  const { world, mk, store } = setup();
+  const a = mk('jobber');
+  a.do({ t: 'char.create', name: 'Pell', race: 'orc' });
+  a.do({ t: 'job.choose', job: 'mining' });
+  assert.match(a.last('error').message, /level 5/);
+  const p = world.online.get(a.id);
+  levelTo(p.ch, 5);
+  a.do({ t: 'job.choose', job: 'mining' });
+  const st = a.last('state');
+  assert.equal(st.me.job.title, 'Novice Miner');
+  assert.equal(st.me.job.raceBonus, true);
+  assert.ok(a.inbox.some(m => m.t === 'chat' && /Pell has become a Miner/.test(m.message.text)));
+  const saved = JSON.parse(store.q.charByName.get('Pell').data);
+  assert.equal(saved.job.id, 'mining');
+  assert.ok(a.last('content').content.jobs.list.length === 5);
+});
+
+// ---------- jobs, step J2: gathering ----------
+const Gather = require('../server/game/gather');
+
+function gatherSetup(job, race = 'human', { rng = () => 0.5, level = 5 } = {}) {
+  const store = DB.open(':memory:');
+  const clock = { t: 1_000_000 };
+  const world = new World(store, { rng, now: () => clock.t });
+  const id = Number(store.q.insertUser.run('g' + job, 's', 'h', Date.now()).lastInsertRowid);
+  const inbox = [];
+  world.connect(id, m => inbox.push(m));
+  const send = m => world.handle(id, m);
+  send({ t: 'char.create', name: 'Gath' + job.slice(0, 3), race });
+  const p = world.online.get(id);
+  levelTo(p.ch, level);
+  if (job !== 'none') C.chooseJob(p.ch, job);
+  const last = t => [...inbox].reverse().find(m => m.t === t);
+  return { world, p, clock, send, last, inbox };
+}
+
+test('gathering: only Miners mine and only Fishers fish, with a tool', () => {
+  const s = gatherSetup('smithing');
+  s.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.match(s.last('error').message, /Only Miners can mine/);
+  const m = gatherSetup('mining');
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.match(m.last('error').message, /need a pickaxe/);
+  m.p.ch.inventory.pickaxe = 1;
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  const g = m.last('gather').game;
+  assert.equal(g.style, 'tapbar');
+  assert.equal(g.kind, 'mining');
+  assert.ok(g.mark[0] >= 0.35 && g.mark[1] <= 0.9 && g.mark[1] > g.mark[0]);
+  const f = gatherSetup('fishing');
+  f.p.ch.inventory.rod = 1;
+  f.send({ t: 'gather.start', zone: 'thornwood' });
+  assert.match(f.last('error').message, /no water/);
+});
+
+test('gathering: finishing gives ore and job XP; hitting the mark gives a bonus', () => {
+  const m = gatherSetup('mining', 'human', { rng: () => 0.9 }); // 0.9: no extra ore, no gem, relic, or ambush
+  m.p.ch.inventory.pickaxe = 1;
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  m.send({ t: 'gather.finish', tap: null });
+  assert.match(m.last('error').message, /Not done yet/);
+  m.clock.t += 3000;
+  m.send({ t: 'gather.finish', tap: null });
+  let d = m.last('gather.done');
+  assert.equal(d.hit, false);
+  assert.equal(m.p.ch.inventory.ore_t0, 1);
+  assert.equal(m.p.ch.job.xp, Gather.GATHER.xp(0));
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  const g = m.last('gather').game;
+  m.clock.t += 3000;
+  m.send({ t: 'gather.finish', tap: (g.mark[0] + g.mark[1]) / 2 });
+  d = m.last('gather.done');
+  assert.equal(d.hit, true);
+  assert.equal(m.p.ch.inventory.ore_t0, 3);
+});
+
+test('gathering: a tap outside the mark or too late does not count', () => {
+  const sess = { startedAt: 0, durationMs: 3000, mark: [0.5, 0.6] };
+  assert.equal(Gather.hitMark(sess, 0.55, 3000), true);
+  assert.equal(Gather.hitMark(sess, 0.4, 3000), false);
+  assert.equal(Gather.hitMark(sess, 0.55, 1000), false); // bar had not reached the mark yet
+  assert.equal(Gather.hitMark(sess, 'x', 3000), false);
+});
+
+test('gathering: spots empty after 3 gathers each and refill after 2 minutes', () => {
+  const m = gatherSetup('mining', 'human', { rng: () => 0.9 });
+  m.p.ch.inventory.pickaxe = 1;
+  for (let i = 0; i < 9; i++) { m.send({ t: 'gather.start', zone: 'mossbarrow' }); m.clock.t += 3000; m.send({ t: 'gather.finish' }); }
+  assert.equal(m.p.ch.inventory.ore_t0, 9);
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.match(m.last('error').message, /empty for now/);
+  m.clock.t += 120000;
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.ok(m.last('gather'));
+  assert.equal(m.inbox.filter(x => x.t === 'gather').length, 10);
+});
+
+test('gathering: higher-tier spots need job level; rare finds; ambush starts a fight', () => {
+  const m = gatherSetup('mining', 'human', { level: 15 });
+  m.p.ch.inventory.pickaxe = 1;
+  m.send({ t: 'gather.start', zone: 'saltmarsh' });
+  assert.match(m.last('error').message, /Mining level 10/);
+  // rolls: low numbers give extra ore, a gem and the relic
+  const ch = m.p.ch; ch.job.level = 80;
+  const res = Gather.roll(ch, { kind: 'mining', tier: 1, zone: 'saltmarsh' }, false, () => 0.001);
+  assert.equal(res.items.ore_t1, 3);
+  assert.equal(res.items.gem_t1, 1);
+  assert.equal(res.items.tidepearl, 1);
+  const a = gatherSetup('fishing', 'human', { rng: () => 0.01 });
+  a.p.ch.inventory.rod = 1;
+  a.send({ t: 'gather.start', zone: 'mossbarrow' });
+  a.clock.t += 3000;
+  a.send({ t: 'gather.finish' });
+  const d = a.last('gather.done');
+  assert.ok(d.ambush);
+  assert.ok(a.p.battle && !a.p.battle.over);
+  assert.ok(a.p.ch.inventory.fish_t0 >= 1);
+});
+
+test('gathering: every zone can be mined, fish only where there is water, items exist', () => {
+  const T = Gather.zoneTable();
+  assert.equal(Object.keys(T).length, 12);
+  assert.ok(Object.values(T).every(z => z.mining));
+  assert.equal(Object.values(T).filter(z => z.fishing).length, 8);
+  const D = require('../server/game/data');
+  for (let t = 0; t < 10; t++) for (const id of [Gather.oreId(t), Gather.gemId(t), Gather.fishId(t)]) assert.ok(D.ITEMS[id], id);
+  assert.ok(D.SHOP.includes('pickaxe') && D.SHOP.includes('rod'));
+});
+
+// ---------- jobs, step J3: brewing ----------
+const Brew = require('../server/game/brew');
+
+test('brewing: only Brewers brew, in a town, with the right level and ingredients', () => {
+  const s = gatherSetup('smithing');
+  s.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.match(s.last('error').message, /Only Brewers/);
+  const b = gatherSetup('brewing');
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.match(b.last('error').message, /missing ingredients/);
+  b.p.ch.inventory.fish_t0 = 5; b.p.ch.inventory.reed = 5;
+  b.send({ t: 'brew.start', recipe: 'brinetonic' });
+  assert.match(b.last('error').message, /Brewing level 10/);
+  const pos = b.p.ch.pos; b.p.ch.pos = { map: 'somewhere_wild', x: 0, y: 0 };
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.match(b.last('error').message, /cauldron/);
+  b.p.ch.pos = pos;
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.equal(b.last('brew').game.recipe, 'tonic');
+});
+
+test('brewing: a brew uses ingredients, makes potions, gives XP; the mark adds one', () => {
+  const b = gatherSetup('brewing', 'fae'); // Fae: +10% Brewing XP
+  b.p.ch.inventory = { fish_t0: 2, reed: 2 };
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  b.clock.t += 2500;
+  b.send({ t: 'brew.finish', tap: null });
+  assert.equal(b.p.ch.inventory.tonic, 2);
+  assert.equal(b.p.ch.inventory.fish_t0, 1);
+  assert.equal(b.p.ch.job.xp, Math.round(Brew.BREW.xp(1) * 1.1));
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  const g = b.last('brew').game;
+  b.clock.t += 2500;
+  b.send({ t: 'brew.finish', tap: (g.mark[0] + g.mark[1]) / 2 });
+  assert.equal(b.last('brew.done').hit, true);
+  assert.equal(b.p.ch.inventory.tonic, 5);
+  assert.equal(b.p.ch.inventory.fish_t0, undefined);
+});
+
+test('brewing: every recipe uses real items and makes a real item', () => {
+  const D = require('../server/game/data');
+  for (const [id, r] of Object.entries(Brew.RECIPES)) {
+    assert.ok(D.ITEMS[r.makes], `${id} makes ${r.makes}`);
+    for (const need of Object.keys(r.needs)) assert.ok(D.ITEMS[need], `${id} needs ${need}`);
+  }
+});
+
+test('brewing: an elixir boosts stats for 10 fights, one at a time, and not in a fight', () => {
+  const b = gatherSetup('brewing', 'human', { rng: () => 0.99 });
+  const ch = b.p.ch;
+  const before = C.stats(ch).atk;
+  ch.inventory.elixir_might = 2; ch.inventory.elixir_guard = 1;
+  b.send({ t: 'inv.use', item: 'elixir_might' });
+  assert.deepEqual(ch.elixir, { id: 'elixir_might', fights: 10 });
+  assert.ok(C.stats(ch).atk > before);
+  for (let i = 0; i < 10; i++) { Combat.startBattle(ch, 'mossbarrow', () => 0.99); }
+  assert.equal(ch.elixir.fights, 0);
+  assert.ok(C.stats(ch).atk > before, 'still on during the 10th fight');
+  Combat.startBattle(ch, 'mossbarrow', () => 0.99);
+  assert.equal(ch.elixir, null);
+  assert.equal(C.stats(ch).atk, before);
+  b.send({ t: 'inv.use', item: 'elixir_might' });
+  b.send({ t: 'inv.use', item: 'elixir_guard' });
+  assert.equal(ch.elixir.id, 'elixir_guard');
+  const bt = Combat.startBattle(ch, 'mossbarrow', () => 0.99);
+  ch.inventory.elixir_might = 1;
+  assert.throws(() => Combat.act(ch, bt, { type: 'item', item: 'elixir_might' }, () => 0.5), /before a fight/);
+});
+
+test('brewing: a Companion Feast gives bond and companion XP', () => {
+  const ch = C.createCharacter('Feeder', 'human'); levelTo(ch, 10); // companions can't outlevel you
+  const pet = C.makePet(ch, 'sludgepup', 1, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  ch.inventory.feast = 1;
+  const xpBefore = pet.xp || 0, levelBefore = pet.level;
+  C.feedPet(ch, 'p1', 'feast');
+  assert.ok((pet.bondPts || 0) > 0 || (pet.bond || 1) > 1);
+  assert.ok(pet.level > levelBefore || pet.xp > xpBefore);
+  assert.equal(ch.inventory.feast, undefined);
+  assert.throws(() => C.feedPet(ch, 'p1', 'tonic'), /won't eat/);
+});
+
+test('brewing: tame morsels give a small tame bonus, and only the best one counts', () => {
+  const ch = C.createCharacter('Morsel', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  const t = b.foes[0];
+  t.hp = Math.floor(t.maxHp * 0.5);
+  const base = Combat.tameChance(ch, b, t);
+  ch.inventory.morsel_wild = 2; ch.inventory.morsel_savory = 1;
+  Combat.act(ch, b, { type: 'item', item: 'morsel_savory' }, () => 0.99);
+  t.hp = Math.floor(t.maxHp * 0.5);
+  const withSavory = Combat.tameChance(ch, b, t);
+  assert.ok(Math.abs(withSavory - base - 0.05) < 1e-9, 'savory morsel adds 5%');
+  Combat.act(ch, b, { type: 'item', item: 'morsel_wild' }, () => 0.99);
+  t.hp = Math.floor(t.maxHp * 0.5);
+  assert.equal(ch.inventory.morsel_wild, 1);
+  assert.equal(Combat.tameChance(ch, b, t), withSavory, 'a weaker morsel does not stack');
+  assert.ok(!require('../server/game/data').SHOP.includes('morsel_wild'), 'only Brewers make them');
+});
+
+test('Breeder job: levels add pens, shorter eggs, better odds, perks and XP', () => {
+  const BR = require('../server/game/breeder');
+  const T = D.TAME;
+  const ch = C.createCharacter('Penny', 'elf');
+  ch.level = 30; ch.gold = 50000; ch.inventory.beasttreat = 10; ch.stableSlots = 10;
+  ch.job = { id: 'breeder', level: 1, xp: 0 };
+  const mk = (uid, q) => { const p = C.makePet(ch, 'sludgepup', 30, q, uid); p.bond = 5; ch.stable.push(p); return p; };
+  mk('a', 'rare'); mk('b', 'rare'); mk('c', 'rare'); mk('d', 'rare');
+  // Lv 1: 1 pen, 8 hour eggs, 20% one step up
+  assert.equal(BR.BREEDER.pens(1), 1); assert.equal(BR.BREEDER.pens(100), 5);
+  const o1 = BR.qualityOdds(ch, T, 'rare', 'rare');
+  assert.ok(Math.abs(o1.notable - 0.2) < 1e-9 && Math.abs(o1.rare - 0.8) < 1e-9);
+  const r = C.breedPets(ch, 'a', 'b', 0, () => 0.5);
+  assert.equal(r.egg.hatchAt, 8 * 3600e3);
+  assert.ok(r.xp > 0);
+  assert.throws(() => C.breedPets(ch, 'c', 'd', 0), /pen holds 1 egg/);
+  // hatching pays XP, double for a new species
+  const h1 = C.hatchEgg(ch, r.egg.eid, 8 * 3600e3);
+  assert.equal(h1.xp, BR.BREEDER.xp.hatch(2) * 2);
+  assert.deepEqual(ch.bredSpecies, ['sludgepup']);
+  // Lv 100: 5 pens, 4 hour eggs, +10% up odds, 4% Mythic, twins, babies at bond 5
+  ch.job.level = 100;
+  const o100 = BR.qualityOdds(ch, T, 'rare', 'rare');
+  assert.ok(Math.abs(o100.notable - 0.3) < 1e-9);
+  assert.ok(Math.abs(BR.qualityOdds(ch, T, 'legendary', 'legendary').mythic - 0.04) < 1e-9);
+  const r2 = C.breedPets(ch, 'c', 'd', 0, () => 0.05); // low roll: twins
+  assert.equal(r2.eggs.length, 2);
+  assert.equal(r2.egg.hatchAt, 4 * 3600e3);
+  const h2 = C.hatchEgg(ch, r2.eggs[0].eid, 4 * 3600e3);
+  assert.equal(h2.pet.bond, 5);
+  assert.equal(h2.xp, BR.BREEDER.xp.hatch(D.TAME.qualities.findIndex(q => q.id === h2.pet.quality)), 'no first-species bonus twice');
+  // non-Breeders can't hatch
+  const other = C.createCharacter('Nope', 'human');
+  other.eggs = [{ eid: 'x', id: 'sludgepup', quality: 'common', hatchAt: 0 }];
+  assert.throws(() => C.hatchEgg(other, 'x', 1), /Only Breeders/);
+});
+
+test('Breeder orders: hire a Breeder to breed or hatch; the baby goes to the owner', () => {
+  const { mk, world } = setup();
+  const a = mk('owner'), b = mk('breeder');
+  a.do({ t: 'char.create', name: 'Olen', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bree', race: 'elf' });
+  const olen = world.online.get(a.id).ch, bree = world.online.get(b.id).ch;
+  olen.level = 30; olen.gold = 1000; olen.stableSlots = 6;
+  bree.level = 30; bree.gold = 5000; bree.inventory.beasttreat = 3;
+  bree.job = { id: 'breeder', level: 50, xp: 0 }; // 3 pens
+  for (const uid of ['x', 'y']) { const p = C.makePet(olen, 'sludgepup', 30, 'rare', uid); p.bond = 5; olen.stable.push(p); }
+  // only Breeders breed
+  a.do({ t: 'stable.breed', a: 'x', b: 'y' });
+  assert.match(a.last('error').message, /Only Breeders/);
+  // post a breeding order to Bree: the fee is held, the pair is promised
+  a.do({ t: 'order.post', kind: 'breed', a: 'x', b: 'y', fee: 400, worker: 'bree' });
+  assert.equal(olen.gold, 600);
+  assert.ok(olen.stable.every(p => p.order));
+  a.do({ t: 'pet.release', uid: 'x' });
+  assert.match(a.last('error').message, /promised/);
+  b.do({ t: 'order.list' });
+  const ord = b.last('orders').orders[0];
+  assert.equal(ord.kind, 'breed');
+  b.do({ t: 'order.accept', id: ord.id });
+  assert.equal(bree.gold, 5000 + 400 - 20 * 60, 'Breeder gets the fee and pays the pen');
+  assert.ok(bree.eggs.length >= 1 && bree.eggs[0].for === 'Olen');
+  assert.ok(olen.stable.every(p => !p.order && p.breeds === 1), 'parents stay with the owner');
+  assert.ok(bree.job.xp > 0);
+  // the Breeder hatches it later; the baby goes to Olen
+  const t = world.now();
+  bree.eggs.forEach(e => { e.hatchAt = t - 1; });
+  b.do({ t: 'stable.hatch', eid: bree.eggs[0].eid });
+  assert.equal(olen.pets.length + olen.stable.length, 3);
+  assert.equal(olen.pets[0].level, 1);
+  // a hatching order for an egg Olen owns, then cancelled: egg and gold come back
+  olen.eggs = [{ eid: 'old', id: 'sludgepup', quality: 'common', hatchAt: 0 }];
+  a.do({ t: 'order.post', kind: 'hatch', eid: 'old', fee: 50 });
+  assert.equal(olen.eggs.length, 0); assert.equal(olen.gold, 550);
+  a.do({ t: 'order.list' });
+  const h = a.last('orders').orders.find(o => o.kind === 'hatch');
+  a.do({ t: 'order.cancel', id: h.id });
+  assert.equal(olen.eggs.length, 1); assert.equal(olen.gold, 600);
+  // posted to any Breeder this time; Bree takes it and hatches it for Olen
+  a.do({ t: 'order.post', kind: 'hatch', eid: 'old', fee: 50 });
+  b.do({ t: 'order.list' });
+  b.do({ t: 'order.accept', id: b.last('orders').orders.find(o => o.kind === 'hatch').id });
+  b.do({ t: 'stable.hatch', eid: 'old' });
+  assert.equal(olen.pets.length + olen.stable.length, 4);
+});
+
+test('Breeder XP from caring: fights won with a companion, its level-ups, feeding; no lure in the shop', () => {
+  const BR = require('../server/game/breeder');
+  assert.ok(!D.SHOP.includes('lure'), 'Bait Lure is out of the shop (Logan)');
+  const ch = C.createCharacter('Carer', 'elf'); levelTo(ch, 20);
+  ch.job = { id: 'breeder', level: 1, xp: 0 };
+  const pet = C.makePet(ch, 'sludgepup', 9, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  const before = ch.job.level * 1e6 + ch.job.xp;
+  C.petGainXp(ch, pet, C.petXpForLevel(pet.level)); // one companion level
+  assert.ok(ch.job.level * 1e6 + ch.job.xp > before, 'companion level-up pays');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  let guard = 0;
+  while (!b.over && guard++ < 60) Combat.act(ch, b, { type: 'attack' }, () => 0.3);
+  assert.ok(b.log.some(l => /Breeder XP for raising/.test(l)));
+  assert.equal(BR.BREEDER.xp.fightWin(30), 15);
+});
+
+// ---------- smithing (J5) ----------
+function smithSetup(level = 1) {
+  const SM = require('../server/game/smith');
+  const ch = C.createCharacter('Hammer', 'dwarf'); levelTo(ch, 10);
+  ch.job = { id: 'smithing', level, xp: 0 };
+  ch.pos = { map: 'reedhaven', x: 1, y: 1 };
+  return { SM, ch };
+}
+
+test('smithing: only Smiths forge, at a forge; forged gear says who made it and caps at Notable', () => {
+  const { SM, ch } = smithSetup(1);
+  const other = C.createCharacter('Nope', 'human'); other.pos = ch.pos;
+  assert.throws(() => SM.startForge(other, 'blade_t0', 0), /Only Smiths/);
+  assert.throws(() => SM.startForge(ch, 'blade_t0', 0), /missing/);
+  Object.assign(ch.inventory, { ore_t0: 8, hide: 2 });
+  const g = SM.startForge(ch, 'blade_t0', 0, () => 0.5);
+  assert.throws(() => SM.startForge(ch, 'blade_t1', 0), /level 10/);
+  const res = SM.finishForge(ch, g, true, C.removeItem, () => 0.999);
+  assert.match(res.item, /^g0_blade_(common|uncommon|rare|notable)~Hammer$/);
+  assert.equal(ch.inventory.ore_t0, 4);
+  const it = D.ITEMS[res.item];
+  assert.equal(it.maker, 'Hammer');
+  assert.match(it.desc, /Made by Hammer/);
+  assert.deepEqual(it.stats, D.ITEMS[it.baseId].stats);
+  // rarity never goes past Notable, even for a master on the mark
+  ch.job.level = 100;
+  for (let i = 0; i < 50; i++) { ch.inventory.ore_t0 = 4; ch.inventory.hide = 1; const r = SM.finishForge(ch, g, true, C.removeItem, Math.random); assert.ok(!/legendary|mythic/.test(r.item)); }
+  // forged gear equips and counts
+  C.addItem(ch, res.item, 1);
+  C.equip(ch, res.item);
+  assert.equal(ch.equipment.weapon, res.item);
+});
+
+test('smithing: tiered tools are needed for higher tier spots', () => {
+  const GA = require('../server/game/gather');
+  assert.equal(GA.GATHER.requireToolTier, true);
+  const { SM } = smithSetup();
+  assert.ok(SM.RECIPES.pickaxe_t3 && D.ITEMS.pickaxe_t3.tool === 'mining' && D.ITEMS.pickaxe_t3.tier === 3);
+});
+
+test('smithing: gem refining steps up a grade on the green zone, cracks into shards on a miss', () => {
+  const { SM, ch } = smithSetup(10);
+  ch.inventory.gem_t2 = 2;
+  assert.throws(() => SM.startRefine(ch, 'gem_t2', 0), /level 25/);
+  ch.job.level = 25;
+  const g = SM.startRefine(ch, 'gem_t2', 0, () => 0.5);
+  assert.ok(Math.abs((g.mark[1] - g.mark[0]) - 0.20) < 0.002, 'Cut zone is 20%');
+  const hit = SM.finishRefine(ch, g, true, C.addItem, C.removeItem);
+  assert.equal(hit.item, 'gem_t2_c'); assert.equal(ch.inventory.gem_t2_c, 1);
+  const g2 = SM.startRefine(ch, 'gem_t2_c', 0, () => 0.5);
+  assert.ok(Math.abs((g2.mark[1] - g2.mark[0]) - 0.12) < 0.002, 'Polished zone is 12%');
+  const miss = SM.finishRefine(ch, g2, false, C.addItem, C.removeItem, () => 0.1);
+  assert.equal(miss.shards, 3); assert.equal(ch.inventory.gem_t2_c, undefined);
+  ch.inventory.gemshard_t2 = 5;
+  SM.fuseShards(ch, 2, C.addItem, C.removeItem);
+  assert.equal(ch.inventory.gem_t2, 2); assert.equal(ch.inventory.gemshard_t2, undefined);
+});
+
+test('smithing: gem setting +1 to +10, cracks, shattering; a One of One only breaks', () => {
+  const { SM, ch } = smithSetup(50);
+  const base = 'g4_plate_rare';
+  C.addItem(ch, base, 1); ch.inventory.gem_t8_x = 1; ch.inventory.gem_t0 = 5; ch.gold = 10000;
+  // success: +1 with a Radiant Frost Diamond (Defense)
+  let r = SM.setGem(ch, base, 'gem_t8_x', D.ITEMS, C.addItem, C.removeItem, () => 0);
+  assert.ok(r.ok); assert.equal(r.item, 'g4_plate_rare~~8x');
+  const plus1 = D.ITEMS[r.item];
+  assert.equal(plus1.plus, 1); assert.match(plus1.name, /\+1$/);
+  const baseDef = D.ITEMS[base].stats.def;
+  assert.equal(plus1.stats.def, Math.round(baseDef * 1.06) + SM.gemBonus(8, 4, 4).def);
+  assert.equal(SM.setChance(0, 4), 1, 'Radiant adds 5 points');
+  // three fails: two cracks, then it shatters into fragments
+  r = SM.setGem(ch, r.item, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.equal(r.cracks, 1);
+  r = SM.setGem(ch, r.item, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.equal(r.cracks, 2); assert.match(D.ITEMS[r.item].desc, /2 cracks/);
+  r = SM.setGem(ch, r.item, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.ok(r.shattered); assert.equal(ch.inventory.fragment, 3);
+  assert.ok(!Object.keys(ch.inventory).some(id => id.startsWith('g4_plate')));
+  // a One of One breaks into a relic instead of vanishing
+  C.addItem(ch, 'oo_tuskbreaker~~~2', 1);
+  r = SM.setGem(ch, 'oo_tuskbreaker~~~2', 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.ok(r.broken); assert.equal(r.item, 'oo_tuskbreaker~~~B');
+  assert.equal(D.ITEMS[r.item].type, 'relic');
+  assert.ok(D.ITEMS[r.item].unique);
+  // junk ids don't resolve
+  assert.equal(D.ITEMS['g4_plate_rare~~9z'], undefined);
+  assert.equal(D.ITEMS['tonic~Hammer'], undefined);
+});
+
+test('smithing: world handlers forge, refine and set through the server', () => {
+  const { mk, world } = setup();
+  const a = mk('smith');
+  a.do({ t: 'char.create', name: 'Anvil', race: 'dwarf' });
+  const ch = world.online.get(a.id).ch;
+  ch.job = { id: 'smithing', level: 50, xp: 0 };
+  Object.assign(ch.inventory, { ore_t0: 4, hide: 1, gem_t0: 1 });
+  a.do({ t: 'forge.start', recipe: 'blade_t0' });
+  assert.ok(a.last('forge'));
+  a.do({ t: 'forge.finish', tap: null });
+  // too soon: the server refuses
+  assert.match(a.last('error').message, /Not done/);
+});
+
+test('job trainers: XP stops at every 10 levels until you pay the trainer', () => {
+  const ch = C.createCharacter('Trainee', 'human'); levelTo(ch, 5);
+  C.chooseJob(ch, 'mining');
+  C.gainJobXp(ch, 1e7);
+  assert.equal(ch.job.level, 10, 'stops at 10');
+  assert.equal(ch.job.xp, Jobs.jobXpForLevel(10), 'bar is full');
+  assert.equal(C.selfView(ch).job.needsTraining, true);
+  assert.equal(C.selfView(ch).job.trainFee, 2000);
+  ch.gold = 100;
+  assert.throws(() => Jobs.train(ch), /2000 gold/);
+  ch.gold = 5000;
+  const { fee } = Jobs.train(ch);
+  assert.equal(fee, 2000); assert.equal(ch.gold, 3000);
+  assert.equal(ch.job.level, 11, 'the full bar spends right away');
+  C.gainJobXp(ch, 1e9);
+  assert.equal(ch.job.level, 20);
+  assert.equal(Jobs.trainFee(ch.job), 4500);
+  ch.job.trained = 8; ch.job.level = 90;
+  assert.equal(Jobs.trainFee(ch.job), 50000, '50,000 to go past 90');
+  // old saves keep the levels they already have
+  assert.equal(Jobs.trainCap({ id: 'mining', level: 52, xp: 0 }), 60);
+});
+
+// ---------- advanced crafting (J6) ----------
+test('J6: hidden recipes need their scroll; scrolls drop from elites and bosses; only the right job learns', () => {
+  const SC = require('../server/game/scrolls'), BR = require('../server/game/brew');
+  assert.deepEqual(SC.HIDDEN.map(h => h.id).sort(), ['elixir_hoard', 'elixir_insight', 'gemlens', 'polish']);
+  const ch = C.createCharacter('Seer', 'fae'); levelTo(ch, 10);
+  ch.job = { id: 'brewing', level: 60, xp: 0, trained: 9 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 1000;
+  Object.assign(ch.inventory, { fish_t4: 1, sporedust: 2, wildessence: 1 });
+  assert.throws(() => BR.start(ch, 'elixir_insight', 0), /haven't learned/);
+  // drops: never from normal monsters, sometimes from elites and bosses
+  assert.equal(SC.roll('normal', 50, () => 0), null);
+  assert.equal(SC.roll('elite', 50, () => 0.5), null);
+  assert.ok(SC.roll('boss', 50, () => 0.01));
+  assert.equal(SC.roll('elite', 1, () => 0), 'scroll_polish', 'low monsters drop the lowest hidden recipe');
+  // a Smith can't learn a Brewer scroll
+  const smith = C.createCharacter('Hammy', 'dwarf'); smith.job = { id: 'smithing', level: 50, xp: 0 }; smith.inventory.scroll_elixir_insight = 1;
+  assert.throws(() => SC.learn(smith, 'scroll_elixir_insight'), /Only a Brewer/);
+  ch.inventory.scroll_elixir_insight = 1;
+  SC.learn(ch, 'scroll_elixir_insight');
+  assert.deepEqual(ch.recipes, ['elixir_insight']);
+  assert.ok(BR.start(ch, 'elixir_insight', 0, () => 0.5));
+  // Elixir of Insight raises fight XP
+  assert.deepEqual(D.ITEMS.elixir_insight.elixir, { xpMult: 0.15 });
+});
+
+test('J6: gold sinks: high-tier station fees and gem setting fees', () => {
+  const SM = require('../server/game/smith'), BR = require('../server/game/brew');
+  assert.equal(SM.stationFee(SM.RECIPES.blade_t4), 0, 'no fee below tier 6');
+  assert.ok(SM.stationFee(SM.RECIPES.blade_t5) > 0);
+  const ch = C.createCharacter('Feeder', 'dwarf'); levelTo(ch, 60);
+  ch.job = { id: 'smithing', level: 60, xp: 0 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 0;
+  Object.assign(ch.inventory, { ore_t5: 4, scarabshell: 1 });
+  assert.throws(() => SM.startForge(ch, 'blade_t5', 0), /forge fee/);
+  ch.gold = 1000;
+  const g = SM.startForge(ch, 'blade_t5', 0, () => 0.5);
+  const r = SM.finishForge(ch, g, false, C.removeItem, () => 0.5);
+  assert.equal(ch.gold, 1000 - r.fee);
+  assert.equal(SM.SMITH.setFee(1, 0), 125); assert.equal(SM.SMITH.setFee(10, 9), 35000);
+  const brewR = BR.RECIPES.elixir_fortune;
+  assert.ok(BR.recipeList().find(x => x.id === 'elixir_fortune').fee > 0 && brewR.level >= 50);
+});
+
+test('J6: crafted rarity table; relic catalysts for Experts; Grandmasters never make Common', () => {
+  const SM = require('../server/game/smith');
+  const ch = C.createCharacter('Cat', 'dwarf'); levelTo(ch, 60);
+  ch.job = { id: 'smithing', level: 74, xp: 0 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 5000;
+  Object.assign(ch.inventory, { ore_t0: 40, hide: 10, bogpearl: 2 });
+  assert.throws(() => SM.startForge(ch, 'blade_t0', 0, () => 0.5, 'bogpearl'), /level 75/);
+  ch.job.level = 75;
+  assert.throws(() => SM.startForge(ch, 'blade_t0', 0, () => 0.5, 'fang'), /relic/);
+  const g = SM.startForge(ch, 'blade_t0', 0, () => 0.5, 'bogpearl');
+  // roll 0.70 lands in Rare on the catalyst table (25 / 40 / 25 / 10) but Uncommon on the skilled one
+  const r = SM.finishForge(ch, g, false, C.removeItem, () => 0.70);
+  assert.match(r.item, /_rare~/); assert.equal(ch.inventory.bogpearl, 1);
+  ch.job.level = 100;
+  const g2 = SM.startForge(ch, 'blade_t0', 0, () => 0.5);
+  const r2 = SM.finishForge(ch, g2, false, C.removeItem, () => 0.0);
+  assert.match(r2.item, /_uncommon~/, 'Grandmasters never make Common');
+});
+
+test("J6: Smith's Polish mends a crack; a Gem Lens adds 10 points", () => {
+  const SM = require('../server/game/smith');
+  const ch = C.createCharacter('Mendy', 'dwarf');
+  ch.job = { id: 'smithing', level: 60, xp: 0 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 10000;
+  C.addItem(ch, 'g1_ring_rare~~~2', 1); ch.inventory.smithpolish = 1;
+  const next = SM.mendCrack(ch, 'g1_ring_rare~~~2', D.ITEMS, C.addItem, C.removeItem);
+  assert.equal(next, 'g1_ring_rare~~~1'); assert.equal(D.ITEMS[next].cracks, 1);
+  ch.inventory.gemlens = 1; ch.inventory.gem_t0 = 1;
+  const r = SM.setGem(ch, next, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.5, { lens: true });
+  assert.ok(Math.abs(r.chance - 1) < 1e-9, '95% + 10 points, capped at 100%');
+  assert.equal(ch.inventory.gemlens, undefined);
+});
+
+test('J6 over the network: read a scroll from the bag, train with the job trainer, discovered recipes in content', () => {
+  const { mk, world, store } = setup();
+  const a = mk('reader');
+  a.do({ t: 'char.create', name: 'Quill', race: 'fae' });
+  const ch = world.online.get(a.id).ch;
+  levelTo(ch, 5); C.chooseJob(ch, 'brewing'); ch.gold = 2400;
+  ch.inventory.scroll_elixir_hoard = 1;
+  a.do({ t: 'inv.use', item: 'scroll_elixir_hoard' });
+  assert.deepEqual(ch.recipes, ['elixir_hoard']);
+  assert.equal(ch.inventory.scroll_elixir_hoard, undefined);
+  C.gainJobXp(ch, 1e7);
+  a.do({ t: 'job.train' });
+  assert.equal(ch.gold, 400);
+  assert.ok(ch.job.level > 10);
+  assert.deepEqual(world.staticContent().discovered, []);
+  store.q.discover.run('elixir_hoard', 'Quill', 1);
+  assert.deepEqual(world.staticContent().discovered, ['elixir_hoard']);
+});
+
+test('J7 trading post: NPC pays 30%, paid listing time, bids held, accept/deny, expiry to the box', () => {
+  const { mk, world } = setup();
+  assert.equal(D.SELL_RATE, 0.3);
+  assert.equal(D.listingFee(100, '12h'), 5); assert.equal(D.listingFee(10000, '7d'), 700); assert.equal(D.listingFee(1000, '3d'), 40);
+  const a = mk('seller'), b = mk('bidder'), c = mk('other');
+  a.do({ t: 'char.create', name: 'Sela', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bido', race: 'human' });
+  c.do({ t: 'char.create', name: 'Cora', race: 'human' });
+  const sela = world.online.get(a.id).ch, bido = world.online.get(b.id).ch, cora = world.online.get(c.id).ch;
+  sela.gold = 1000; bido.gold = 1000; cora.gold = 1000;
+  sela.inventory.ore_t1 = 20;
+  a.do({ t: 'market.list', item: 'ore_t1', qty: 10, price: 500, duration: '3d' });
+  assert.equal(sela.gold, 1000 - 25, '3 days: 4% of 500 = 20, floor 25');
+  let l = a.last('market').listings[0];
+  assert.ok(l.left > 71 * 3600e3);
+  // bids hold gold; a bid at the asking price is refused (buy it instead)
+  b.do({ t: 'market.bid', id: l.id, amount: 500 });
+  assert.match(b.last('error').message, /just buy it/);
+  b.do({ t: 'market.bid', id: l.id, amount: 300 });
+  c.do({ t: 'market.bid', id: l.id, amount: 350 });
+  assert.equal(bido.gold, 700); assert.equal(cora.gold, 650);
+  b.do({ t: 'market.bid', id: l.id, amount: 400 }); // raise: only the difference is held
+  assert.equal(bido.gold, 600);
+  a.do({ t: 'market.browse' });
+  l = a.last('market').listings[0];
+  assert.equal(l.topBid, 400); assert.equal(l.bids.length, 2);
+  // seller says no to Cora: her gold is back
+  a.do({ t: 'market.bidDeny', id: l.bids.find(x => x.bidder === 'Cora').id });
+  assert.equal(cora.gold, 1000);
+  c.do({ t: 'market.bid', id: l.id, amount: 380 });
+  // seller takes Bido's bid: 5% tax, Cora refunded, item waits in Bido's box
+  a.do({ t: 'market.bidAccept', id: l.bids.find(x => x.bidder === 'Bido').id });
+  assert.equal(sela.gold, 975 + 400 - 20);
+  assert.equal(cora.gold, 1000);
+  assert.equal(bido.gold, 600);
+  b.do({ t: 'market.browse' });
+  const box = b.last('market').box;
+  assert.equal(box.length, 1); assert.equal(box[0].item, 'ore_t1'); assert.equal(box[0].qty, 10);
+  b.do({ t: 'box.claim', id: 'all' });
+  assert.equal(bido.inventory.ore_t1, 10);
+  // buy now refunds open bids and taxes the seller
+  a.do({ t: 'market.list', item: 'ore_t1', qty: 5, price: 200, duration: '12h' });
+  l = a.last('market').listings[0];
+  c.do({ t: 'market.bid', id: l.id, amount: 100 });
+  b.do({ t: 'market.buy', id: l.id });
+  assert.equal(cora.gold, 1000, 'outbid by a buyout: refunded');
+  assert.equal(bido.gold, 400);
+  // a listing that runs out goes back to the seller's box and refunds bids
+  a.do({ t: 'market.list', item: 'ore_t1', qty: 5, price: 200, duration: '12h' });
+  l = a.last('market').listings[0];
+  c.do({ t: 'market.bid', id: l.id, amount: 150 });
+  const t0 = world.now(); world.now = () => t0 + 13 * 3600e3;
+  a.do({ t: 'market.browse' });
+  assert.equal(a.last('market').listings.length, 0);
+  assert.equal(cora.gold, 1000);
+  assert.equal(a.last('market').box[0].item, 'ore_t1');
+  a.do({ t: 'box.claim', id: a.last('market').box[0].id });
+  assert.equal(sela.inventory.ore_t1, 5);
+  // NPC sale pays 30%
+  const g = sela.gold; a.do({ t: 'shop.sell', item: 'ore_t1', qty: 5 });
+  assert.equal(sela.gold, g + Math.max(1, Math.floor(D.ITEMS.ore_t1.price * 0.3)) * 5);
+});
+
+test('J7 crafting orders: hire a Smith to forge or set a gem, a Brewer to brew; results go to the box', () => {
+  const { mk, world } = setup();
+  const a = mk('cust'), s = mk('smith'), w = mk('brewer');
+  a.do({ t: 'char.create', name: 'Cust', race: 'human' });
+  s.do({ t: 'char.create', name: 'Anvil', race: 'dwarf' });
+  w.do({ t: 'char.create', name: 'Brewa', race: 'elf' });
+  const cust = world.online.get(a.id).ch, anvil = world.online.get(s.id).ch, brewa = world.online.get(w.id).ch;
+  anvil.job = { id: 'smithing', level: 60, xp: 0, trained: 9 }; brewa.job = { id: 'brewing', level: 30, xp: 0, trained: 9 };
+  cust.gold = 2000; anvil.gold = 1000;
+  // missing materials: refused
+  a.do({ t: 'order.post', kind: 'craft', recipe: 'blade_t0', fee: 50 });
+  assert.match(a.last('error').message, /materials/);
+  Object.assign(cust.inventory, { ore_t0: 4, hide: 1 });
+  a.do({ t: 'order.post', kind: 'craft', recipe: 'blade_t0', fee: 50, worker: 'Brewa' });
+  assert.match(a.last('error').message, /not a Smith/);
+  a.do({ t: 'order.post', kind: 'craft', recipe: 'blade_t0', fee: 50 });
+  assert.equal(cust.gold, 1950); assert.ok(!cust.inventory.ore_t0);
+  // a Brewer can't see or take it
+  w.do({ t: 'order.list' });
+  assert.equal(w.last('orders').orders.length, 0);
+  s.do({ t: 'order.list' });
+  const ord = s.last('orders').orders[0];
+  assert.match(ord.info, /Forge/);
+  s.do({ t: 'order.accept', id: ord.id });
+  assert.equal(anvil.gold, 1050);
+  assert.ok(anvil.job.xp > 0);
+  assert.ok(!anvil.inventory.ore_t0, 'the smith used the held materials, not their own');
+  a.do({ t: 'market.browse' });
+  const made = a.last('market').box[0];
+  assert.match(made.item, /^g0_blade_\w+~Anvil$/);
+  // gem setting order
+  a.do({ t: 'box.claim', id: made.id });
+  cust.inventory.gem_t0 = 1;
+  a.do({ t: 'order.post', kind: 'gemset', item: made.item, gem: 'gem_t0', fee: 30, worker: 'Anvil' });
+  assert.ok(!cust.inventory[made.item] && !cust.inventory.gem_t0);
+  s.do({ t: 'order.list' });
+  s.do({ t: 'order.accept', id: s.last('orders').orders[0].id });
+  a.do({ t: 'market.browse' });
+  assert.match(a.last('market').box[0].item, /^g0_blade_\w+~Anvil~/, 'the gemmed (or cracked) gear comes back');
+  // a cancelled craft order hands everything back
+  Object.assign(cust.inventory, { herb: 10 });
+  const brewRecipe = Object.entries(require('../server/game/brew').RECIPES).find(([, r]) => !r.hidden && r.level <= 30);
+  for (const [id, n] of Object.entries(brewRecipe[1].needs)) cust.inventory[id] = n;
+  a.do({ t: 'order.post', kind: 'craft', recipe: brewRecipe[0], fee: 20 });
+  a.do({ t: 'order.list' });
+  const bo = a.last('orders').orders.find(o => o.kind === 'craft');
+  assert.match(bo.info, /Brew/);
+  const before = cust.gold;
+  a.do({ t: 'order.cancel', id: bo.id });
+  assert.equal(cust.gold, before + 20);
+  a.do({ t: 'market.browse' });
+  assert.ok(a.last('market').box.some(x => x.item === Object.keys(brewRecipe[1].needs)[0]));
+});
+
+test('J8 Masterwork: Legendary/Mythic/One of One forging, weekly tries, scroll kept on a fail', () => {
+  const MW = require('../server/game/masterwork');
+  const ch = C.createCharacter('Grand', 'dwarf'); ch.pos = { map: 'reedhaven', x: 1, y: 1 };
+  ch.job = { id: 'smithing', level: 70, xp: 0, trained: 9 };
+  const kit = () => Object.assign(ch.inventory, { scroll_mwl_blade: 1, fragment: 40, emberking_trophy: 1, bogpearl: 1, tidepearl: 1, gem_t2_f: 1 });
+  kit(); ch.gold = 60000;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 0), /level 75/);
+  ch.job.level = 75;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', null, 0), /trophy/);
+  ch.inventory.gem_t2_f = 0;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 0), /Flawless/);
+  ch.inventory.gem_t2_f = 1;
+  const pl = MW.plan(ch, 'scroll_mwl_blade', 'emberking', 0);
+  assert.equal(pl.makes, 'g9_blade_legendary', 'the trophy sets the tier');
+  // a fail spends everything but the scroll
+  const fail = MW.attempt(ch, 'scroll_mwl_blade', 'emberking', 0, C.removeItem, () => 0.99);
+  assert.equal(fail.ok, false); assert.equal(fail.near, 'far');
+  assert.equal(ch.inventory.scroll_mwl_blade, 1); assert.ok(!ch.inventory.fragment); assert.equal(ch.gold, 35000);
+  kit(); ch.inventory.scroll_mwl_blade = 1;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 3 * 86400e3), /next Legendary try is in 4 days/);
+  const ok = MW.attempt(ch, 'scroll_mwl_blade', 'emberking', 8 * 86400e3, C.removeItem, () => 0.1);
+  assert.equal(ok.item, 'g9_blade_legendary~Grand');
+  assert.ok(!ch.inventory.scroll_mwl_blade, 'scroll used up on success');
+  assert.equal(D.ITEMS[ok.item].rarity, 'legendary');
+  // Mythic needs Smith 100, 100 Mythic Fragments, 3 trophies, 5 relics
+  ch.job.level = 100; ch.gold = 200000;
+  Object.assign(ch.inventory, { scroll_mwm_ring: 1, fragment_m: 100, mudjaw_trophy: 3, bogpearl: 5, gem_t0_x: 1 });
+  const m = MW.attempt(ch, 'scroll_mwm_ring', 'mudjaw', 0, C.removeItem, () => 0.05);
+  assert.equal(m.item, 'g0_ring_mythic~Grand');
+  // One of One: only while nobody owns it
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 300000;
+  assert.throws(() => MW.plan(ch, 'scroll_oo_tuskbreaker', null, 0, null, () => false), /already owns/);
+  const oo = MW.attempt(ch, 'scroll_oo_tuskbreaker', null, 0, C.removeItem, () => 0.01, null, () => true);
+  assert.equal(oo.ok, true); assert.equal(oo.item, 'oo_tuskbreaker'); assert.ok(oo.oneOfOne);
+});
+
+test('J8: salvage, boss drops, restoring a broken One of One (also by order)', () => {
+  const MW = require('../server/game/masterwork');
+  const B = require('../server/game/bestiary');
+  // bosses drop their shards and fragments; elites drop Legendary Fragments sometimes
+  const bossDrops = B.dropsFor(B.ZONE_DEFS[Object.keys(B.ZONE_DEFS).find(z => B.ZONE_DEFS[z].boss === 'mudjaw')], 'boss').map(d => d[0]);
+  assert.ok(bossDrops.includes('mudjaw_shard') && bossDrops.includes('fragment') && bossDrops.includes('fragment_m'));
+  assert.ok(MW.rollScrolls('mudjaw', () => 0.001).includes('scroll_oo_tuskbreaker'));
+  const ch = C.createCharacter('Grand', 'dwarf'); ch.pos = { map: 'reedhaven', x: 1, y: 1 };
+  ch.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
+  C.addItem(ch, 'g3_bow_notable', 1);
+  assert.deepEqual(MW.salvage(ch, 'g3_bow_notable', D.ITEMS, C.addItem, C.removeItem), { item: 'fragment', qty: 3 });
+  C.addItem(ch, 'g3_bow_rare', 1);
+  assert.throws(() => MW.salvage(ch, 'g3_bow_rare', D.ITEMS, C.addItem, C.removeItem), /Notable/);
+  // restore, through a world order from a non-Smith owner
+  const { mk, world } = setup();
+  const a = mk('owner'), s = mk('grand');
+  a.do({ t: 'char.create', name: 'Ownr', race: 'human' });
+  s.do({ t: 'char.create', name: 'Grand', race: 'dwarf' });
+  const ownr = world.online.get(a.id).ch, grand = world.online.get(s.id).ch;
+  grand.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
+  const broken = 'oo_tuskbreaker~~~B';
+  assert.ok(D.ITEMS[broken].broken);
+  Object.assign(ownr.inventory, { [broken]: 1, mudjaw_shard: 10, mudjaw_trophy: 1 }); ownr.gold = 151000;
+  a.do({ t: 'order.post', kind: 'restore', item: broken, fee: 500 });
+  assert.equal(ownr.gold, 500);
+  s.do({ t: 'order.list' });
+  const goldBefore = grand.gold;
+  s.do({ t: 'order.accept', id: s.last('orders').orders[0].id });
+  assert.equal(grand.gold, goldBefore + 500, 'the Smith gets the fee; the owner paid the restoring');
+  a.do({ t: 'market.browse' });
+  assert.equal(a.last('market').box[0].item, 'oo_tuskbreaker');
+});
+
+test('J8 world: Masterwork forge handler announces and awards a One of One once', () => {
+  const { mk, world } = setup();
+  const s = mk('grand');
+  s.do({ t: 'char.create', name: 'Grand', race: 'dwarf' });
+  const ch = world.online.get(s.id).ch;
+  ch.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
+  world.rng = () => 0.01;
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 300000;
+  s.do({ t: 'masterwork.forge', scroll: 'scroll_oo_tuskbreaker' });
+  const done = s.last('masterwork.done');
+  assert.ok(done && done.ok, JSON.stringify(s.last('error')));
+  assert.equal(ch.inventory.oo_tuskbreaker, 1);
+  // nobody can forge a second copy
+  ch.masterwork = {};
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 300000;
+  s.do({ t: 'masterwork.forge', scroll: 'scroll_oo_tuskbreaker' });
+  assert.match(s.last('error').message, /already owns/);
+  // Legendary goes to the bag with the maker's name
+  Object.assign(ch.inventory, { scroll_mwl_plate: 1, fragment: 40, mudjaw_trophy: 1, bogpearl: 2, gem_t0_f: 1 });
+  s.do({ t: 'masterwork.forge', scroll: 'scroll_mwl_plate', boss: 'mudjaw' });
+  assert.equal(s.last('masterwork.done').item, 'g0_plate_legendary~Grand');
+});
+
+test('supply orders: gold held up front, partial fills pay the filler, items go to the box', () => {
+  const { mk, world } = setup();
+  const s = mk('smith'), m = mk('miner');
+  s.do({ t: 'char.create', name: 'Anvil', race: 'dwarf' });
+  m.do({ t: 'char.create', name: 'Digby', race: 'orc' });
+  const anvil = world.online.get(s.id).ch, digby = world.online.get(m.id).ch;
+  anvil.gold = 1000; digby.gold = 0; digby.inventory.ore_t2 = 30;
+  s.do({ t: 'supply.post', item: 'hide', qty: 5, price: 2 });
+  assert.match(s.last('error').message, /ore, gems and fish/);
+  s.do({ t: 'supply.post', item: 'ore_t2', qty: 50, price: 12 });
+  assert.equal(anvil.gold, 400);
+  const o = m.last('market') ? null : null; m.do({ t: 'market.browse' });
+  const so = m.last('market').supply[0];
+  assert.equal(so.left, 50);
+  m.do({ t: 'supply.fill', id: so.id, qty: 20 });
+  assert.equal(digby.gold, 240 - 12, '5% tax');
+  assert.equal(digby.inventory.ore_t2, 10);
+  s.do({ t: 'market.browse' });
+  assert.equal(s.last('market').box[0].qty, 20);
+  assert.equal(s.last('market').supply[0].left, 30);
+  s.do({ t: 'supply.cancel', id: so.id });
+  assert.equal(anvil.gold, 400 + 30 * 12);
+});
+
+test('shops: each shop has its own stock, and you buy only where you stand', () => {
+  const { mk, world } = setup();
+  const a = mk('buyer');
+  a.do({ t: 'char.create', name: 'Buyer', race: 'human' });
+  const ch = world.online.get(a.id).ch; ch.gold = 1000;
+  assert.ok(D.SHOPS.weapons.items.includes('g1_blade_common'));
+  for (const s of Object.values(D.SHOPS)) for (const id of s.items) {
+    assert.ok(D.ITEMS[id], id);
+    assert.ok(!/^(ore|gem|fish)_t/.test(id), 'ore, gems and fish only come from players');
+    assert.ok(!D.ITEMS[id].rarity || ['common', 'rare'].includes(D.ITEMS[id].rarity) || !D.ITEMS[id].stats, id);
+  }
+  a.do({ t: 'shop.buy', item: 'tonic', qty: 1 });
+  assert.equal(ch.inventory.tonic, 4, 'the trader works from the town quick menu');
+  a.do({ t: 'shop.buy', item: 'g1_blade_common', qty: 1, shop: 'weapons' });
+  assert.match(a.last('error').message, /Walk into that shop/);
+  world.online.get(a.id).atShop = { id: 'weapons', map: ch.pos.map };
+  a.do({ t: 'shop.buy', item: 'g1_blade_common', qty: 1, shop: 'weapons' });
+  assert.equal(ch.inventory.g1_blade_common, 1);
+  a.do({ t: 'shop.buy', item: 'tonic', qty: 1, shop: 'weapons' });
+  assert.match(a.last('error').message, /doesn't sell that/);
 });

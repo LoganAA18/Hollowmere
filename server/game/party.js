@@ -79,6 +79,7 @@ const methods = {
   joinBattle(crew, b) {
     for (const o of crew) {
       o.battle = b;
+      o.fightGold = o.ch.gold; // for clan bonuses when the fight ends
       if (o !== crew[0]) { o.send({ t: 'toast', message: `${crew[0].ch.name} started a fight. You join in!` }); }
     }
     if (b.group) { this.groupBattles.add(b); b.turnSeen = b.turnNo; b.turnAt = this.now(); }
@@ -108,6 +109,7 @@ const methods = {
   afterFight(p, b) {
     if (!b.over || p.fightSettled === b) return;
     p.fightSettled = b;
+    this.fightOver(p, b, p.fightGold != null ? p.fightGold : p.ch.gold);
     if (b.result === 'defeat' && !Combat.leftFight(p.ch, b) && p.ch.pos) {
       this.toSpawn(p, p.ch.pos.map);
       p.send({ t: 'map.pos', x: p.ch.pos.x, y: p.ch.pos.y });

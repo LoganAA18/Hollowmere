@@ -91,6 +91,7 @@ function newBattle(zoneId, allies, foes, group) {
     group: !!group, maxFoes: group ? GROUP.maxFoes : MAX_FOES,
     allies, foes,
     tameBonus: {},       // per foe key
+    morsel: {},          // best tame morsel tossed, per foe key (they don't stack)
     defeated: [],        // rewards of foes beaten
     over: false, result: null,
     log: [foes.length === 1
@@ -116,6 +117,7 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
   if (units) foes = units; // already-built foes (balance simulator)
   else foes = rollFoes(ch, zoneId, rng, forced).map((m, i) => foeUnit({ ...m, zone: zoneId }, 'f' + i));
   if (ch.hp <= 0) throw new C.GameError('You are too hurt to fight. Rest in town first.');
+  if (!units) require('./brew').tickElixir(ch); // an elixir lasts a number of fights
   nameFoes(foes);
   const b = newBattle(zoneId, allyUnits(ch, true), foes, false);
   advance(ch, b, rng);
@@ -146,6 +148,7 @@ function startGroupBattle(chars, zoneId, rng = Math.random, { foes: forced, unit
     foes = list.map((m, i) => foeUnit({ ...m, zone: zoneId }, 'f' + i));
   }
   scaleForParty(foes, chars.length);
+  if (!units) for (const c of chars) require('./brew').tickElixir(c); // an elixir lasts a number of fights
   nameFoes(foes);
   const b = newBattle(zoneId, chars.flatMap(c => allyUnits(c, false)), foes, true);
   b.log.push(`${chars.map(c => c.name).join(', ')} fight side by side!`);
@@ -768,6 +771,7 @@ function act(ch, b, action, rng = Math.random) {
       const it = ITEMS[action.item];
       if (!it || it.type !== 'consumable') throw new C.GameError("You can't use that here.");
       if (it.treat) throw new C.GameError('Feed treats to your companion outside a fight.');
+      if (it.elixir) throw new C.GameError('Drink elixirs before a fight, from your bag.');
       const ally = allyTarget(ch, b, self, action.ally);
       if (it.revive) {
         if (!ally) throw new C.GameError(b.group ? 'Pick a fallen friend to use it on.' : 'That only helps a fallen friend in a party fight.');
@@ -789,6 +793,7 @@ function act(ch, b, action, rng = Math.random) {
       const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`${Me} ${v('drink', 'drinks')} a ${it.name} and ${v('recover', 'recovers')} ${ch.hp - before} HP.`); }
       if (it.mana) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + it.mana); b.log.push(`${Me} ${v('drink', 'drinks')} a ${it.name} and ${v('recover', 'recovers')} ${ch.mp - before} MP.`); }
+      if (it.morsel) { const t = pick(); b.morsel = b.morsel || {}; b.morsel[t.key] = Math.max(b.morsel[t.key] || 0, it.morsel); b.log.push(`${Me} ${v('toss', 'tosses')} a ${it.name}. The ${t.name} gobbles it up. It ${tameHint(ch, b, t)}`); }
       if (it.tame) { const t = pick(); b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + it.tame; b.log.push(`${Me} ${v('toss', 'tosses')} a ${it.name}. The ${t.name} sniffs at it. It ${tameHint(ch, b, t)}`); }
       break;
     }
@@ -1047,7 +1052,7 @@ function tameChance(ch, b, t) {
   if (t.rank === 'elite') p *= T.eliteMult;
   p -= Math.max(0, (t.level || 0) - ch.level) * T.levelGapPenalty;
   if (t.effects.some(e => T.disabledEffects.includes(e.id))) p += T.disabledBonus;
-  p += (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
+  p += (b.tameBonus[t.key] || 0) + ((b.morsel && b.morsel[t.key]) || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
   return Math.max(0, Math.min(T.cap, p));
 }
 
@@ -1113,10 +1118,14 @@ function award(ch, b, rewards, rng, share, say, totals, xpShare = share) {
         const id = k === 0 ? G.roll(r.gear.level, r.gear.rank, ch.cls, dropMult, rng) : (rng() < 0.35 ? G.roll(r.gear.level, 'boss', ch.cls, dropMult, rng) : null);
         if (id && C.addItem(ch, id, 1)) loot.push(id);
       }
+      const scroll = require('./scrolls').roll(r.gear.rank, r.gear.level, rng);
+      if (scroll && C.addItem(ch, scroll, 1)) loot.push(scroll);
+      if (r.gear.boss) for (const mw of require('./masterwork').rollScrolls(r.gear.boss, rng)) if (C.addItem(ch, mw, 1)) loot.push(mw);
     }
   });
-  gold = Math.round(gold * share);
-  xp = Math.round(xp * xpShare * (kit(ch).passive.xpMult || 1));
+  const ex = require('./brew').elixirMods(ch, ITEMS) || {};
+  gold = Math.round(gold * share * (1 + (ex.goldMult || 0)));
+  xp = Math.round(xp * xpShare * (kit(ch).passive.xpMult || 1) * (1 + (ex.xpMult || 0)));
   ch.gold += gold;
   ch.wins += rewards.length;
   const lootText = loot.map(id => ITEMS[id].rarity && ITEMS[id].stats ? `${ITEMS[id].name} (${G.RARITY[ITEMS[id].rarity].name})` : ITEMS[id].name).join(', ');
@@ -1130,6 +1139,13 @@ function award(ch, b, rewards, rng, share, say, totals, xpShare = share) {
     for (const line of C.petGainXp(ch, pet, Math.round(xp * D.TAME.petXpShare))) say(line);
     const tough = b.defeated.some(f => f.rank === 'elite' || f.boss);
     for (const line of C.addBond(ch, pet, tough ? D.TAME.bond.toughWin : D.TAME.bond.win)) say(line);
+    // Breeders earn job XP for raising companions in the field
+    const BR = require('./breeder');
+    if (BR.isBreeder(ch)) {
+      const care = BR.BREEDER.xp.fightWin(pet.level || 1) * (tough ? BR.BREEDER.xp.toughMult : 1);
+      say(`+${care} Breeder XP for raising ${pet.nickname}.`);
+      for (const line of C.gainJobXp(ch, care)) say(line);
+    }
   }
   return { gold, xp, loot, lootText };
 }
@@ -1156,7 +1172,8 @@ function groupWin(ch, b, rng) {
   for (const u of team) {
     const c = own(ch, u);
     const notes = (b.notes[c.name] = b.notes[c.name] || []);
-    const r = award(c, b, rewards, rng, share, line => notes.push(line), totals, pool * c.level / levels);
+    u.xpShare = pool * c.level / levels; // clan bonuses scale with it
+    const r = award(c, b, rewards, rng, share, line => notes.push(line), totals, u.xpShare);
     b.log.push(`${c.name}: +${r.xp} XP, +${r.gold} gold${r.loot.length ? `, found ${r.lootText}` : ''}.`);
     u.loot = r.loot;
   }
