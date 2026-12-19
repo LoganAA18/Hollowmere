@@ -949,20 +949,20 @@ test('stable step 4: starts with 2 spaces, extra spaces cost more and more gold'
   assert.equal(C.nextStableCost(ch), null);
 });
 
-test('stable step 4: store and take companions; tames overflow into the stable', () => {
+test('stable step 4: you carry one companion; take swaps; tames overflow into the stable', () => {
   const ch = C.createCharacter('Barn', 'human');
   ch.level = 10;
-  for (let i = 0; i < 6; i++) ch.pets.push(C.makePet(ch, 'sludgepup', 5, 'common', 'p' + i));
-  ch.activePet = 'p0';
-  C.stablePet(ch, 'p0');
-  assert.equal(ch.pets.length, 5); assert.equal(ch.stable.length, 1);
-  assert.equal(ch.activePet, 'p1');
-  C.unstablePet(ch, 'p0'); assert.equal(ch.pets.length, 6);
+  ch.pets.push(C.makePet(ch, 'sludgepup', 5, 'common', 'a')); ch.activePet = 'a';
+  ch.stable.push(C.makePet(ch, 'reedskulk', 5, 'common', 'b'));
+  C.unstablePet(ch, 'b');
+  assert.deepEqual(ch.pets.map(p => p.uid), ['b']);
+  assert.deepEqual(ch.stable.map(p => p.uid), ['a']);
+  assert.equal(ch.activePet, 'b');
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
   b.foes[0].hp = 1;
   Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => 0.01);
-  assert.equal(ch.stable.length, 1, 'went to the stable');
-  ch.stable.push(C.makePet(ch, 'sludgepup', 5, 'common', 'x'));
+  assert.equal(ch.pets.length, 1);
+  assert.equal(ch.stable.length, 2, 'went to the stable');
   const b2 = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
   b2.foes[0].hp = 1;
   assert.throws(() => Combat.act(ch, b2, { type: 'tame', target: 'f0' }, () => 0.01), /stable are full/);

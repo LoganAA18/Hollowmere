@@ -483,7 +483,7 @@
         h('div', { class: 'stat' }, h('b', null, pct(s.crit)), h('span', null, 'Critical'))),
       h('div', { class: 'section-title' }, 'Equipped'),
       h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
-      h('div', { class: 'section-title' }, `Companions (${m.pets.length}/6)`),
+      h('div', { class: 'section-title' }, 'Companion with you'),
       m.pets.length ? h('div', { class: 'list' }, m.pets.map(p => h('div', { class: 'item' },
         h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `Lv ${p.level} ${p.quality ? p.quality[0].toUpperCase() + p.quality.slice(1) + ' ' : ''}${S.content.monsters[p.id].name} · ${p.hp}/${p.maxHp} HP${m.activePet === p.uid ? ' · with you' : ''}`)),
         h('div', { class: 'actions' },
@@ -494,7 +494,7 @@
       (m.stable || []).length ? h('div', { class: 'list' }, m.stable.map(p => h('div', { class: 'item' },
         h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `Lv ${p.level} ${p.quality ? p.quality[0].toUpperCase() + p.quality.slice(1) + ' ' : ''}${S.content.monsters[p.id].name}`)),
         h('div', { class: 'actions' },
-          h('button', { class: 'btn sm', disabled: m.pets.length >= (m.maxPets || 6), onclick: () => send({ t: 'stable.take', uid: p.uid }) }, 'Take'),
+          h('button', { class: 'btn sm', onclick: () => send({ t: 'stable.take', uid: p.uid }) }, m.pets.length >= (m.maxPets || 1) ? 'Swap in' : 'Take'),
           h('button', { class: 'btn sm', onclick: () => { S.sheet = { pet: p.uid }; render(); } }, 'More')))))
         : h('p', { class: 'muted small' }, 'Companions you store here wait safely in town.'),
       m.nextStableCost != null

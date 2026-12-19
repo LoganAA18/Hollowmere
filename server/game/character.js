@@ -5,7 +5,7 @@ const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, SKILLS, STAT_RULES: R, PROM
 
 const STAT_KEYS = R.keys;
 const MAX_INVENTORY = 40;
-const MAX_PETS = 6;
+const MAX_PETS = 1; // you carry one companion; the rest wait in the stable (Logan 2026-12-19)
 const SLOTS = ['weapon', 'armor', 'charm'];
 
 function xpForLevel(level) {
@@ -189,8 +189,13 @@ function stablePet(ch, uid) {
 function unstablePet(ch, uid) {
   const i = ch.stable.findIndex(x => x.uid === uid);
   if (i < 0) throw new GameError('No such companion in your stable.');
-  if (ch.pets.length >= MAX_PETS) throw new GameError(`You can only take ${MAX_PETS} companions with you.`);
   const [pet] = ch.stable.splice(i, 1);
+  // hands full: swap, the one with you takes its stall
+  if (ch.pets.length >= MAX_PETS) {
+    const out = ch.pets.shift();
+    if (ch.activePet === out.uid) ch.activePet = null;
+    ch.stable.splice(i, 0, out);
+  }
   ch.pets.push(pet);
   if (!ch.activePet) ch.activePet = pet.uid;
   return pet;
