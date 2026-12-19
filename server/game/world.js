@@ -6,6 +6,7 @@ const { props: mapProps } = require('../../client/engine/tilemap.js');
 const C = require('./character');
 const Combat = require('./combat');
 const Gear = require('./gear');
+const Jobs = require('./jobs');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -125,6 +126,7 @@ class World {
       effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
+      jobs: Jobs.content(),
     };
   }
 
@@ -276,7 +278,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept']);
 
 function int(v, min, max, label) {
@@ -393,6 +395,12 @@ const HANDLERS = {
   'path.choose'(p, { path }) {
     C.choosePath(p.ch, path);
     this.systemChat(`${p.ch.name} now walks the ${CLASSES[p.ch.cls].paths[path].name} path as a ${C.title(p.ch)}.`);
+  },
+
+  'job.choose'(p, { job }) {
+    C.chooseJob(p.ch, job);
+    const J = Jobs.JOBS[job];
+    this.systemChat(`${p.ch.name} has become ${/^[AEIOU]/.test(J.noun) ? 'an' : 'a'} ${J.noun}.`);
   },
 
   'shop.buy'(p, { item, qty }) {

@@ -475,6 +475,7 @@
           h('p', { class: 'muted' }, `Level ${m.level} ${raceName(m.race)} ${m.title}`), h('p', { class: 'muted small' }, `${m.wins} victories`))),
       bar('xp', m.xp, m.xpNext, 'XP to next level'),
       growthCards(),
+      jobSection(),
       h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
       statAllocator(),
       h('div', { class: 'section-title' }, 'Skills'),
@@ -543,6 +544,46 @@
         m.freeReset ? 'You have one free stat reset. ' : hasDraught ? '' : `Reset all points with an ${item(S.content.rules.resetItem).name} from the trader. `,
         (m.freeReset || hasDraught) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'stats.reset' }) }, m.freeReset ? 'Use free reset' : 'Drink to reset') : null) : null);
   }
+  // ---------- job (one per character, for good) ----------
+  function jobSection() {
+    const m = S.me, J = S.content.jobs;
+    if (!J) return null;
+    const bonusFor = id => Object.entries(J.raceBonus).filter(([, j]) => j === id).map(([r]) => r).includes(m.race);
+    if (m.job) {
+      const j = m.job, next = j.nextTitle;
+      return h('div', null,
+        h('div', { class: 'section-title' }, 'Job'),
+        h('div', { class: 'card' },
+          h('h3', null, j.title),
+          h('p', { class: 'muted small' }, `${j.name} level ${j.level} of ${J.max}${j.raceBonus ? ` · +${J.raceBonusPct}% job XP from your race` : ''}`),
+          j.xpNext ? bar('xp', j.xp, j.xpNext, `${j.name} XP to next level`) : h('p', { class: 'small gold' }, 'Mastered.'),
+          next ? h('p', { class: 'muted small' }, `Next title: ${next[1]} at level ${next[0]}.`) : null,
+          h('p', { class: 'muted small' }, J.list.find(x => x.id === j.id).makes)));
+    }
+    if (m.level < J.level) return h('div', null,
+      h('div', { class: 'section-title' }, 'Job'),
+      h('p', { class: 'muted small' }, `At level ${J.level} you pick one job for this character: ${J.list.map(x => x.name).join(', ')}.`));
+    return h('div', null,
+      h('div', { class: 'section-title' }, 'Choose your job'),
+      h('p', { class: 'muted small' }, 'Pick carefully: a character keeps its job for good. To try another job, make another character.'),
+      J.list.map(x => h('div', { class: 'card' },
+        h('h3', null, x.name, x.exclusive ? h('span', { class: 'muted small' }, '  · only ' + x.noun + 's') : null),
+        h('p', { class: 'muted small' }, x.blurb),
+        h('p', { class: 'small' }, `Makes: ${x.makes}${bonusFor(x.id) ? ` · Your race gets +${J.raceBonusPct}% XP here.` : ''}`),
+        h('button', { class: 'btn sm primary', onclick: () => { S.sheet = { job: x.id }; render(); } }, `Become ${/^[AEIOU]/.test(x.noun) ? 'an' : 'a'} ${x.noun}`))));
+  }
+  function jobSheet(id, close) {
+    const x = S.content.jobs.list.find(j => j.id === id);
+    const a = /^[AEIOU]/.test(x.noun) ? 'an' : 'a';
+    return h('div', null,
+      h('h3', null, `Become ${a} ${x.noun}?`),
+      h('p', null, `${S.me.name} will be ${a} ${x.noun} for good. This can't be changed later.`),
+      h('p', { class: 'muted small' }, x.blurb),
+      h('div', { class: 'btnrow', style: 'margin-top:12px' },
+        h('button', { class: 'btn', onclick: close }, 'Not yet'),
+        h('button', { class: 'btn primary', onclick: () => { send({ t: 'job.choose', job: id }); close(); } }, `Yes, become ${a} ${x.noun}`)));
+  }
+
   const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, defense', spi: 'healing, magic defense, mana', luk: 'drops, taming, crits' };
   const focusText = f => Object.entries(f).sort((a, b) => b[1] - a[1]).map(([k]) => S.content.rules.stats.names[k]).join(', ');
   function growthCards() {
@@ -749,6 +790,7 @@
     else if (S.sheet === 'inn') body = innSheet(close);
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
     else if (S.sheet === 'breed') body = breedSheet(close);
+    else if (S.sheet.job) body = jobSheet(S.sheet.job, close);
     else if (S.sheet.trade) body = tradeSheet(S.sheet.trade, close);
     else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);

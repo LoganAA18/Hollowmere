@@ -1,0 +1,113 @@
+'use strict';
+// Jobs (design doc "Hollowmere jobs and crafting design", decided with Logan 2026-12-19).
+// Every character picks exactly ONE job, for good. Each job levels 1 to 100 on its own,
+// separate from the character level. Mining and Breeder are exclusive: only characters
+// with that job can mine or breed. Step J1 is the job core: picking a job, job levels,
+// XP, titles and race bonuses. Gathering, brewing, smithing and breeding actions come in
+// later steps and call gainJobXp().
+
+// You can pick your job from this character level.
+const JOB_LEVEL = 5;
+const MAX_JOB_LEVEL = 100;
+
+const JOBS = {
+  mining:   { name: 'Mining',   noun: 'Miner',   type: 'gathering', exclusive: true,
+    blurb: 'Work ore veins and gem seams. Only Miners can mine, so every smith needs you.',
+    makes: 'Ore for every tier, gems for gear upgrades, rare relics.' },
+  fishing:  { name: 'Fishing',  noun: 'Fisher',  type: 'gathering', exclusive: false,
+    blurb: 'Fish the fen pools, the coast, the docks, the oasis and the frozen lakes.',
+    makes: 'Fish for brewing and companion feed, shells, sunken trinkets.' },
+  smithing: { name: 'Smithing', noun: 'Smith',   type: 'crafting', exclusive: false,
+    blurb: 'Forge every kind of gear, set gems, and one day try a Masterwork.',
+    makes: 'Weapons, armor and charms of every kind, tools, gem upgrades.' },
+  brewing:  { name: 'Brewing',  noun: 'Brewer',  type: 'crafting', exclusive: false,
+    blurb: 'Brew at the cauldron: potions, elixirs and treats for companions.',
+    makes: 'Tonics, draughts, buff elixirs, lures, beast treats, companion feasts.' },
+  breeder:  { name: 'Breeder',  noun: 'Breeder', type: 'companion', exclusive: true,
+    blurb: 'Only Breeders can breed companions and hatch eggs. Others hire you.',
+    makes: 'Companion eggs and hatched babies.' },
+};
+
+// Titles by job level, like class promotions.
+const JOB_TITLES = [[1, 'Novice'], [25, 'Apprentice'], [50, 'Journeyman'], [75, 'Expert'], [100, 'Grandmaster']];
+
+// +10% job XP for one job per race (Logan kept these small on purpose).
+const RACE_JOB_BONUS = {
+  dwarf: 'smithing', automaton: 'smithing',
+  orc: 'mining', dragonoid: 'mining',
+  human: 'fishing',
+  fae: 'brewing', revenant: 'brewing',
+  elf: 'breeder',
+};
+const RACE_BONUS = 0.10;
+
+// XP needed to go from job level L to L + 1 (draft curve, tunable).
+const jobXpForLevel = level => Math.round(50 * Math.pow(level, 1.5));
+
+const rankFor = level => JOB_TITLES.filter(([lv]) => level >= lv).pop()[1];
+const jobTitle = job => (job && JOBS[job.id] ? `${rankFor(job.level)} ${JOBS[job.id].noun}` : null);
+const hasJob = (ch, id) => !!(ch.job && ch.job.id === id);
+const xpBonus = ch => (ch.job && RACE_JOB_BONUS[ch.race] === ch.job.id ? RACE_BONUS : 0);
+
+class JobError extends Error {}
+
+// Picks the character's one job. It can never be changed.
+function chooseJob(ch, id) {
+  if (ch.job) throw new JobError(`You are already a ${JOBS[ch.job.id].noun}. A job is for good; make a new character to try another.`);
+  if (ch.level < JOB_LEVEL) throw new JobError(`Jobs open up at level ${JOB_LEVEL}.`);
+  if (!JOBS[id]) throw new JobError('Unknown job.');
+  ch.job = { id, level: 1, xp: 0 };
+  return ch.job;
+}
+
+// Adds job XP (race bonus included) and handles job level-ups. Returns messages.
+function gainJobXp(ch, base) {
+  const log = [];
+  if (!ch.job || !(base > 0)) return log;
+  const job = ch.job;
+  if (job.level >= MAX_JOB_LEVEL) return log;
+  const amount = Math.round(base * (1 + xpBonus(ch)));
+  job.xp += amount;
+  while (job.level < MAX_JOB_LEVEL && job.xp >= jobXpForLevel(job.level)) {
+    job.xp -= jobXpForLevel(job.level);
+    const before = rankFor(job.level);
+    job.level += 1;
+    log.push(`${JOBS[job.id].name} reached level ${job.level}!`);
+    if (rankFor(job.level) !== before) log.push(`You are now ${/^[AEIOU]/.test(jobTitle(job)) ? 'an' : 'a'} ${jobTitle(job)}.`);
+  }
+  if (job.level >= MAX_JOB_LEVEL) job.xp = 0;
+  return log;
+}
+
+// Cleans up a saved job (older saves have none).
+function fixJob(ch) {
+  const j = ch.job;
+  if (!j || !JOBS[j.id]) { ch.job = null; return; }
+  j.level = Math.min(MAX_JOB_LEVEL, Math.max(1, Math.floor(j.level) || 1));
+  j.xp = Math.max(0, Math.floor(j.xp) || 0);
+}
+
+// What the player's own client sees.
+function jobView(ch) {
+  const j = ch.job;
+  return {
+    job: j ? {
+      id: j.id, name: JOBS[j.id].name, noun: JOBS[j.id].noun, type: JOBS[j.id].type,
+      level: j.level, xp: j.xp, xpNext: j.level >= MAX_JOB_LEVEL ? 0 : jobXpForLevel(j.level),
+      title: jobTitle(j), raceBonus: xpBonus(ch) > 0,
+      nextTitle: (JOB_TITLES.find(([lv]) => lv > j.level) || null),
+    } : null,
+    canChooseJob: !j && ch.level >= JOB_LEVEL,
+  };
+}
+
+// Static data for the client.
+function content() {
+  return {
+    level: JOB_LEVEL, max: MAX_JOB_LEVEL, titles: JOB_TITLES, raceBonus: RACE_JOB_BONUS, raceBonusPct: Math.round(RACE_BONUS * 100),
+    list: Object.entries(JOBS).map(([id, j]) => ({ id, ...j })),
+  };
+}
+
+module.exports = { JOBS, JOB_LEVEL, MAX_JOB_LEVEL, JOB_TITLES, RACE_JOB_BONUS, RACE_BONUS, JobError,
+  jobXpForLevel, jobTitle, hasJob, xpBonus, chooseJob, gainJobXp, fixJob, jobView, content };

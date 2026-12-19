@@ -1,4 +1,5 @@
 const D = require('./data');
+const J = require('./jobs');
 const { MOVES } = require('./bestiary');
 const B_MOVE_NAME = id => (MOVES[id] ? MOVES[id].name : id);
 const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, SKILLS, STAT_RULES: R, PROMOTIONS } = D;
@@ -33,6 +34,7 @@ function createCharacter(name, raceId) {
     pets: [], activePet: null, stable: [], stableSlots: 2, eggs: [],
     zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
+    job: null, // one job for good, picked from level 5 (jobs.js)
   };
   rest(ch);
   return ch;
@@ -402,6 +404,7 @@ function gainXp(ch, amount) {
     for (const id of skills(ch)) if (!knownBefore.includes(id)) log.push(`New skill: ${SKILLS[id].name}!`);
     if (ch.level === D.CLASS_LEVEL && !ch.cls) log.push('You can now choose a class on your Hero page.');
     if (ch.level === D.PATH_LEVEL && ch.cls && !ch.path) log.push('You can now choose your path on your Hero page.');
+    if (ch.level === J.JOB_LEVEL && !ch.job) log.push('You can now choose a job on your Hero page.');
   }
   return log;
 }
@@ -460,6 +463,12 @@ function choosePath(ch, pathId) {
   ch.freeReset = true; // one free stat reset to fit the new path
   rest(ch);
 }
+
+// Jobs (jobs.js): picks the character's one job, for good.
+function chooseJob(ch, id) {
+  try { return J.chooseJob(ch, id); } catch (e) { if (e instanceof J.JobError) throw new GameError(e.message); throw e; }
+}
+const gainJobXp = (ch, amount) => J.gainJobXp(ch, amount);
 
 function addItem(ch, id, qty = 1) {
   if (!ITEMS[id]) throw new GameError('Unknown item.');
@@ -527,13 +536,14 @@ function load(json) {
   if (!Array.isArray(ch.eggs)) ch.eggs = [];
   if (!ch.stableSlots) ch.stableSlots = T.stable.start;
   for (const pet of [...ch.pets, ...ch.stable]) fixPet(ch, pet);
+  J.fixJob(ch);
   clampVitals(ch);
   return ch;
 }
 
 // What other players and the client are allowed to see.
 function publicView(ch) {
-  return { name: ch.name, race: RACES[ch.race].name, raceId: ch.race, title: title(ch), level: ch.level };
+  return { name: ch.name, race: RACES[ch.race].name, raceId: ch.race, title: title(ch), level: ch.level, job: J.jobTitle(ch.job) };
 }
 
 function selfView(ch) {
@@ -558,6 +568,7 @@ function selfView(ch) {
     pets: (ch.pets || []).map(pet => petView(ch, pet)),
     stable: (ch.stable || []).map(pet => petView(ch, pet)),
     stableSlots: stableSlots(ch), nextStableCost: nextStableCost(ch), maxPets: MAX_PETS,
+    ...J.jobView(ch),
   };
 }
 
@@ -588,7 +599,7 @@ function spiritAtk(p, level) {
 
 module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
-  spendPoints, resetPoints, chooseClass, choosePath,
+  spendPoints, resetPoints, chooseClass, choosePath, chooseJob, gainJobXp,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
   GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, takePet, receivePet, petRoom, petSummary, addBond, breedPets, hatchEgg, breedFee, rollBabyQuality, findPet, feedPet, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
 };

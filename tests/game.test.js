@@ -1085,3 +1085,79 @@ test('trading: direct offer swaps companions, items and gold when accepted', () 
   b.do({ t: 'trade.list' });
   assert.equal(b.last('trades').trades.length, 0);
 });
+
+// ---------- jobs, step J1 ----------
+const Jobs = require('../server/game/jobs');
+
+test('jobs: five jobs; pick one from level 5, and it is for good', () => {
+  assert.deepEqual(Object.keys(Jobs.JOBS), ['mining', 'fishing', 'smithing', 'brewing', 'breeder']);
+  assert.ok(Jobs.JOBS.mining.exclusive && Jobs.JOBS.breeder.exclusive && !Jobs.JOBS.smithing.exclusive);
+  const ch = C.createCharacter('Tamsin', 'human');
+  assert.equal(ch.job, null);
+  assert.throws(() => C.chooseJob(ch, 'mining'), /level 5/);
+  levelTo(ch, 5);
+  assert.equal(C.selfView(ch).canChooseJob, true);
+  assert.throws(() => C.chooseJob(ch, 'farming'), C.GameError);
+  C.chooseJob(ch, 'smithing');
+  assert.deepEqual(ch.job, { id: 'smithing', level: 1, xp: 0 });
+  assert.throws(() => C.chooseJob(ch, 'mining'), /for good/);
+  const v = C.selfView(ch);
+  assert.equal(v.canChooseJob, false);
+  assert.equal(v.job.title, 'Novice Smith');
+  assert.equal(v.job.xpNext, Jobs.jobXpForLevel(1));
+});
+
+test('jobs: job XP levels up, titles at 25/50/75/100, capped at 100', () => {
+  const ch = C.createCharacter('Brann', 'human');
+  levelTo(ch, 5);
+  C.chooseJob(ch, 'mining');
+  let need = 0; for (let l = 1; l < 25; l++) need += Jobs.jobXpForLevel(l);
+  const log = C.gainJobXp(ch, need);
+  assert.equal(ch.job.level, 25);
+  assert.ok(log.includes('You are now an Apprentice Miner.'));
+  assert.equal(Jobs.jobTitle(ch.job), 'Apprentice Miner');
+  C.gainJobXp(ch, 1e9);
+  assert.equal(ch.job.level, 100);
+  assert.equal(ch.job.xp, 0);
+  assert.equal(Jobs.jobTitle(ch.job), 'Grandmaster Miner');
+  assert.deepEqual(C.gainJobXp(ch, 500), []);
+  assert.equal(C.selfView(ch).job.xpNext, 0);
+});
+
+test('jobs: race bonus gives +10% job XP only in that race\'s job', () => {
+  const dwarf = C.createCharacter('Durgin', 'dwarf'); levelTo(dwarf, 5); C.chooseJob(dwarf, 'smithing');
+  const dwarf2 = C.createCharacter('Durgan', 'dwarf'); levelTo(dwarf2, 5); C.chooseJob(dwarf2, 'fishing');
+  C.gainJobXp(dwarf, 40); C.gainJobXp(dwarf2, 40);
+  assert.equal(dwarf.job.xp, 44);
+  assert.equal(dwarf2.job.xp, 40);
+  assert.equal(C.selfView(dwarf).job.raceBonus, true);
+  for (const race of Object.keys(require('../server/game/data').RACES)) assert.ok(Jobs.JOBS[Jobs.RACE_JOB_BONUS[race]], `${race} has a job bonus`);
+});
+
+test('jobs: old saves load with no job; bad saved jobs are cleaned up', () => {
+  const ch = C.createCharacter('Oldie', 'elf');
+  delete ch.job;
+  assert.equal(C.load(JSON.stringify(ch)).job, null);
+  ch.job = { id: 'tailoring', level: 9, xp: 3 };
+  assert.equal(C.load(JSON.stringify(ch)).job, null);
+  ch.job = { id: 'breeder', level: 400, xp: -5 };
+  assert.deepEqual(C.load(JSON.stringify(ch)).job, { id: 'breeder', level: 100, xp: 0 });
+});
+
+test('jobs: choosing a job over the network announces it and shows in state', () => {
+  const { world, mk, store } = setup();
+  const a = mk('jobber');
+  a.do({ t: 'char.create', name: 'Pell', race: 'orc' });
+  a.do({ t: 'job.choose', job: 'mining' });
+  assert.match(a.last('error').message, /level 5/);
+  const p = world.online.get(a.id);
+  levelTo(p.ch, 5);
+  a.do({ t: 'job.choose', job: 'mining' });
+  const st = a.last('state');
+  assert.equal(st.me.job.title, 'Novice Miner');
+  assert.equal(st.me.job.raceBonus, true);
+  assert.ok(a.inbox.some(m => m.t === 'chat' && /Pell has become a Miner/.test(m.message.text)));
+  const saved = JSON.parse(store.q.charByName.get('Pell').data);
+  assert.equal(saved.job.id, 'mining');
+  assert.ok(a.last('content').content.jobs.list.length === 5);
+});
