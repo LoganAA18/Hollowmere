@@ -1,0 +1,7 @@
+{
+  "about": "Lists the editor offers in its drop-downs. Add new monsters, NPC sprites or door actions here. Anything typed by hand in the editor works too.",
+  "monsters": ["sludgepup", "reedskulk", "mirebeetle", "gnarlboar", "wispling", "bogwarden"],
+  "rareNpcs": ["wandering_merchant", "wandering_bard", "lost_cat", "masked_stranger"],
+  "sprites": ["human", "elf", "dwarf", "orc", "dragonoid", "fae", "revenant", "automaton"],
+  "actions": ["townhall", "castle", "clanhall", "inn", "market", "shop", "smithy", "house", "exit"]
+}

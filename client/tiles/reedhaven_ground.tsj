@@ -1,0 +1,22 @@
+{
+ "type": "tileset",
+ "version": "1.10",
+ "tiledversion": "1.10.2",
+ "name": "reedhaven ground (painted)",
+ "image": "reedhaven_ground.png",
+ "imagewidth": 1024,
+ "imageheight": 448,
+ "tilewidth": 32,
+ "tileheight": 32,
+ "columns": 32,
+ "tilecount": 448,
+ "margin": 0,
+ "spacing": 0,
+ "properties": [
+  {
+   "name": "painted",
+   "type": "bool",
+   "value": true
+  }
+ ]
+}

@@ -22,46 +22,269 @@ function setup() {
 }
 
 test('character creation validates and gives starting kit', () => {
-  const ch = C.createCharacter('Ashe', 'human', 'warden');
+  const ch = C.createCharacter('Ashe', 'human');
   assert.equal(ch.level, 1);
+  assert.equal(ch.cls, null);
+  assert.equal(C.title(ch), 'Novice');
   assert.equal(ch.inventory.tonic, 3);
   assert.equal(ch.hp, C.stats(ch).hp);
-  assert.throws(() => C.createCharacter('x', 'human', 'warden'), C.GameError);
-  assert.throws(() => C.createCharacter('Okay', 'gnome', 'warden'), C.GameError);
+  assert.throws(() => C.createCharacter('x', 'human'), C.GameError);
+  assert.throws(() => C.createCharacter('Okay', 'gnome'), C.GameError);
 });
 
-test('leveling up and class evolution at level 10', () => {
-  const ch = C.createCharacter('Bram', 'orc', 'duelist');
-  let total = 0; for (let l = 1; l < 10; l++) total += C.xpForLevel(l);
-  const log = C.gainXp(ch, total);
-  assert.equal(ch.level, 10);
-  assert.equal(C.title(ch), 'Bladedancer');
-  assert.ok(log.some(l => l.includes('Bladedancer')));
+function levelTo(ch, level) {
+  let total = 0; for (let l = ch.level; l < level; l++) total += C.xpForLevel(l);
+  return C.gainXp(ch, total);
+}
+
+test('every race starts with the same number of bonus points', () => {
+  const { RACES } = require('../server/game/data');
+  for (const [id, r] of Object.entries(RACES)) {
+    assert.equal(Object.values(r.bonus).reduce((a, b) => a + b, 0), 6, id);
+  }
+});
+
+test('leveling gives 5 stat points per level; points respect the cap', () => {
+  const ch = C.createCharacter('Bram', 'orc');
+  const log = levelTo(ch, 5);
+  assert.equal(ch.level, 5);
+  assert.equal(ch.points, 20);
+  assert.ok(log.some(l => l.includes('+5 stat points')));
+  C.spendPoints(ch, { str: 15, vit: 5 });
+  assert.equal(ch.points, 0);
+  assert.equal(C.baseStats(ch).str, 5 + 15 + 4);
+  assert.throws(() => C.spendPoints(ch, { str: 1 }), /only have 0/);
+  ch.points = 500;
+  assert.throws(() => C.spendPoints(ch, { str: 200 }), /can only reach 150/);
+  C.spendPoints(ch, { str: 130 }); // 5 start + 145 own = 150, allowed
+  assert.equal(ch.alloc.str, 145);
+});
+
+test('soft cap: points past 100 count for half', () => {
+  assert.equal(C.effective(80), 80);
+  assert.equal(C.effective(100), 100);
+  assert.equal(C.effective(150), 125);
+});
+
+test('dodge and crit never pass their limits', () => {
+  const ch = C.createCharacter('Swift', 'elf');
+  ch.alloc.agi = 145; ch.alloc.luk = 145; ch.level = 100;
+  const s = C.stats(ch);
+  assert.ok(s.dodge <= 0.40 && s.crit <= 0.50);
+});
+
+test('class at Lv10, path at Lv25, evolutions at 50/75/100 with promotion bonuses', () => {
+  const ch = C.createCharacter('Ward', 'human');
+  levelTo(ch, 9);
+  assert.throws(() => C.chooseClass(ch, 'warden'), /level 10/);
+  const log10 = levelTo(ch, 10);
+  assert.ok(log10.some(l => l.includes('choose a class')));
+  const before = C.baseStats(ch);
+  C.chooseClass(ch, 'warden');
+  assert.equal(C.title(ch), 'Warden Trainee');
+  const after = C.baseStats(ch);
+  const gained = C.STAT_KEYS.reduce((a, k) => a + after[k] - before[k], 0);
+  assert.equal(gained, 5);
+  assert.throws(() => C.choosePath(ch, 'guardian'), /level 25/);
+  levelTo(ch, 25);
+  C.choosePath(ch, 'guardian');
+  assert.equal(C.title(ch), 'Bulwark');
+  assert.equal(ch.freeReset, true);
+  levelTo(ch, 50); assert.equal(C.title(ch), 'Bastion');
+  levelTo(ch, 75); assert.equal(C.title(ch), 'Aegis');
+  const log = levelTo(ch, 100);
+  assert.equal(C.title(ch), 'Last Wall');
+  assert.ok(log.some(l => l.includes('Last Wall')));
+  const promo = C.promotionBonus(ch);
+  assert.equal(C.STAT_KEYS.reduce((a, k) => a + promo[k], 0), 75);
+  assert.equal(ch.points, 495);
+});
+
+test('race names for path forms (Dwarf Guardian = Stoneguard)', () => {
+  const ch = C.createCharacter('Grum', 'dwarf');
+  levelTo(ch, 25); C.chooseClass(ch, 'warden'); C.choosePath(ch, 'guardian');
+  assert.equal(C.title(ch), 'Stoneguard');
+});
+
+test('stat reset: free once after path choice, then needs a draught', () => {
+  const ch = C.createCharacter('Rhea', 'fae');
+  levelTo(ch, 25); C.chooseClass(ch, 'arcanist'); C.choosePath(ch, 'mender');
+  C.spendPoints(ch, { int: 50, spi: 70 });
+  assert.equal(C.resetPoints(ch), 'free');
+  assert.equal(ch.points, 120);
+  C.spendPoints(ch, { spi: 10 });
+  assert.throws(() => C.resetPoints(ch), /enough/);
+  C.addItem(ch, 'unwinding');
+  assert.equal(C.resetPoints(ch), 'item');
+  assert.equal(ch.inventory.unwinding, undefined);
+});
+
+test('old v0.1 saves load with their class and unspent points', () => {
+  const old = { name: 'Oldie', race: 'grimhide', cls: 'duelist', level: 12, xp: 5, gold: 40, hp: 99, mp: 9,
+    inventory: {}, equipment: { weapon: null, armor: null }, pets: [], activePet: null, zone: null, wins: 3 };
+  const ch = C.load(JSON.stringify(old));
+  assert.equal(ch.race, 'orc');
+  assert.equal(ch.points, 55);
+  assert.equal(C.title(ch), 'Duelist Trainee');
+  assert.ok(ch.hp <= C.stats(ch).hp);
+});
+
+test('losing a fight costs gold and XP and wakes you at your rest spot', () => {
+  const ch = C.createCharacter('Unlucky', 'human');
+  ch.gold = 100; ch.xp = 10;
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0);
+  ch.hp = 1;
+  Combat.act(ch, b, { type: 'attack' }, () => 0.99); // no crit, no dodge; the monster hits back
+  assert.equal(b.result, 'defeat');
+  assert.equal(ch.gold, 90);
+  assert.equal(ch.xp, 10 - Math.floor(C.xpForLevel(1) * 0.05));
+  assert.equal(ch.level, 1);
+  assert.equal(ch.hp, C.stats(ch).hp);
+  assert.ok(b.log.some(l => l.includes('Wick & Willow')));
+});
+
+test('world: stat points, class choice and path choice over the network API', () => {
+  const { mk, world } = setup();
+  const a = mk('alice');
+  a.do({ t: 'char.create', name: 'Alia', race: 'elf' });
+  const p = world.online.get(a.id);
+  levelTo(p.ch, 10);
+  a.do({ t: 'stats.spend', alloc: { agi: 10 } });
+  assert.equal(a.last('state').me.alloc.agi, 10);
+  assert.equal(a.last('state').me.canChooseClass, true);
+  a.do({ t: 'class.choose', cls: 'duelist' });
+  assert.equal(a.last('state').me.title, 'Duelist Trainee');
+  levelTo(p.ch, 25);
+  a.do({ t: 'path.choose', path: 'bladedancer' });
+  assert.equal(a.last('state').me.title, 'Leafdancer');
+  a.do({ t: 'stats.reset' });
+  assert.equal(a.last('state').me.alloc.agi, 0);
 });
 
 test('combat: attacking until victory gives xp, gold and loot', () => {
-  const ch = C.createCharacter('Cor', 'orc', 'warden');
-  const b = Combat.startBattle(ch, 'mossbarrow', () => 0); // first monster: sludgepup
-  assert.equal(b.monster.id, 'sludgepup');
+  const ch = C.createCharacter('Cor', 'orc');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  assert.equal(b.foes.length, 1);
+  assert.equal(b.foes[0].id, 'sludgepup');
   let guard = 0;
-  while (!b.over && guard++ < 50) Combat.act(ch, b, { type: 'attack' }, () => 0.1);
+  while (!b.over && guard++ < 50) Combat.act(ch, b, { type: 'attack' }, () => 0.3);
   assert.equal(b.result, 'victory');
   assert.ok(ch.xp > 0 && ch.gold > 25);
   assert.ok(ch.inventory.reed >= 1);
 });
 
 test('combat: taming a weakened creature adds a companion', () => {
-  const ch = C.createCharacter('Dax', 'human', 'stalker');
-  const b = Combat.startBattle(ch, 'mossbarrow', () => 0);
-  b.monster.hp = 1;
+  const ch = C.createCharacter('Dax', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  b.foes[0].hp = 1;
   Combat.act(ch, b, { type: 'tame' }, () => 0.1);
   assert.equal(b.result, 'tamed');
   assert.equal(ch.pets.length, 1);
   assert.equal(ch.activePet, ch.pets[0].uid);
 });
 
+test('combat v2: groups of monsters get letters and all must fall', () => {
+  const ch = C.createCharacter('Grp', 'orc');
+  ch.alloc.str = 40; C.rest(ch);
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup', 'sludgepup', 'reedskulk'] });
+  assert.deepEqual(b.foes.map(f => f.name), ['Sludgepup A', 'Sludgepup B', 'Reedskulk']);
+  let n = 0;
+  while (!b.over && n++ < 60) Combat.act(ch, b, { type: 'attack', target: C.stats && b.foes.find(f => f.hp > 0).key }, () => 0.5);
+  assert.equal(b.result, 'victory');
+  assert.equal(b.defeated.length, 3);
+});
+
+test('combat v2: faster foes act before you; turn order is by speed', () => {
+  const ch = C.createCharacter('Slow', 'automaton');
+  ch.level = 8; C.rest(ch);
+  const b = Combat.startBattle(ch, 'sunkenspire', () => 0.5, { foes: ['wispling'] }); // Lv 8 wispling: agi 7 vs your speed ~6.6
+  assert.ok(b.log.some(l => l.includes('Wispling hits you') || l.includes('dodge')), b.log.join('\n'));
+  assert.ok(b.turn);
+  const fast = C.createCharacter('Fast', 'elf');
+  fast.alloc.agi = 30; fast.level = 4; C.rest(fast);
+  const b2 = Combat.startBattle(fast, 'gloamwood', () => 0.5, { foes: ['wispling'] });
+  assert.equal(b2.log.length, 1); // you go first, nothing has happened yet
+});
+
+test('combat v2: it must be your turn, and you must know the skill', () => {
+  const ch = C.createCharacter('Nov', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'rend' }), /know that skill/);
+  Combat.act(ch, b, { type: 'skill', skill: 'steady' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('Steady Strike')));
+  b.turn = null;
+  assert.throws(() => Combat.act(ch, b, { type: 'attack' }), /not your turn/);
+});
+
+test('combat v2: skills unlock by level and path', () => {
+  const ch = C.createCharacter('Skl', 'human');
+  assert.deepEqual(C.skills(ch), ['steady']);
+  C.gainXp(ch, C.xpForLevel(1) + C.xpForLevel(2));
+  assert.deepEqual(C.skills(ch), ['steady', 'rally']);
+  let total = 0; for (let l = 3; l < 25; l++) total += C.xpForLevel(l);
+  const log = C.gainXp(ch, total);
+  assert.ok(log.some(l => l.includes('New skill: Patch Up')));
+  C.chooseClass(ch, 'duelist');
+  assert.deepEqual(C.skills(ch), ['steady', 'patchup', 'rally', 'flurry', 'rend', 'quickstep', 'execution']);
+  C.choosePath(ch, 'bloodreaver');
+  assert.ok(C.skills(ch).includes('drain'));
+});
+
+test('combat v2: bleed and poison hurt each turn; stun skips a turn', () => {
+  const ch = C.createCharacter('Efx', 'human');
+  ch.level = 25; ch.cls = 'duelist'; ch.alloc.str = 30; C.rest(ch);
+  const b = Combat.startBattle(ch, 'sunkenspire', () => 0.5, { foes: ['bogwarden'] });
+  if (!b.turn) throw new Error('expected player turn');
+  Combat.act(ch, b, { type: 'skill', skill: 'rend' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('is bleeding')));
+  assert.ok(b.log.some(l => l.includes('bleeds for')));
+  // stun: shield bash always lands with rng 0.1 (< 0.6)
+  const w = C.createCharacter('Stn', 'dwarf');
+  w.level = 14; w.cls = 'warden'; w.alloc.vit = 30; C.rest(w);
+  const b2 = Combat.startBattle(w, 'mossbarrow', () => 0, { foes: ['mirebeetle'] });
+  Combat.act(w, b2, { type: 'skill', skill: 'dwarf_shieldbash' }, () => 0.1); // Dwarf Stonebash
+  assert.ok(b2.log.some(l => l.includes('is stunned and can\'t move')), b2.log.join('\n'));
+  assert.ok(!b2.log.some(l => l.includes('Mire Beetle hits you')));
+});
+
+test('combat v2: area skills hit every foe; heals and drain restore HP', () => {
+  const ch = C.createCharacter('Aoe', 'human');
+  ch.level = 25; ch.cls = 'arcanist'; ch.path = 'lightbinder'; ch.alloc.int = 60; C.rest(ch);
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup', 'reedskulk', 'mirebeetle'] });
+  const before = b.foes.map(f => f.hp);
+  Combat.act(ch, b, { type: 'skill', skill: 'starfall' }, () => 0.5);
+  b.foes.forEach((f, i) => assert.ok(f.hp < before[i] || f.down, f.name));
+  const m = C.createCharacter('Heal', 'human');
+  m.level = 18; m.cls = 'arcanist'; C.rest(m); m.hp = 5;
+  const b2 = Combat.startBattle(m, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  Combat.act(m, b2, { type: 'skill', skill: 'mend' }, () => 0.5);
+  assert.ok(m.hp > 5);
+});
+
+test('combat v2: you cannot flee from a boss', () => {
+  const ch = C.createCharacter('Run', 'elf');
+  ch.level = 9; ch.alloc.agi = 40; C.rest(ch);
+  const b = Combat.startBattle(ch, 'sunkenspire', () => 0.5, { foes: ['bogwarden'] });
+  Combat.act(ch, b, { type: 'flee' }, () => 0);
+  assert.ok(!b.over);
+  assert.ok(b.log.some(l => l.includes('no escaping')));
+});
+
+test('combat v2: taming one of a group keeps the fight going', () => {
+  const ch = C.createCharacter('Tamer', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup', 'reedskulk'] });
+  b.foes[0].hp = 1;
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => 0.01);
+  assert.equal(ch.pets.length, 1);
+  assert.equal(b.foes.length, 1);
+  assert.equal(b.over, false);
+  const v = Combat.view(ch, b);
+  assert.equal(v.foes.length, 1);
+  assert.ok(Array.isArray(v.next));
+});
+
 test('zones are level gated', () => {
-  const ch = C.createCharacter('Eli', 'human', 'arcanist');
+  const ch = C.createCharacter('Eli', 'human');
   assert.throws(() => Combat.startBattle(ch, 'sunkenspire'), /level 8/);
 });
 
@@ -160,7 +383,7 @@ test('network: two players sign up, see each other, and chat', async () => {
     assert.equal(got.message.text, 'anyone want to hunt?');
     p1.send({ t: 'fight.start', zone: 'mossbarrow' });
     const st = await p1.until(m => m.t === 'state' && m.battle);
-    assert.ok(st.battle.monster.name);
+    assert.ok(st.battle.foes[0].name);
     const page = await fetch(base + '/');
     assert.match(await page.text(), /Hollowmere/);
     const trav = await fetch(base + '/..%2f..%2fpackage.json');
@@ -177,13 +400,371 @@ test('all eight races exist and each has a sprite', () => {
   assert.deepEqual(Object.keys(RACES), ['human', 'elf', 'dwarf', 'orc', 'dragonoid', 'fae', 'revenant', 'automaton']);
   for (const id of Object.keys(RACES)) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'client', 'sprites', 'races', `${id}.png`)), `${id} sprite`);
-    const ch = C.createCharacter('Tess', id, 'warden');
-    for (const v of Object.values(C.stats(ch))) assert.ok(v >= 1);
+    const ch = C.createCharacter('Tess', id);
+    for (const v of Object.values(C.stats(ch))) assert.ok(v > 0);
   }
 });
 
 test('saves with old v0.1 race ids still load', () => {
-  assert.equal(C.load(JSON.stringify({ race: 'grimhide' })).race, 'orc');
-  assert.equal(C.load(JSON.stringify({ race: 'cindrel' })).race, 'dragonoid');
-  assert.equal(C.load(JSON.stringify({ race: 'fae' })).race, 'fae');
+  const as = race => JSON.stringify({ ...C.createCharacter('Tess', 'human'), race });
+  assert.equal(C.load(as('grimhide')).race, 'orc');
+  assert.equal(C.load(as('cindrel')).race, 'dragonoid');
+  assert.equal(C.load(as('fae')).race, 'fae');
+});
+
+// ---------- skills v3: race kits and class mechanics ----------
+const D = require('../server/game/data');
+const { refEncounter } = require('../server/game/reference');
+function practice(ch, kind = 'standard', rng = () => 0.5) {
+  const units = refEncounter(ch.level, kind).map((m, i) => Combat.foeUnit(m, 'f' + i));
+  return Combat.startBattle(ch, 'practice', rng, { units });
+}
+function hero(race, cls, pathId, level) {
+  const ch = C.createCharacter('Kit' + race.slice(0, 3), race);
+  ch.level = level; ch.cls = cls; ch.path = pathId || null; ch.alloc.vit = 40; ch.alloc.str = 40; ch.alloc.int = 40;
+  C.rest(ch); return ch;
+}
+
+test('every race has a signature skill, passive and twist; every class and path has a 4-skill kit', () => {
+  for (const [race, k] of Object.entries(D.RACE_KITS)) {
+    assert.ok(D.SKILLS[k.signature], race);
+    assert.ok(k.passiveText && k.twistText, race);
+    for (const [cls, c] of Object.entries(D.CLASSES)) {
+      assert.equal(D.classKit(race, cls).length, 4);
+      for (const p of Object.keys(c.paths)) assert.equal(D.pathKit(race, p).length, 4);
+    }
+  }
+  for (const [id, sk] of Object.entries(D.SKILLS)) assert.ok(sk.name && sk.desc && sk.mp > 0 && sk.target, id);
+});
+
+test('Warden Resolve builds when hit and Retaliate spends it', () => {
+  const ch = hero('human', 'warden', null, 22);
+  const b = practice(ch);
+  b.allies[0].resolve = 4;
+  Combat.act(ch, b, { type: 'skill', skill: 'retaliate' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('4 Resolve')));
+  assert.ok(b.allies[0].resolve <= 1); // spent, then maybe one hit taken
+});
+
+test('Duelist Combo builds per hit and Execution spends it', () => {
+  const ch = hero('human', 'duelist', null, 22);
+  const b = practice(ch);
+  Combat.act(ch, b, { type: 'skill', skill: 'flurry' }, () => 0.5);
+  assert.equal(b.allies[0].combo, 3);
+  Combat.act(ch, b, { type: 'skill', skill: 'execution' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('Combo x3')));
+});
+
+test('race twists: Revenant Undying saves you once; Automaton is immune to poison', () => {
+  const r = hero('revenant', 'warden', null, 10);
+  const b = practice(r);
+  b.foes[0].hp = 99999; b.foes[0].maxHp = 99999;
+  r.hp = 1;
+  Combat.act(r, b, { type: 'attack' }, () => 0.99); // the foe hits back hard
+  assert.ok(b.log.some(l => l.includes('Undying')), b.log.join('\n'));
+  assert.equal(b.undyingUsed, true);
+  const a = hero('automaton', 'warden', null, 10);
+  const b2 = practice(a);
+  const msgs = [];
+  b2.foes[0].st.inflicts = { id: 'poison', turns: 3, chance: 1 };
+  Combat.act(a, b2, { type: 'attack' }, () => 0.5);
+  assert.ok(!b2.allies[0].effects.some(e => e.id === 'poison'));
+  assert.ok(b2.log.some(l => l.includes('plating')));
+});
+
+test('Lightbinder Chain Lightning jumps between foes; Beastcaller spirit joins the fight', () => {
+  const ch = hero('elf', 'arcanist', 'lightbinder', 50);
+  const b = practice(ch, 'group');
+  const before = b.foes.map(f => f.hp);
+  Combat.act(ch, b, { type: 'skill', skill: 'aurorachain' }, () => 0.5); // Elf version of Chain Lightning
+  assert.equal(b.foes.filter((f, i) => f.hp < before[i]).length, 3);
+  const s = hero('fae', 'stalker', 'beastcaller', 100);
+  const b2 = practice(s);
+  Combat.act(s, b2, { type: 'skill', skill: 'fae_spiritwild' }, () => 0.5); // Fae Great Moth
+  assert.ok(b2.allies.some(u => u.kind === 'spirit'));
+});
+
+test('once-per-fight skills can only be used once', () => {
+  const ch = hero('dwarf', 'warden', 'guardian', 100);
+  const b = practice(ch);
+  Combat.act(ch, b, { type: 'skill', skill: 'dwarf_laststand' }, () => 0.5);
+  if (!b.over && b.turn) assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'dwarf_laststand' }, () => 0.5), /once per fight/);
+});
+
+test('balance simulator runs and every Lv 50 focused setup beats a standard practice foe', () => {
+  const S = require('../tools/balance/sim');
+  for (const cls of Object.keys(D.CLASSES)) for (const p of Object.keys(D.CLASSES[cls].paths)) {
+    assert.ok(S.fight('human', cls, p, 50, 'standard', 7).won, p);
+  }
+});
+
+test('armor penetration lowers the defense a hit has to beat', () => {
+  const C = require('../server/game/character');
+  const D = require('../server/game/data');
+  const rng = () => 0.5; // no spread
+  assert.strictEqual(C.armorHit(100, 60, rng), 40);            // power - defense
+  assert.strictEqual(C.armorHit(50, 60, rng), 5);              // graze: 10% of power
+  assert.strictEqual(C.armorHit(100, 60, rng, 0.5), 70);       // half the defense ignored
+  assert.strictEqual(C.armorHit(100, 60, rng, 0.5, 0.5), 40);  // toughness cancels pen
+  assert.strictEqual(C.armorHit(100, 100, rng, 2), Math.round(100 - 100 * (1 - D.ARMOR.maxPen))); // pen is capped
+  assert.strictEqual(C.skillPen({ hits: 3 }), 0.2);
+  assert.strictEqual(C.skillPen({ hits: 9 }), D.ARMOR.multiHitMax);
+  assert.strictEqual(C.skillPen({ pierce: 0.25, hits: 5 }), 0.25);
+});
+
+test('skills have cooldowns and big hitters unlock on round 3', () => {
+  const D = require('../server/game/data');
+  const ch = require('../tools/balance/sim').makeChar('human', 'stalker', 'deadeye', 100);
+  const b = practice(ch, 'challenge');
+  // round 1: Heartseeker is a big hitter
+  assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'heartseeker' }, () => 0.5), /from round 3/);
+  Combat.act(ch, b, { type: 'skill', skill: 'pinshot' }, () => 0.5);        // cd 1
+  assert.ok(!b.over && b.turn);
+  assert.throws(() => Combat.act(ch, b, { type: 'skill', skill: 'pinshot' }, () => 0.5), /ready in 1 turn/);
+  Combat.act(ch, b, { type: 'attack' }, () => 0.5);
+  assert.ok(!b.over && b.turn, 'the challenge foe should still be standing on round 3');
+  assert.equal(b.round, 3);
+  Combat.act(ch, b, { type: 'skill', skill: 'heartseeker' }, () => 0.5);    // now allowed
+  assert.equal(b.readyAt.heartseeker, 3 + D.SKILLS.heartseeker.cd + 1);
+  // every skill has a cooldown number
+  for (const sk of Object.values(D.SKILLS)) assert.equal(typeof sk.cd, 'number', sk.name);
+});
+
+test('Bloodreaver passive: hits can start bleeds and bleeds heal you', () => {
+  const ch = require('../tools/balance/sim').makeChar('human', 'duelist', 'bloodreaver', 50);
+  const b = practice(ch, 'challenge', () => 0.2);  // low rolls: the 25% bleed chance hits
+  ch.hp = 100;
+  Combat.act(ch, b, { type: 'attack' }, () => 0.2);
+  assert.ok(b.log.some(l => /is bleeding/.test(l)), 'a plain hit should start a bleed');
+  assert.ok(b.log.some(l => /Crimson Thirst: you recover/.test(l)) || b.over, 'the bleed tick should heal');
+  assert.ok(C.selfView(ch).pathPassive.name === 'Crimson Thirst');
+});
+
+test('every race has its own full kit, built from the same slots', () => {
+  const D = require('../server/game/data');
+  for (const race of Object.keys(D.RACES)) for (const [cls, c] of Object.entries(D.CLASSES)) {
+    const k = D.classKit(race, cls);
+    assert.equal(k.length, 4);
+    if (race !== 'human') assert.ok(k.every(([id]) => id !== D.classKit('human', cls).find(([, l]) => l)[0] || race === 'human'), `${race} ${cls}`);
+    for (const p of Object.keys(c.paths)) {
+      const pk = D.pathKit(race, p);
+      assert.equal(pk.length, 4);
+      for (const [id] of pk) assert.ok(D.SKILLS[id] && D.SKILLS[id].name && D.SKILLS[id].desc, id);
+    }
+  }
+  assert.equal(D.SKILLS.dragonoid_rend.effect.id, 'burn');
+  assert.ok(D.SKILLS.dragonoid_sanguinefeast.consumeBurn);
+  assert.equal(D.SKILLS.dragonoid_heartseeker.fromRound, 3);
+});
+
+// ---------- step 3: bestiary, zones, loot ----------
+const B = require('../server/game/bestiary');
+
+test('every zone points at real monsters, a real boss, and real loot items', () => {
+  for (const [id, z] of Object.entries(B.ZONE_DEFS)) {
+    for (const [m] of z.monsters) assert.ok(D.MONSTERS[m], `${id}: monster ${m}`);
+    assert.ok(D.MONSTERS[z.boss] && D.MONSTERS[z.boss].boss, `${id}: boss ${z.boss}`);
+    for (const [it] of B.dropsFor(z, 'boss')) assert.ok(D.ITEMS[it], `${id}: item ${it}`);
+  }
+});
+
+test('zone encounters stay inside the zone level range and at most 2 above the player', () => {
+  let s = 1; const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 200; i++) {
+    for (const f of B.encounter('gloamwood', 5, rng, { boss: false })) {
+      assert.ok(f.level >= 4 && f.level <= 7, `level ${f.level}`);
+    }
+  }
+  const [boss] = B.encounter('gloamwood', 5, rng, { boss: true });
+  assert.equal(boss.rank, 'boss'); assert.equal(boss.level, B.ZONE_DEFS.gloamwood.levels[1]);
+});
+
+test('elites are tougher than normal monsters and bosses always drop their trophy', () => {
+  const n = B.monsterAt('gnarlboar', 10, 'normal'), e = B.monsterAt('gnarlboar', 10, 'elite');
+  assert.ok(e.hp > n.hp * 2 && e.str > n.str);
+  const drops = B.dropsFor(B.ZONE_DEFS.mossbarrow, 'boss');
+  assert.ok(drops.some(([id, c]) => id === 'mudjaw_trophy' && c >= 1));
+});
+
+test('a boss wind-up lands next turn, and guarding cuts the blow', () => {
+  const hitWith = guard => {
+    const ch = hero('human', 'warden', null, 20);
+    const units = [Combat.foeUnit(B.monsterAt('mudjaw', 20, 'boss'), 'f0')];
+    const b = Combat.startBattle(ch, 'practice', () => 0.5, { units });
+    b.foes[0].effects.push({ id: 'windup', turns: 2, power: 2.2, move: 'Crushing Blow' });
+    const before = ch.hp;
+    Combat.act(ch, b, guard ? { type: 'guard' } : { type: 'attack', target: 'f0' }, () => 0.5);
+    assert.ok(b.log.some(l => /Crushing Blow/.test(l)));
+    return before - ch.hp;
+  };
+  const open = hitWith(false), braced = hitWith(true);
+  assert.ok(braced < open, `guarded ${braced} vs open ${open}`);
+});
+
+// ---------- step 5: gear and rarities ----------
+const Gear = require('../server/game/gear');
+
+test('gear: 6 rarities from Common to Mythic, and rarer means stronger', () => {
+  assert.deepEqual(Gear.RARITIES.map(r => r.name), ['Common', 'Uncommon', 'Rare', 'Notable', 'Legendary', 'Mythic', 'One of One']);
+  const atk = r => D.ITEMS[Gear.gearId(4, 'blade', r)].stats.atk;
+  for (let i = 1; i < 6; i++) assert.ok(atk(Gear.RARITIES[i].id) > atk(Gear.RARITIES[i - 1].id));
+  assert.equal(Object.keys(D.ITEMS[Gear.gearId(4, 'blade', 'mythic')].stats).length, 6); // base + 5 extra lines
+});
+
+test('gear: level requirement, charm slot, and stats reach the fight numbers', () => {
+  const ch = hero('human', 'duelist', null, 12);
+  const before = C.stats(ch);
+  C.addItem(ch, 'g2_blade_rare'); // Lv 20
+  assert.throws(() => C.equip(ch, 'g2_blade_rare'), /level 20/);
+  C.addItem(ch, 'g1_blade_rare'); C.equip(ch, 'g1_blade_rare');
+  C.addItem(ch, 'g1_amulet_notable'); C.equip(ch, 'g1_amulet_notable');
+  const after = C.stats(ch);
+  assert.ok(after.atk > before.atk && after.hp > before.hp && after.dodge > before.dodge);
+  assert.equal(ch.equipment.charm, 'g1_amulet_notable');
+  const old = C.load({ ...JSON.parse(JSON.stringify(ch)), equipment: { weapon: null, armor: null } });
+  assert.equal(old.equipment.charm, null);
+});
+
+test('gear: bosses always drop gear, never Common; only bosses drop Mythic', () => {
+  let s = 7; const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 300; i++) {
+    const id = Gear.roll(35, 'boss', 'warden', 1, rng);
+    assert.ok(id && D.ITEMS[id] && D.ITEMS[id].rarity !== 'common' && D.ITEMS[id].level === 30);
+    const n = Gear.roll(35, 'normal', 'warden', 1, rng);
+    if (n) assert.notEqual(D.ITEMS[n].rarity, 'mythic');
+    const e = Gear.roll(35, 'elite', 'warden', 2, rng);
+    if (e) assert.notEqual(D.ITEMS[e].rarity, 'mythic'); // Mythic only from bosses
+  }
+});
+
+test('One of One: named items, stronger than Mythic, never from monsters, only one copy ever', () => {
+  const oo = D.ITEMS.oo_rimefang, my = D.ITEMS[Gear.gearId(oo.tier, oo.kind, 'mythic')];
+  assert.equal(oo.rarity, 'oneofone'); assert.ok(oo.stats.atk > my.stats.atk);
+  let s = 11; const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2000; i++) { const id = Gear.roll(80, 'boss', 'duelist', 2, rng); assert.ok(!D.ITEMS[id].unique); }
+  Gear.setRegistry(Gear.memoryRegistry());
+  const w = new World(DB.open(':memory:'));
+  const a = C.createCharacter('Firsty', 'human'), b = C.createCharacter('Second', 'elf');
+  assert.equal(w.awardOneOfOne(a, 'oo_rimefang', 'forged'), true);
+  assert.equal(a.inventory.oo_rimefang, 1);
+  assert.equal(w.awardOneOfOne(b, 'oo_rimefang', 'forged'), false);
+  assert.equal(b.inventory.oo_rimefang, undefined);
+});
+
+// ---------- walking on maps ----------
+function walker(name, rng = () => 0.99) {
+  const store = DB.open(':memory:');
+  let t = 1000;
+  const world = new World(store, { rng, now: () => (t += 1000) });
+  const mk = (username) => {
+    const id = Number(store.q.insertUser.run(username, 's', 'h', Date.now()).lastInsertRowid);
+    const inbox = [];
+    world.connect(id, m => inbox.push(m));
+    const c = { id, inbox, last: tt => [...inbox].reverse().find(m => m.t === tt), do: m => world.handle(id, m) };
+    c.do({ t: 'char.create', name: username, race: 'human' });
+    return c;
+  };
+  return { world, mk: () => mk(name), mk2: n => mk(n) };
+}
+
+test('players start on the town map and walk tile by tile; walls and jumps are refused', () => {
+  const { world, mk } = walker('Ashe');
+  const a = mk();
+  const st = a.last('map.state');
+  assert.equal(st.map, 'reedhaven');
+  const map = world.maps.get('reedhaven');
+  assert.equal(map.isSolid(st.x, st.y), false);
+  a.do({ t: 'map.step', x: st.x, y: st.y - 1 });
+  assert.equal(world.online.get(a.id).ch.pos.y, st.y - 1);
+  a.do({ t: 'map.step', x: st.x, y: st.y + 5 });          // too far
+  assert.deepEqual(a.last('map.pos'), { t: 'map.pos', x: st.x, y: st.y - 1 });
+  // walk into the town hall wall from its door tile
+  const hall = map.objects('place').find(o => o.name === 'Town Hall');
+  const r = map.objectTiles(hall);
+  world.online.get(a.id).ch.pos = { map: 'reedhaven', x: r.x, y: r.y };
+  a.do({ t: 'map.step', x: r.x, y: r.y - 1 });
+  assert.equal(world.online.get(a.id).ch.pos.y, r.y);
+  a.do({ t: 'map.use' });
+  assert.deepEqual(a.last('map.use'), { t: 'map.use', action: 'townhall', name: 'Town Hall', target: null, shop: null, hall: null });
+});
+
+test('other players on the map see you arrive, move and leave', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk();
+  const b = mk2('Bryn');
+  assert.ok(b.last('map.state').players.some(p => p.name === 'Ashe'));
+  assert.equal(a.last('map.moved').player.name, 'Bryn');
+  const { x, y } = world.online.get(b.id).ch.pos;
+  b.do({ t: 'map.step', x, y: y - 1 });
+  assert.equal(a.last('map.moved').player.y, y - 1);
+  world.disconnect(b.id, world.online.get(b.id).send);
+  assert.equal(a.last('map.left').name, 'Bryn');
+});
+
+test('stepping in a spawn zone can start a real fight at the zone level', () => {
+  // rolls: rare npc miss (0.5), monster hit (0.01), pick first (0), level max (0.99)
+  const rolls = [0.5, 0.01, 0, 0.99];
+  let i = 0;
+  const { world, mk } = walker('Ashe', () => (i < rolls.length ? rolls[i++] : 0.5));
+  const a = mk();
+  const p = world.online.get(a.id);
+  p.ch.pos = { map: 'reedhaven', x: 40, y: 34 };
+  i = 0;
+  a.do({ t: 'map.step', x: 40, y: 33 });
+  const st = a.last('state');
+  assert.ok(st.battle, 'a fight started');
+  assert.equal(st.battle.foes[0].name, 'Sludgepup');
+  assert.equal(st.battle.foes[0].level, 3);
+  assert.equal(st.battle.place, 'Fenbrook Meadow');
+  a.do({ t: 'map.step', x: 40, y: 34 });
+  assert.equal(a.last('error').message, "You're in a fight!");
+});
+
+test('a rare visitor can turn up and leave a gift', () => {
+  const { world, mk } = walker('Ashe', () => 0);
+  const a = mk();
+  const p = world.online.get(a.id);
+  p.ch.pos = { map: 'reedhaven', x: 40, y: 34 };
+  const before = p.ch.inventory.tonic || 0;
+  a.do({ t: 'map.step', x: 40, y: 33 });
+  const ev = a.last('map.event');
+  assert.equal(ev.id, 'wandering_merchant');
+  assert.equal(p.ch.inventory.tonic, before + 1);
+});
+
+test('a new account without a character can say hello', () => {
+  const store = DB.open(':memory:');
+  const world = new World(store);
+  const id = Number(store.q.insertUser.run('newbie', 's', 'h', Date.now()).lastInsertRowid);
+  const inbox = [];
+  world.connect(id, m => inbox.push(m));
+  world.handle(id, { t: 'hello' });
+  assert.ok(!inbox.some(m => m.t === 'error'), JSON.stringify(inbox.filter(m => m.t === 'error')));
+});
+
+test('walking onto a town exit travels to the next map and arrives by the gate back', () => {
+  const { world, mk } = walker('Rover');
+  const a = mk();
+  const p = world.online.get(a.id);
+  const gate = world.maps.get('reedhaven').objects('place').find(o => o.name === 'Town Gate');
+  const r = world.maps.get('reedhaven').objectTiles(gate);
+  p.ch.pos = { map: 'reedhaven', x: r.x + 1, y: r.y };
+  a.do({ t: 'map.use' });
+  const tr = a.last('map.travel');
+  assert.equal(tr.to, 'port_varrow'); assert.equal(tr.name, 'Port Varrow');
+  const st = a.last('map.state');
+  assert.equal(st.map, 'port_varrow');
+  const pv = world.maps.get('port_varrow');
+  assert.ok(!pv.isSolid(st.x, st.y) && !pv.placeAt(st.x, st.y), 'arrives on an open tile');
+  const west = pv.objectTiles(pv.objects('place').find(o => o.name === 'West Gate'));
+  assert.ok(Math.abs(st.x - west.x) + Math.abs(st.y - west.y) < 6, 'arrives next to the west gate');
+  // and back again
+  p.ch.pos = { map: 'port_varrow', x: west.x, y: west.y };
+  a.do({ t: 'map.use' });
+  assert.equal(a.last('map.state').map, 'reedhaven');
+  // a road that isn't built yet
+  const east = pv.objectTiles(pv.objects('place').find(o => o.name === 'East Gate'));
+  p.ch.pos = { map: 'port_varrow', x: east.x, y: east.y };
+  a.do({ t: 'map.use' });
+  assert.match(a.last('error').message, /isn't open yet/);
 });

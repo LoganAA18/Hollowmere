@@ -23,6 +23,8 @@ function open(file) {
     CREATE TABLE IF NOT EXISTS market (
       id INTEGER PRIMARY KEY, seller TEXT NOT NULL, item TEXT NOT NULL,
       qty INTEGER NOT NULL, price INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS uniques (
+      item TEXT PRIMARY KEY, finder TEXT NOT NULL, found INTEGER NOT NULL);
   `);
 
   const q = {
@@ -48,6 +50,8 @@ function open(file) {
     listingById: db.prepare('SELECT * FROM market WHERE id = ?'),
     deleteListing: db.prepare('DELETE FROM market WHERE id = ?'),
     listings: db.prepare('SELECT * FROM market ORDER BY id DESC LIMIT 100'),
+    uniqueOwner: db.prepare('SELECT * FROM uniques WHERE item = ?'),
+    claimUnique: db.prepare('INSERT OR IGNORE INTO uniques (item, finder, found) VALUES (?, ?, ?)'),
     listingsBySeller: db.prepare('SELECT COUNT(*) AS n FROM market WHERE seller = ?'),
   };
 
