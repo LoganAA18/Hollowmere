@@ -54,7 +54,16 @@ const TAME = {
   stances: ['attack', 'follow', 'protect'],
   // Town stable (step 4): a gold sink. Starts with 2 spaces; each extra space costs more.
   stable: { start: 2, max: 30, priceBase: 250 }, // space n (3rd and up) costs priceBase x (n - 2)^2
-  movesAtStart: 1,           // wild moves a new companion knows (bond adds more in step 5)
+  movesAtStart: 1,
+  // Bond (step 5): 1-10. Points from fights together and treats; bond n -> n+1 needs pointsPerLevel x n.
+  bond: {
+    max: 10, pointsPerLevel: 10,
+    win: 1, toughWin: 3,     // per fight won together; elite or boss fights count as tough
+    treat: 5,                // per Beast Treat
+    secondMove: 3, statBoostAt: 5, statBoost: 0.05, thirdMove: 7, comboAt: 10,
+    tradeResetTo: 1,         // a traded companion starts over with its new owner (trading comes later)
+    bredStart: 3,            // babies you raise start here (breeding comes later)
+  },           // wild moves a new companion knows (bond adds more in step 5)
   // How each role spreads its stat points (shares add up to 1).
   roleSpread: {
     tank:       { str: 0.20, agi: 0.10, int: 0.05, vit: 0.35, spi: 0.20, luk: 0.10 },
@@ -250,6 +259,8 @@ const ITEMS = {
   tonic: { name: 'Marsh Tonic', type: 'consumable', heal: 30, price: 12, desc: 'Restores 30 HP.' },
   ether: { name: 'Glow Draught', type: 'consumable', mana: 15, price: 18, desc: 'Restores 15 MP.' },
   lure: { name: 'Bait Lure', type: 'consumable', tame: 0.2, price: 25, desc: 'Raises the tame chance in a fight.' },
+  beasttreat: { name: 'Beast Treat', type: 'consumable', treat: 5, price: 40, desc: 'Feed it to a companion outside a fight to raise its bond.' },
+  wildessence: { name: 'Wild Essence', type: 'material', price: 15, desc: 'What a released companion leaves behind. Used in breeding later.' },
   // materials
   reed: { name: 'Bogreed Fiber', type: 'material', price: 3, desc: 'Tough reed used in crafting.' },
   hide: { name: 'Mudhide Scrap', type: 'material', price: 5, desc: 'A scrap of rough hide.' },
@@ -284,7 +295,7 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
 }]));
 
 // The town NPC trader. Prices come from ITEMS; selling pays 40%.
-const SHOP = ['tonic', 'ether', 'lure', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
+const SHOP = ['tonic', 'ether', 'lure', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
 const SELL_RATE = 0.4;
 
 const TOWN = {

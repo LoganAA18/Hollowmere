@@ -245,7 +245,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'stable.store', 'stable.take', 'stable.buy', 'market.list', 'market.buy', 'market.cancel']);
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'market.list', 'market.buy', 'market.cancel']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -405,14 +405,16 @@ const HANDLERS = {
     const inStable = (p.ch.stable || []).findIndex(x => x.uid === uid);
     if (inStable >= 0) {
       const [gone] = p.ch.stable.splice(inStable, 1);
-      p.send({ t: 'toast', message: `${gone.nickname} wanders back into the wild.` });
+      C.addItem(p.ch, 'wildessence', 1);
+      p.send({ t: 'toast', message: `${gone.nickname} wanders back into the wild, leaving a Wild Essence.` });
       return;
     }
     const i = p.ch.pets.findIndex(x => x.uid === uid);
     if (i < 0) throw new C.GameError('No such companion.');
     const [pet] = p.ch.pets.splice(i, 1);
     if (p.ch.activePet === uid) p.ch.activePet = p.ch.pets[0]?.uid ?? null;
-    p.send({ t: 'toast', message: `${pet.nickname} wanders back into the wild.` });
+    C.addItem(p.ch, 'wildessence', 1);
+    p.send({ t: 'toast', message: `${pet.nickname} wanders back into the wild, leaving a Wild Essence.` });
   },
   'pet.rename'(p, { uid, nickname }) {
     const pet = p.ch.pets.find(x => x.uid === uid);
@@ -425,6 +427,10 @@ const HANDLERS = {
   'stable.store'(p, { uid }) { const pet = C.stablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} settles into the stable.` }); },
   'stable.take'(p, { uid }) { const pet = C.unstablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} trots over to you.` }); },
   'stable.buy'(p) { const cost = C.buyStableSlot(p.ch); p.send({ t: 'toast', message: `The stablehand builds another stall for ${cost} gold.` }); },
+  'pet.feed'(p, { uid }) {
+    const log = C.feedPet(p.ch, uid);
+    p.send({ t: 'toast', message: log.join(' ') });
+  },
   'pet.stance'(p, { uid, stance }) {
     const pet = p.ch.pets.find(x => x.uid === uid);
     if (!pet) throw new C.GameError('No such companion.');

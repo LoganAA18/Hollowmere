@@ -395,7 +395,7 @@
     const b = S.battle, m = S.me;
     const live = b.foes.filter(f => f.hp > 0);
     if (!live.find(f => f.key === S.target)) S.target = live[0] && live[0].key;
-    const consumables = Object.entries(m.inventory).filter(([id]) => item(id).type === 'consumable');
+    const consumables = Object.entries(m.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat);
     const pills = fx => fx.map(e => h('span', { class: 'pill fx' + (e.bad ? ' bad' : ' good'), title: S.content.effects[e.id].desc }, `${e.name} ${e.turns}`));
     const foeCard = f => h('div', { class: 'card foe-mini' + (f.hp <= 0 ? ' down' : '') + (f.key === S.target && !b.over ? ' targeted' : ''),
       role: f.hp > 0 ? 'button' : null, tabindex: f.hp > 0 ? 0 : null, 'aria-pressed': f.key === S.target,
@@ -430,6 +430,7 @@
             h('button', { class: 'btn', disabled: !b.yourTurn || !consumables.length, onclick: () => { S.sheet = 'battleItems'; render(); } }, 'Item'),
             h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'tame', target: S.target }) }, 'Tame'),
             h('button', { class: 'btn', disabled: !b.yourTurn, title: 'Brace: take much less damage for 2 turns (good against a big wind-up)', onclick: () => act({ type: 'guard' }) }, 'Guard'),
+            b.pet && b.pet.together && !b.pet.down ? h('button', { class: 'btn primary', disabled: !b.yourTurn, title: 'Bond 10 combo with your companion, once per fight', onclick: () => act({ type: 'together', target: S.target }) }, 'Together') : null,
             h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'flee' }) }, 'Flee')));
   }
   function skillsSheet(close) {
@@ -720,6 +721,9 @@
     return h('div', null, h('h2', null, p.nickname),
       h('p', { class: 'muted small' }, `Lv ${p.level} ${cap(p.quality)} ${S.content.monsters[p.id].name} · ${cap(ps.role)}`),
       h('p', { class: 'small' }, `HP ${p.hp}/${p.maxHp}` + (p.xpNext ? ` · XP ${p.xp}/${p.xpNext}` : ` · Max level (${p.maxLevel})`)),
+      h('p', { class: 'small' }, `Bond ${p.bond || 1}/10` + (p.bondNext ? ` · ${p.bondPts || 0}/${p.bondNext} to next` : ' · as strong as it gets')),
+      p.bondNext ? h('button', { class: 'btn sm', disabled: !(S.me.inventory.beasttreat > 0), onclick: () => send({ t: 'pet.feed', uid }) }, `Feed a Beast Treat (${S.me.inventory.beasttreat || 0})`) : null,
+      h('p', { class: 'muted small' }, 'Bond 3: second move · Bond 5: +5% stats · Bond 7: third move · Bond 10: Together combo in fights'),
       h('div', { class: 'stats' }, ['str', 'agi', 'int', 'vit', 'spi', 'luk'].map(k => h('div', { class: 'stat' }, h('b', null, String(ps[k] ?? '-')), h('span', null, k.toUpperCase())))),
       h('p', { class: 'muted small' }, `Attack ${ps.atk} · Spell ${ps.matk} · Defense ${ps.def} · Speed ${ps.spd}`),
       h('p', { class: 'muted small' }, 'Moves: ' + ((p.moves || []).map(mv => mv.name).join(', ') || 'none yet')),

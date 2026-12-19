@@ -967,3 +967,46 @@ test('stable step 4: you carry one companion; take swaps; tames overflow into th
   b2.foes[0].hp = 1;
   assert.throws(() => Combat.act(ch, b2, { type: 'tame', target: 'f0' }, () => 0.01), /stable are full/);
 });
+
+test('bond step 5: wins and treats raise bond; bond 3 teaches the second move, bond 5 boosts stats', () => {
+  const ch = C.createCharacter('Bondy', 'human');
+  ch.level = 10;
+  const pet = C.makePet(ch, 'sludgepup', 10, 'common', 'p1'); // moves: call, poisonspit
+  ch.pets.push(pet); ch.activePet = 'p1';
+  assert.equal(pet.bond, 1);
+  assert.deepEqual(C.petMoves(pet), ['call']);
+  const before = C.petStats(ch, pet).total;
+  ch.inventory.beasttreat = 10;
+  C.feedPet(ch, 'p1'); C.feedPet(ch, 'p1'); // 10 points: bond 2
+  assert.equal(pet.bond, 2);
+  C.addBond(ch, pet, 20); // bond 3
+  assert.equal(pet.bond, 3);
+  assert.deepEqual(C.petMoves(pet), ['call', 'poisonspit']);
+  C.addBond(ch, pet, 30 + 40); // bond 5
+  assert.equal(pet.bond, 5);
+  assert.ok(C.petStats(ch, pet).total > before);
+  // a win together gives a bond point
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup'] });
+  b.foes[0].hp = 1;
+  let guard = 0;
+  while (!b.over && guard++ < 20) Combat.act(ch, b, { type: 'attack' }, () => 0.5);
+  assert.equal(pet.bondPts, 1);
+  assert.throws(() => Combat.act(ch, Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup'] }), { type: 'item', item: 'beasttreat' }, () => 0.5), /outside a fight/);
+});
+
+test('bond step 5: Together needs bond 10 and works once per fight', () => {
+  const ch = C.createCharacter('Duo', 'human');
+  ch.level = 10; C.rest(ch);
+  const pet = C.makePet(ch, 'reedskulk', 10, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  let b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['mirebeetle'] });
+  if (!b.over && b.turn) assert.throws(() => Combat.act(ch, b, { type: 'together' }, () => 0.5), /bond 10/);
+  C.addBond(ch, pet, 10000);
+  assert.equal(pet.bond, 10);
+  b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['mirebeetle'] });
+  const hp = b.foes[0].hp;
+  Combat.act(ch, b, { type: 'together' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('move as one')));
+  assert.ok(b.foes.length === 0 || b.foes[0].hp < hp || b.over);
+  if (!b.over) assert.throws(() => Combat.act(ch, b, { type: 'together' }, () => 0.5), /Once per fight/);
+});

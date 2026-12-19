@@ -605,6 +605,7 @@ function act(ch, b, action, rng = Math.random) {
     case 'item': {
       const it = ITEMS[action.item];
       if (!it || it.type !== 'consumable') throw new C.GameError("You can't use that here.");
+      if (it.treat) throw new C.GameError('Feed treats to your companion outside a fight.');
       C.removeItem(ch, action.item, 1);
       const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`You drink a ${it.name} and recover ${ch.hp - before} HP.`); }
@@ -633,6 +634,38 @@ function act(ch, b, action, rng = Math.random) {
         b.escaped = (b.escaped || 0) + 1;
       } else {
         b.log.push(`The ${t.name} resists your call. It ${tameHint(ch, b, t)}`);
+      }
+      break;
+    }
+    case 'together': {
+      // bond 10 combo, once per fight; what it does depends on the companion's role
+      const u = b.allies.find(x => x.kind === 'pet' && alive(ch, x));
+      const pet = u && ch.pets.find(x => x.uid === u.uid);
+      if (!pet) throw new C.GameError('You need your companion on its feet.');
+      if ((pet.bond || 1) < D.TAME.bond.comboAt) throw new C.GameError(`Reach bond ${D.TAME.bond.comboAt} with ${pet.nickname} first.`);
+      if (b.togetherUsed) throw new C.GameError('Once per fight.');
+      b.togetherUsed = true;
+      const role = (MONSTERS[pet.id] && MONSTERS[pet.id].role) || 'skirmisher';
+      const t = pick();
+      b.log.push(`You and ${pet.nickname} move as one!`);
+      if (role === 'support') {
+        const before = ch.hp;
+        ch.hp = Math.min(C.stats(ch).hp, ch.hp + Math.round(C.stats(ch).hp * 0.3));
+        self.effects = self.effects.filter(e => !(EFFECTS[e.id] && EFFECTS[e.id].bad));
+        b.log.push(`${pet.nickname} mends you for ${ch.hp - before} HP and clears your ailments.`);
+      } else if (role === 'tank') {
+        addEffect(ch, b, self, { id: 'guard', turns: 2 }); addEffect(ch, b, self, { id: 'harden', turns: 2 });
+        if (t) strike(ch, b, u, t, { power: 1.2 }, rng);
+        b.log.push(`${pet.nickname} plants itself in front of you.`);
+      } else if (role === 'caster') {
+        if (t) {
+          const d = strike(ch, b, u, t, { power: 1.6, magic: true }, rng);
+          const hex = C.petMoves(pet).map(id => B.MOVES[id]).find(mv => mv && mv.kind === 'hex');
+          if (d > 0 && hex && t.hp > 0) tryInflict(ch, b, t, { ...hex.effect, chance: 1 }, unitStats(ch, u), rng);
+        }
+      } else if (t) {
+        strike(ch, b, self, t, { power: 1.3 }, rng);
+        if (t.hp > 0) strike(ch, b, u, t, { power: 1.5, critBonus: role === 'skirmisher' ? 0.25 : 0 }, rng);
       }
       break;
     }
@@ -852,7 +885,11 @@ function win(ch, b, rng) {
   b.log.push(...C.gainXp(ch, xp));
   // the companion that fought with you (even if knocked out) earns a share
   const { pet } = syncPet(ch, b);
-  if (pet) b.log.push(...C.petGainXp(ch, pet, Math.round(xp * D.TAME.petXpShare)));
+  if (pet) {
+    b.log.push(...C.petGainXp(ch, pet, Math.round(xp * D.TAME.petXpShare)));
+    const tough = b.defeated.some(f => f.rank === 'elite' || f.boss);
+    b.log.push(...C.addBond(ch, pet, tough ? D.TAME.bond.toughWin : D.TAME.bond.win));
+  }
   b.loot = loot;
 }
 
@@ -867,7 +904,7 @@ function view(ch, b) {
     me: { effects: fx(self), resolve: self.resolve, combo: self.combo, charge: self.charge },
     used: b.used,
     readyAt: b.readyAt || {},
-    pet: (u => u ? { name: u.name, hp: Math.max(0, u.hp), maxHp: u.maxHp, down: u.hp <= 0 } : null)(b.allies.find(u => u.kind === 'pet')),
+    pet: (u => u ? { name: u.name, hp: Math.max(0, u.hp), maxHp: u.maxHp, down: u.hp <= 0, together: !b.togetherUsed && ((ch.pets.find(x => x.uid === u.uid) || {}).bond || 1) >= D.TAME.bond.comboAt } : null)(b.allies.find(u => u.kind === 'pet')),
     spirit: b.allies.find(u => u.kind === 'spirit' && u.turnsLeft > 0) ? true : false,
     foes: b.foes.map(f => ({ key: f.key, name: f.name, level: f.level, hp: f.hp, maxHp: f.maxHp, boss: f.boss, rank: f.rank, effects: fx(f) })),
     next: b.queue.map(k => unitByKey(b, k)).filter(u => u && alive(ch, u)).map(u => (u.kind === 'player' ? 'You' : u.name)),

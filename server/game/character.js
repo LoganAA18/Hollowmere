@@ -139,8 +139,9 @@ function petXpForLevel(level) {
 function petStats(ch, pet) {
   const L = pet.level || 1;
   const owner = baseStats(ch);
-  const total = STAT_KEYS.length * R.start + petQuality(pet).growth * (L - 1)
-    + T.tamerBonus * (effective(owner.spi) + effective(owner.luk));
+  const total = (STAT_KEYS.length * R.start + petQuality(pet).growth * (L - 1)
+    + T.tamerBonus * (effective(owner.spi) + effective(owner.luk)))
+    * ((pet.bond || 1) >= T.bond.statBoostAt ? 1 + T.bond.statBoost : 1);
   const spread = T.roleSpread[petRole(pet)];
   const capped = L <= 100; // past Lv 100 the per-stat cap lifts (Legendary and Mythic only)
   const base = {};
@@ -207,15 +208,48 @@ function roomForPet(ch) {
   return null;
 }
 
+// ---------- bond ----------
+const BD = () => T.bond;
+const bondNeed = level => BD().pointsPerLevel * level;
+function addBond(ch, pet, points) {
+  const log = [];
+  pet.bond = pet.bond || 1; pet.bondPts = (pet.bondPts || 0) + points;
+  while (pet.bond < BD().max && pet.bondPts >= bondNeed(pet.bond)) {
+    pet.bondPts -= bondNeed(pet.bond);
+    pet.bond += 1;
+    log.push(`Your bond with ${pet.nickname} grows to ${pet.bond}!` + bondUnlockText(pet));
+  }
+  if (pet.bond >= BD().max) pet.bondPts = 0;
+  return log;
+}
+function bondUnlockText(pet) {
+  const b = BD();
+  if (pet.bond === b.secondMove && moveList(pet).length > 1) return ` It learns ${B_MOVE_NAME(moveList(pet)[1])}.`;
+  if (pet.bond === b.statBoostAt) return ' It grows stronger (+5% stats).';
+  if (pet.bond === b.thirdMove && moveList(pet).length > 2) return ` It learns ${B_MOVE_NAME(moveList(pet)[2])}.`;
+  if (pet.bond === b.comboAt) return ' You can now fight Together in battle.';
+  return '';
+}
+function feedPet(ch, uid) {
+  const pet = [...ch.pets, ...(ch.stable || [])].find(x => x.uid === uid);
+  if (!pet) throw new GameError('No such companion.');
+  if ((pet.bond || 1) >= BD().max) throw new GameError(`${pet.nickname}'s bond is already as strong as it gets.`);
+  if (!(ch.inventory.beasttreat > 0)) throw new GameError('You have no Beast Treats.');
+  removeItem(ch, 'beasttreat', 1);
+  return [`${pet.nickname} gobbles the treat happily.`, ...addBond(ch, pet, BD().treat)];
+}
+const moveList = pet => (D.MONSTERS[pet.id] && D.MONSTERS[pet.id].moves) || [];
+
 // Moves a companion knows: the first of its wild moves now; bond unlocks more later (step 5).
 function petMoves(pet) {
-  const all = (D.MONSTERS[pet.id] && D.MONSTERS[pet.id].moves) || [];
-  return all.slice(0, T.movesAtStart + (pet.extraMoves || 0));
+  const bond = pet.bond || 1;
+  const extra = (bond >= BD().secondMove ? 1 : 0) + (bond >= BD().thirdMove ? 1 : 0);
+  return moveList(pet).slice(0, T.movesAtStart + extra);
 }
 
 // A freshly tamed (or bred) companion at a level, at full HP.
 function makePet(ch, id, level, quality, uid) {
-  const pet = { uid, id, nickname: D.MONSTERS[id].name, quality: quality || 'common', level: 1, xp: 0, hp: 0, stance: 'follow' };
+  const pet = { uid, id, nickname: D.MONSTERS[id].name, quality: quality || 'common', level: 1, xp: 0, hp: 0, stance: 'follow', bond: 1, bondPts: 0 };
   pet.level = Math.max(1, Math.min(level || 1, petMaxLevel(ch, pet)));
   pet.hp = petStats(ch, pet).hp;
   return pet;
@@ -242,13 +276,14 @@ function fixPet(ch, pet) {
   pet.level = Math.min(pet.level, Math.max(1, petMaxLevel(ch, pet)));
   if (pet.xp == null) pet.xp = 0;
   if (!T.stances.includes(pet.stance)) pet.stance = 'follow';
+  if (!pet.bond) { pet.bond = 1; pet.bondPts = 0; }
   const max = petStats(ch, pet).hp;
   if (pet.hp == null || pet.hp > max) pet.hp = max;
 }
 
 function petView(ch, pet) {
   const s = petStats(ch, pet);
-  return { ...pet, stats: s, maxHp: s.hp, moves: petMoves(pet).map(id => ({ id, name: B_MOVE_NAME(id) })), xpNext: pet.level >= petMaxLevel(ch, pet) ? null : petXpForLevel(pet.level), maxLevel: petMaxLevel(ch, pet) };
+  return { ...pet, stats: s, maxHp: s.hp, bondNext: pet.bond >= T.bond.max ? null : bondNeed(pet.bond || 1), moves: petMoves(pet).map(id => ({ id, name: B_MOVE_NAME(id) })), xpNext: pet.level >= petMaxLevel(ch, pet) ? null : petXpForLevel(pet.level), maxLevel: petMaxLevel(ch, pet) };
 }
 
 function title(ch) {
@@ -476,5 +511,5 @@ module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
-  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
+  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, addBond, feedPet, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
 };
