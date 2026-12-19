@@ -5,10 +5,10 @@ const { World } = require('../server/game/world');
 const { parseDuration } = require('../server/game/admin');
 const { createServer } = require('../server/server');
 
-function setup({ devKit = true } = {}) {
+function setup() {
   const store = DB.open(':memory:');
   let clock = 1_000_000;
-  const world = new World(store, { rng: () => 0.5, now: () => clock, staff: { devKit } });
+  const world = new World(store, { rng: () => 0.5, now: () => clock, staff: {} });
   const mk = (username, role = 'player', race = 'human') => {
     const id = Number(store.q.insertUser.run(username, 's', 'h', Date.now()).lastInsertRowid);
     if (role !== 'player') store.q.setRole.run(role, id);
@@ -144,14 +144,17 @@ test('dev kit: give, gold, level, heal, pet, spawn', () => {
   assert.match(err(adm.cmd('/give me oo_rimefang')), /only be earned/);
 });
 
-test('dev kit off: admins keep moderation, only the owner can spawn', () => {
-  const { mk } = setup({ devKit: false });
-  const adm = mk('Ada', 'admin');
-  const own = mk('Logan', 'owner');
-  assert.match(err(adm.cmd('/gold me 5')), /turned off/);
-  own.cmd('/gold me 5');
-  assert.equal(own.ch().gold, 30);
-  assert.ok(!adm.cmd('/help').lines.some(l => /\/spawn/.test(l.text)));
+test('mods can teleport but not use the dev kit', () => {
+  const { mk, world } = setup();
+  const mod = mk('Mara', 'mod');
+  const bob = mk('Bob');
+  const other = world.maps.list().find(m => m !== bob.ch().pos.map);
+  mod.cmd(`/tp ${other}`);
+  assert.equal(mod.ch().pos.map, other);
+  mod.cmd('/summon Bob');
+  assert.equal(bob.ch().pos.map, other);
+  assert.match(err(mod.cmd('/gold me 5')), /needs an Admin/);
+  assert.ok(!mod.cmd('/help').lines.some(l => /\/spawn/.test(l.text)));
 });
 
 test('staff commands typed in chat run and are never posted', () => {

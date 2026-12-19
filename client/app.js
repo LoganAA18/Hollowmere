@@ -1094,10 +1094,13 @@
           admin ? btn('Ban for good', run(() => `/ban ${who()} perm ${why()}`, 'name', 'reason'), 'danger') : null,
           btn('Unban', run(() => `/unban ${who()}`, 'name')),
           btn('Clear their chat', run(() => `/clearchat ${who()}`, 'name')),
-          btn('Staff log', () => cmd(who() ? `/log ${who()}` : '/log'))),
-        admin ? h('div', { class: 'btnrow', style: 'margin-top:6px' },
+          btn('Staff log', () => cmd(who() ? `/log ${who()}` : '/log')),
           btn('Go to them', run(() => `/goto ${who()}`, 'name')),
-          btn('Bring them here', run(() => `/summon ${who()}`, 'name')),
+          btn('Bring them here', run(() => `/summon ${who()}`, 'name'))),
+        h('div', { class: 'field' }, h('label', null, 'Teleport'), h('div', { class: 'row', style: 'gap:6px' },
+          h('select', { onchange: e => { F.map = e.target.value; } }, h('option', { value: '' }, 'Pick a map'), (st.maps || []).map(id => h('option', { value: id, selected: F.map === id }, id.replace(/_/g, ' ')))),
+          btn('Go', run(() => `/tp ${F.map}`, 'map')))),
+        admin ? h('div', { class: 'btnrow', style: 'margin-top:6px' },
           btn('End their fight', run(() => `/endfight ${who()}`, 'name')),
           btn('Make mod', run(() => `/setrole ${who()} mod`, 'name')),
           st.role === 'owner' ? btn('Make admin', run(() => `/setrole ${who()} admin`, 'name')) : null,
@@ -1119,9 +1122,6 @@
           btn('Set level', run(() => `/level ${who() || 'me'} ${F.qty}`, 'qty')),
           btn('Stat points', run(() => `/points ${who() || 'me'} ${F.qty}`, 'qty'))),
         h('div', { class: 'btnrow', style: 'margin-top:6px' }, btn('Full heal + energy', () => cmd(`/heal ${who() || 'me'}`))),
-        h('div', { class: 'field' }, h('label', null, 'Teleport'), h('div', { class: 'row', style: 'gap:6px' },
-          h('select', { onchange: e => { F.map = e.target.value; } }, h('option', { value: '' }, 'Pick a map'), (st.maps || []).map(id => h('option', { value: id, selected: F.map === id }, id.replace(/_/g, ' ')))),
-          btn('Go', run(() => `/tp ${F.map}`, 'map')))),
         admin ? h('div', { class: 'btnrow', style: 'margin-top:6px' }, btn('Announce (uses Reason box)', run(() => `/say ${why()}`, 'reason'))) : null) : null);
   }
 

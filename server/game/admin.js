@@ -4,16 +4,15 @@
 //
 // Roles live on the ACCOUNT, so a ban or a role covers all of an account's characters.
 //   player    everyone
-//   mod       moderators: look players up, warn, mute, kick, ban up to 7 days, clear chat
-//   admin     everything a mod can do + the dev kit, permanent bans, making mods
+//   mod       moderators: look players up, warn, mute, kick, ban up to 7 days, clear chat, teleport
+//   admin     everything a mod can do + the dev kit (on the live server too), permanent bans, making mods
 //   owner     everything + making admins. Set with HOLLOWMERE_OWNER or tools/admin/set-role.js
 //
 // Staff type commands in chat ("/ban Bram 1d spamming") or use the Staff tab, which sends
 // the same commands. Every staff action is written to the staff log (mod_log table), so
 // staff can be held to account too.
 //
-// DEV_KIT=off (environment) turns the dev kit off for everyone but the owner, for the live
-// server: spawning gold and items there would hurt the economy.
+// Logan (2026-12-19): moderators can teleport, and admins keep the dev kit on the live server.
 
 const D = require('./data');
 const C = require('./character');
@@ -68,9 +67,8 @@ const search = (table, q, max = 30) => {
 };
 
 class Staff {
-  constructor(world, { devKit = process.env.DEV_KIT !== 'off', owner = process.env.HOLLOWMERE_OWNER } = {}) {
+  constructor(world, { owner = process.env.HOLLOWMERE_OWNER } = {}) {
     this.world = world;
-    this.devKit = devKit;
     this.ownerName = owner ? String(owner).toLowerCase() : null; // that account is always Owner, even if made later
   }
   get q() { return this.world.store.q; }
@@ -107,7 +105,7 @@ class Staff {
     if (role === 'player') return null;
     return { role, name: ROLE_NAME[role], devKit: this.devKitFor(p), maps: this.world.maps.list ? this.world.maps.list() : [] };
   }
-  devKitFor(p) { return this.rank(p) >= RANK.admin && (this.devKit || p.role === 'owner'); }
+  devKitFor(p) { return this.rank(p) >= RANK.admin; }
   badge(p) { return BADGE[p.role] || null; }
 
   log(p, action, target, detail = '') {
@@ -151,7 +149,6 @@ class Staff {
       if (this.rank(p) < RANK.mod) fail('Unknown command.');
       if (!cmd) fail(`No command /${name}. Type /help for the list.`);
       if (this.rank(p) < RANK[cmd.role]) fail(`/${name} needs ${cmd.role === 'owner' ? 'the Owner' : `an ${ROLE_NAME[cmd.role]}`}.`);
-      if (cmd.devKit && !this.devKitFor(p)) fail('The dev kit is turned off on this server.');
       cmd.run.call(this, p, args, say);
       if (cmd.logged !== false) this.log(p, ALIASES[name] || name, args[0] && cmd.target !== false ? args[0] : '', args.join(' '));
     } catch (e) {
@@ -181,7 +178,6 @@ const COMMANDS = {
       if (this.rank(p) < RANK[c.role] || (c.devKit && !this.devKitFor(p))) continue;
       say(`${c.usage}  ${c.help}`);
     }
-    if (this.rank(p) >= RANK.admin && !this.devKitFor(p)) say('(The dev kit is off on this server.)');
   } },
 
   whois: { role: 'mod', logged: false, usage: '/who Name', help: 'Account, characters, status and where they are.', run(p, [name], say) {
@@ -279,13 +275,13 @@ const COMMANDS = {
     say(`${t.name}'s account is now ${ROLE_NAME[role]}.`);
   } },
 
-  goto: { role: 'admin', usage: '/goto Name', help: 'Teleports you to a player.', run(p, [name], say) {
+  goto: { role: 'mod', usage: '/goto Name', help: 'Teleports you to a player.', run(p, [name], say) {
     const t = this.target(p, name, { online: true });
     if (t.online === p) fail("That's you.");
     moveTo(this.world, p, t.online.ch.pos.map, t.online.ch.pos.x, t.online.ch.pos.y);
     say(`You step next to ${t.name}.`);
   } },
-  summon: { role: 'admin', usage: '/summon Name', help: 'Brings a player to you.', run(p, [name], say) {
+  summon: { role: 'mod', usage: '/summon Name', help: 'Brings a player to you.', run(p, [name], say) {
     const t = this.target(p, name, { online: true });
     if (t.online === p) fail("That's you.");
     if (this.world.fighting(t.online)) fail(`${t.name} is in a fight.`);
@@ -293,7 +289,7 @@ const COMMANDS = {
     t.online.send({ t: 'toast', message: `${p.ch.name} summoned you.` });
     say(`${t.name} is here.`);
   } },
-  teleport: { role: 'admin', target: false, usage: '/tp map [x y]', help: 'Teleports you to a map (its start, or a tile).', run(p, [map, x, y], say) {
+  teleport: { role: 'mod', target: false, usage: '/tp map [x y]', help: 'Teleports you to a map (its start, or a tile).', run(p, [map, x, y], say) {
     const m = this.world.maps.get(String(map || ''));
     if (!m) fail(`No map ${map}.${this.world.maps.list ? ` Maps: ${this.world.maps.list().join(', ')}.` : ''}`);
     let at = m.spawn();
@@ -315,7 +311,7 @@ const COMMANDS = {
     say(`${t.name}'s fight is over.`);
   } },
 
-  // ---------------- dev kit (admins; off on the live server) ----------------
+  // ---------------- dev kit (admins, live server too) ----------------
   spawn: { role: 'admin', devKit: true, target: false, usage: '/spawn monster [level]', help: 'Starts a fight with any monster.', run(p, [id, level], say) {
     const mid = find(D.MONSTERS, id);
     if (!mid) fail(`No monster ${id}. Try /monsters ${id || ''}`.trim());
