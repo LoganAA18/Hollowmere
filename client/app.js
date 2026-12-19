@@ -102,7 +102,7 @@
         else { S.unread = true; renderTabs(); }
         break;
       }
-      case 'market': S.market = m.listings; S.myBids = m.myBids || []; S.box = m.box || []; render(); break;
+      case 'market': S.market = m.listings; S.myBids = m.myBids || []; S.box = m.box || []; S.supply = m.supply || []; render(); break;
       case 'trades': S.trades = m.trades; render(); break;
       case 'orders': S.orders = m.orders; render(); break;
       case 'tradePeek': S.peek = m; render(); break;
@@ -1110,7 +1110,34 @@
         h('div', { class: 'meta' }, listingName(b), h('span', { class: 'muted small' }, `You bid ${b.amount} g · asking ${b.price} g · from ${b.seller}`)),
         h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'market.bidCancel', id: b.id }) }, 'Take back')))))] : null,
       h('div', { class: 'section-title' }, 'For sale'),
-      others.length ? h('div', { class: 'list' }, others.map(row)) : h('p', { class: 'muted' }, 'Nothing for sale right now.'));
+      others.length ? h('div', { class: 'list' }, others.map(row)) : h('p', { class: 'muted' }, 'Nothing for sale right now.'),
+      supplyView());
+  }
+  // Standing orders to buy ore, gems or fish at a set price each (gold held up front).
+  function supplyView() {
+    const list = S.supply || [];
+    return [h('div', { class: 'section-title' }, 'Supply orders'),
+      h('p', { class: 'muted small' }, 'Standing orders to buy ore, gems or fish at a set price each. Fill part or all of one with what you have; you are paid right away (5% tax) and the items go to the buyer\'s box.'),
+      list.length ? h('div', { class: 'list' }, list.map(o => {
+        const have = S.me.inventory[o.item] || 0, n = Math.min(have, o.left);
+        return h('div', { class: 'item' },
+          h('div', { class: 'meta' }, itemName(o.item, ` · ${o.left} wanted`), h('span', { class: 'muted small' }, `${o.price} g each · from ${o.mine ? 'you' : o.owner}` + (!o.mine && have ? ` · you have ${have}` : ''))),
+          h('div', { class: 'actions' }, o.mine ? h('button', { class: 'btn sm', onclick: () => send({ t: 'supply.cancel', id: o.id }) }, 'Close')
+            : h('button', { class: 'btn sm primary', disabled: !n, onclick: () => send({ t: 'supply.fill', id: o.id, qty: n }) }, n ? `Sell ${n}` : 'Sell')));
+      })) : h('p', { class: 'muted small' }, 'No supply orders right now.'),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { S.sheet = 'supply'; render(); } }, 'Post a supply order')];
+  }
+  function supplySheet(close) {
+    const items = Object.keys(S.content.items).filter(id => /^(ore|gem|fish)_t\d$/.test(id));
+    const pick = h('select', null, items.map(id => h('option', { value: id }, item(id).name)));
+    const qty = h('input', { type: 'number', min: 1, value: 50, inputmode: 'numeric' });
+    const price = h('input', { type: 'number', min: 1, value: 10, inputmode: 'numeric' });
+    const note = h('p', { class: 'muted small' });
+    const upd = () => { note.textContent = `Holds ${(Number(qty.value) || 0) * (Number(price.value) || 0)} gold until it fills or you close it. You have ${S.me.gold}.`; };
+    qty.addEventListener('input', upd); price.addEventListener('input', upd); upd();
+    return h('div', null, h('h2', null, 'Post a supply order'),
+      h('label', null, 'What you want'), pick, h('label', null, 'How many'), qty, h('label', null, 'Gold each'), price, note,
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: () => { send({ t: 'supply.post', item: pick.value, qty: Number(qty.value), price: Number(price.value) }); close(); } }, 'Post'));
   }
   function bidSheet(id, close) {
     const l = (S.market || []).find(x => x.id === id);
@@ -1203,6 +1230,7 @@
     else if (S.sheet.listItem) body = sellSheet(S.sheet.listItem, close);
     else if (S.sheet.bid) body = bidSheet(S.sheet.bid, close);
     else if (S.sheet === 'hire') body = hireCrafterSheet();
+    else if (S.sheet === 'supply') body = supplySheet(close);
     else if (S.sheet === 'inn') body = innSheet(close);
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
     else if (S.sheet === 'breed') body = breedSheet(close);

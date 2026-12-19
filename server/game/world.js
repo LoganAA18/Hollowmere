@@ -770,7 +770,8 @@ const HANDLERS = {
     }).filter(Boolean);
     const box = this.store.q.boxFor.all(p.ch.name).map(b => ({ id: b.id, item: b.item, qty: b.qty, pet: b.pet ? JSON.parse(b.pet).nickname : null, note: b.note }));
     const ids = [...listings.map(l => l.item), ...myBids.map(b => b.item), ...box.map(b => b.item)];
-    p.send({ t: 'market', listings, myBids, box, defs: defsFor(ids) });
+    const supply = this.store.q.supplyOrders.all().map(o => ({ ...o, left: o.want - o.filled, mine: o.owner.toLowerCase() === me }));
+    p.send({ t: 'market', listings, myBids, box, supply, defs: defsFor(ids) });
     return false;
   },
   'market.list'(p, { item, qty, price, duration }) {
@@ -888,6 +889,47 @@ const HANDLERS = {
       this.store.q.insertBox.run(l.seller, l.pet ? 'companion' : l.item, l.qty, l.pet || null, 'Taken down', this.now());
     });
     p.send({ t: 'toast', message: 'Taken down. It is in your trading post box; the listing fee is not refunded.' });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  // Supply orders (J9): a standing order to buy a gathered material (ore, gems, fish) at a set
+  // price each. The gold for all of it is held; anyone holding the items can fill part or all,
+  // is paid as they hand them over (5% tax), and the items go to the poster's box.
+  'supply.post'(p, { item, qty, price }) {
+    if (!/^(ore|gem|fish)_t\d$/.test(String(item)) || !ITEMS[item]) throw new C.GameError('Supply orders are for ore, gems and fish.');
+    qty = int(qty, 1, 5000, 'Amount');
+    price = int(price, 1, 100000, 'Price each');
+    if (this.store.q.supplyByOwner.get(p.ch.name).n >= MAX_ORDERS) throw new C.GameError(`You can have ${MAX_ORDERS} supply orders at once.`);
+    const total = qty * price;
+    if (p.ch.gold < total) throw new C.GameError(`The order holds all the gold up front: ${total} gold.`);
+    this.store.tx(() => { p.ch.gold -= total; this.store.q.insertSupply.run(p.ch.name, item, qty, price, this.now()); this.save(p); });
+    p.send({ t: 'toast', message: `Supply order posted: ${qty} × ${ITEMS[item].name} at ${price} gold each. ${total} gold is held.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  'supply.fill'(p, { id, qty }) {
+    const o = this.store.q.supplyById.get(Number(id));
+    if (!o) throw new C.GameError('That supply order is gone.');
+    if (o.owner.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError('That is your own order.');
+    const left = o.want - o.filled;
+    qty = int(qty, 1, left, 'Amount');
+    if ((p.ch.inventory[o.item] || 0) < qty) throw new C.GameError(`You don't have ${qty} × ${ITEMS[o.item].name}.`);
+    const gross = qty * o.price, tax = saleTax(gross);
+    this.store.tx(() => {
+      C.removeItem(p.ch, o.item, qty);
+      p.ch.gold += gross - tax;
+      this.store.q.insertBox.run(o.owner, o.item, qty, null, `Supply order, from ${p.ch.name}`, this.now());
+      if (qty === left) this.store.q.deleteSupply.run(o.id); else this.store.q.fillSupply.run(qty, o.id);
+      this.save(p);
+    });
+    this.notify(o.owner, `${p.ch.name} filled ${qty} of your ${o.want} × ${ITEMS[o.item].name}${qty === left ? ' (order complete)' : ''}. They are in your trading post box.`);
+    p.send({ t: 'toast', message: `Sold ${qty} × ${ITEMS[o.item].name} for ${gross - tax} gold (after the ${tax} gold tax).` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  'supply.cancel'(p, { id }) {
+    const o = this.store.q.supplyById.get(Number(id));
+    if (!o || o.owner.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('Not your supply order.');
+    const back = (o.want - o.filled) * o.price;
+    this.store.tx(() => { this.store.q.deleteSupply.run(o.id); p.ch.gold += back; this.save(p); });
+    p.send({ t: 'toast', message: `Supply order closed. ${back} gold is back.` });
     HANDLERS['market.browse'].call(this, p);
   },
   // Take things out of the trading post box: one entry, or all that fit.

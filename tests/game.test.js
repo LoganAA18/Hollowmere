@@ -1906,3 +1906,27 @@ test('J8 world: Masterwork forge handler announces and awards a One of One once'
   s.do({ t: 'masterwork.forge', scroll: 'scroll_mwl_plate', boss: 'mudjaw' });
   assert.equal(s.last('masterwork.done').item, 'g0_plate_legendary~Grand');
 });
+
+test('supply orders: gold held up front, partial fills pay the filler, items go to the box', () => {
+  const { mk, world } = setup();
+  const s = mk('smith'), m = mk('miner');
+  s.do({ t: 'char.create', name: 'Anvil', race: 'dwarf' });
+  m.do({ t: 'char.create', name: 'Digby', race: 'orc' });
+  const anvil = world.online.get(s.id).ch, digby = world.online.get(m.id).ch;
+  anvil.gold = 1000; digby.gold = 0; digby.inventory.ore_t2 = 30;
+  s.do({ t: 'supply.post', item: 'hide', qty: 5, price: 2 });
+  assert.match(s.last('error').message, /ore, gems and fish/);
+  s.do({ t: 'supply.post', item: 'ore_t2', qty: 50, price: 12 });
+  assert.equal(anvil.gold, 400);
+  const o = m.last('market') ? null : null; m.do({ t: 'market.browse' });
+  const so = m.last('market').supply[0];
+  assert.equal(so.left, 50);
+  m.do({ t: 'supply.fill', id: so.id, qty: 20 });
+  assert.equal(digby.gold, 240 - 12, '5% tax');
+  assert.equal(digby.inventory.ore_t2, 10);
+  s.do({ t: 'market.browse' });
+  assert.equal(s.last('market').box[0].qty, 20);
+  assert.equal(s.last('market').supply[0].left, 30);
+  s.do({ t: 'supply.cancel', id: so.id });
+  assert.equal(anvil.gold, 400 + 30 * 12);
+});

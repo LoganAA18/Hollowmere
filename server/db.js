@@ -45,6 +45,9 @@ function open(file) {
       id INTEGER PRIMARY KEY, listing INTEGER NOT NULL, bidder TEXT NOT NULL, amount INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS post_box (
       id INTEGER PRIMARY KEY, owner TEXT NOT NULL, item TEXT, qty INTEGER NOT NULL DEFAULT 1, pet TEXT, note TEXT, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS supply_orders (
+      id INTEGER PRIMARY KEY, owner TEXT NOT NULL, item TEXT NOT NULL, want INTEGER NOT NULL, filled INTEGER NOT NULL DEFAULT 0,
+      price INTEGER NOT NULL, created INTEGER NOT NULL);
   `);
 
   const q = {
@@ -86,6 +89,12 @@ function open(file) {
     orderById: db.prepare('SELECT * FROM job_orders WHERE id = ?'),
     deleteOrder: db.prepare('DELETE FROM job_orders WHERE id = ?'),
     ordersFor: db.prepare("SELECT * FROM job_orders WHERE owner = ? COLLATE NOCASE OR worker = ? COLLATE NOCASE OR (worker = '' AND job = ?) ORDER BY id DESC LIMIT 50"),
+    insertSupply: db.prepare('INSERT INTO supply_orders (owner, item, want, price, created) VALUES (?, ?, ?, ?, ?)'),
+    supplyById: db.prepare('SELECT * FROM supply_orders WHERE id = ?'),
+    supplyOrders: db.prepare('SELECT * FROM supply_orders ORDER BY id DESC LIMIT 100'),
+    supplyByOwner: db.prepare('SELECT COUNT(*) AS n FROM supply_orders WHERE owner = ? COLLATE NOCASE'),
+    fillSupply: db.prepare('UPDATE supply_orders SET filled = filled + ? WHERE id = ?'),
+    deleteSupply: db.prepare('DELETE FROM supply_orders WHERE id = ?'),
     ordersByOwner: db.prepare('SELECT COUNT(*) AS n FROM job_orders WHERE owner = ? COLLATE NOCASE'),
     insertTrade: db.prepare('INSERT INTO trades (sender, recipient, give, want, created) VALUES (?, ?, ?, ?, ?)'),
     tradeById: db.prepare('SELECT * FROM trades WHERE id = ?'),
