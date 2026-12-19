@@ -36,7 +36,7 @@ clan bosses and clan sieges later. Code: `server/game/combat.js` (the fight),
 | Extra monsters | each player past the first brings one more zone encounter |
 | Map-tile monster | one of it per player (a boss comes alone) |
 | Boss HP | +80% per extra player (2 players = 1.8x, 4 = 3.4x) |
-| Rewards | XP and gold pool +10% per extra player, split evenly |
+| Rewards | XP and gold pool +10% per extra player; gold splits evenly, XP splits by level (a Lv 9 with a Lv 1 takes 9/10 of the XP), so high levels can't carry beginners (Logan, Dec 19) |
 | Loot | personal: each player rolls their own drops at their share of the odds; sure drops and boss gear go to everyone |
 | Aggro | 50% chance a monster goes after whoever last hurt it |
 | Turn timer | 30 seconds, then auto-Guard |

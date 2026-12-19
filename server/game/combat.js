@@ -20,7 +20,7 @@ const GROUP = {
   maxPlayers: 4,
   maxFoes: 6,          // a party can face up to six monsters
   bossHpPerExtra: 0.8, // a boss gets +80% HP for each player past the first
-  rewardBonusPerExtra: 0.1, // the reward pool grows 10% per extra player, then splits evenly
+  rewardBonusPerExtra: 0.1, // the reward pool grows 10% per extra player; gold splits evenly, XP by level
   aggroChance: 0.5,    // a monster goes after whoever last hurt it half the time
   turnMs: 30000,       // a player who doesn't act in 30 seconds braces (guards) automatically
 };
@@ -1040,7 +1040,7 @@ function win(ch, b, rng) {
 // Gives one player their part of the rewards. share = 1 solo; in a group each player gets
 // an even split of a pool that grows a little per extra player. Loot is personal: everyone
 // rolls their own drops (at share odds), sure drops and boss gear go to every player.
-function award(ch, b, rewards, rng, share, say, totals) {
+function award(ch, b, rewards, rng, share, say, totals, xpShare = share) {
   let gold = 0, xp = 0;
   const loot = [];
   const dropMult = C.stats(ch).dropMult;
@@ -1059,7 +1059,7 @@ function award(ch, b, rewards, rng, share, say, totals) {
     }
   });
   gold = Math.round(gold * share);
-  xp = Math.round(xp * share * (kit(ch).passive.xpMult || 1));
+  xp = Math.round(xp * xpShare * (kit(ch).passive.xpMult || 1));
   ch.gold += gold;
   ch.wins += rewards.length;
   const lootText = loot.map(id => ITEMS[id].rarity && ITEMS[id].stats ? `${ITEMS[id].name} (${G.RARITY[ITEMS[id].rarity].name})` : ITEMS[id].name).join(', ');
@@ -1088,14 +1088,18 @@ function groupWin(ch, b, rng) {
   const rewards = b.defeated.map(f => f.reward).filter(Boolean);
   if (!rewards.length) return;
   const n = team.length;
-  const share = (1 + GROUP.rewardBonusPerExtra * (n - 1)) / n;
+  const pool = 1 + GROUP.rewardBonusPerExtra * (n - 1);
+  const share = pool / n;
+  // XP is split by level (Logan, 2026-12-19): a high-level player takes the bigger part,
+  // so they can't carry a beginner up fast. Gold and loot odds stay even.
+  const levels = team.reduce((a, u) => a + own(ch, u).level, 0);
   const totals = { gold: rewards.map(r => r.gold[0] + Math.floor(rng() * (r.gold[1] - r.gold[0] + 1))) };
   b.notes = b.notes || {};
   b.loot = [];
   for (const u of team) {
     const c = own(ch, u);
     const notes = (b.notes[c.name] = b.notes[c.name] || []);
-    const r = award(c, b, rewards, rng, share, line => notes.push(line), totals);
+    const r = award(c, b, rewards, rng, share, line => notes.push(line), totals, pool * c.level / levels);
     b.log.push(`${c.name}: +${r.xp} XP, +${r.gold} gold${r.loot.length ? `, found ${r.lootText}` : ''}.`);
     u.loot = r.loot;
   }

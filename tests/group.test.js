@@ -57,6 +57,19 @@ test('group: winning splits a bigger pool evenly and everyone gets their own loo
   assert.equal(a.xp, Math.round(s.xp * (1 + Combat.GROUP.rewardBonusPerExtra) / 2));
 });
 
+test('group: XP is split by level so a high level cannot carry a beginner', () => {
+  const hi = strong('Hig'), lo = strong('Low');
+  hi.level = 9; C.rest(hi);
+  const b = Combat.startGroupBattle([hi, lo], 'mossbarrow', () => 0.5, { foes: ['sludgepup', 'sludgepup'] });
+  const goldHi = hi.gold, goldLo = lo.gold, xpHi = hi.xp;
+  fightOut([hi, lo], b);
+  assert.equal(b.result, 'victory');
+  const gotHi = hi.xp - xpHi, gotLo = lo.xp;
+  assert.ok(gotLo > 0, 'the beginner still earns');
+  assert.ok(Math.abs(gotHi - gotLo * 9) <= 9, `level 9 gets ~9x the level 1 share (${gotHi} vs ${gotLo})`);
+  assert.equal(hi.gold - goldHi, lo.gold - goldLo, 'gold stays even');
+});
+
 test('group: zone hunts bring extra monsters for extra players, up to six', () => {
   const chars = ['Ash', 'Bob', 'Cyd', 'Dia'].map(n => { const ch = strong(n); ch.level = 6; return ch; });
   let i = 0; const rng = () => [0.9, 0.1, 0.3, 0.7][i++ % 4];
