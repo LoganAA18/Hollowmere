@@ -1018,6 +1018,8 @@ test('breeding: two of a kind make an egg that hatches into a Lv 1, bond 3 baby'
   a.bond = 5; b.bond = 5;
   ch.pets.push(a); ch.activePet = 'a'; ch.stable.push(b);
   const now = 1_000_000;
+  assert.throws(() => C.breedPets(ch, 'a', 'b', now), /Only Breeders/);
+  ch.job = { id: 'breeder', level: 1, xp: 0 };
   assert.throws(() => C.breedPets(ch, 'a', 'a', now), /two different/);
   const { egg, fee } = C.breedPets(ch, 'a', 'b', now, () => 0.1); // 0.1 < 20%: one step up from Rare
   assert.equal(fee, 20 * 55);
@@ -1372,4 +1374,90 @@ test('brewing: tame morsels give a small tame bonus, and only the best one count
   assert.equal(ch.inventory.morsel_wild, 1);
   assert.equal(Combat.tameChance(ch, b, t), withSavory, 'a weaker morsel does not stack');
   assert.ok(!require('../server/game/data').SHOP.includes('morsel_wild'), 'only Brewers make them');
+});
+
+test('Breeder job: levels add pens, shorter eggs, better odds, perks and XP', () => {
+  const BR = require('../server/game/breeder');
+  const T = D.TAME;
+  const ch = C.createCharacter('Penny', 'elf');
+  ch.level = 30; ch.gold = 50000; ch.inventory.beasttreat = 10; ch.stableSlots = 10;
+  ch.job = { id: 'breeder', level: 1, xp: 0 };
+  const mk = (uid, q) => { const p = C.makePet(ch, 'sludgepup', 30, q, uid); p.bond = 5; ch.stable.push(p); return p; };
+  mk('a', 'rare'); mk('b', 'rare'); mk('c', 'rare'); mk('d', 'rare');
+  // Lv 1: 1 pen, 8 hour eggs, 20% one step up
+  assert.equal(BR.BREEDER.pens(1), 1); assert.equal(BR.BREEDER.pens(100), 5);
+  const o1 = BR.qualityOdds(ch, T, 'rare', 'rare');
+  assert.ok(Math.abs(o1.notable - 0.2) < 1e-9 && Math.abs(o1.rare - 0.8) < 1e-9);
+  const r = C.breedPets(ch, 'a', 'b', 0, () => 0.5);
+  assert.equal(r.egg.hatchAt, 8 * 3600e3);
+  assert.ok(r.xp > 0);
+  assert.throws(() => C.breedPets(ch, 'c', 'd', 0), /pen holds 1 egg/);
+  // hatching pays XP, double for a new species
+  const h1 = C.hatchEgg(ch, r.egg.eid, 8 * 3600e3);
+  assert.equal(h1.xp, BR.BREEDER.xp.hatch(2) * 2);
+  assert.deepEqual(ch.bredSpecies, ['sludgepup']);
+  // Lv 100: 5 pens, 4 hour eggs, +10% up odds, 4% Mythic, twins, babies at bond 5
+  ch.job.level = 100;
+  const o100 = BR.qualityOdds(ch, T, 'rare', 'rare');
+  assert.ok(Math.abs(o100.notable - 0.3) < 1e-9);
+  assert.ok(Math.abs(BR.qualityOdds(ch, T, 'legendary', 'legendary').mythic - 0.04) < 1e-9);
+  const r2 = C.breedPets(ch, 'c', 'd', 0, () => 0.05); // low roll: twins
+  assert.equal(r2.eggs.length, 2);
+  assert.equal(r2.egg.hatchAt, 4 * 3600e3);
+  const h2 = C.hatchEgg(ch, r2.eggs[0].eid, 4 * 3600e3);
+  assert.equal(h2.pet.bond, 5);
+  assert.equal(h2.xp, BR.BREEDER.xp.hatch(D.TAME.qualities.findIndex(q => q.id === h2.pet.quality)), 'no first-species bonus twice');
+  // non-Breeders can't hatch
+  const other = C.createCharacter('Nope', 'human');
+  other.eggs = [{ eid: 'x', id: 'sludgepup', quality: 'common', hatchAt: 0 }];
+  assert.throws(() => C.hatchEgg(other, 'x', 1), /Only Breeders/);
+});
+
+test('Breeder orders: hire a Breeder to breed or hatch; the baby goes to the owner', () => {
+  const { mk, world } = setup();
+  const a = mk('owner'), b = mk('breeder');
+  a.do({ t: 'char.create', name: 'Olen', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bree', race: 'elf' });
+  const olen = world.online.get(a.id).ch, bree = world.online.get(b.id).ch;
+  olen.level = 30; olen.gold = 1000; olen.stableSlots = 6;
+  bree.level = 30; bree.gold = 5000; bree.inventory.beasttreat = 3;
+  bree.job = { id: 'breeder', level: 50, xp: 0 }; // 3 pens
+  for (const uid of ['x', 'y']) { const p = C.makePet(olen, 'sludgepup', 30, 'rare', uid); p.bond = 5; olen.stable.push(p); }
+  // only Breeders breed
+  a.do({ t: 'stable.breed', a: 'x', b: 'y' });
+  assert.match(a.last('error').message, /Only Breeders/);
+  // post a breeding order to Bree: the fee is held, the pair is promised
+  a.do({ t: 'order.post', kind: 'breed', a: 'x', b: 'y', fee: 400, worker: 'bree' });
+  assert.equal(olen.gold, 600);
+  assert.ok(olen.stable.every(p => p.order));
+  a.do({ t: 'pet.release', uid: 'x' });
+  assert.match(a.last('error').message, /promised/);
+  b.do({ t: 'order.list' });
+  const ord = b.last('orders').orders[0];
+  assert.equal(ord.kind, 'breed');
+  b.do({ t: 'order.accept', id: ord.id });
+  assert.equal(bree.gold, 5000 + 400 - 20 * 60, 'Breeder gets the fee and pays the pen');
+  assert.ok(bree.eggs.length >= 1 && bree.eggs[0].for === 'Olen');
+  assert.ok(olen.stable.every(p => !p.order && p.breeds === 1), 'parents stay with the owner');
+  assert.ok(bree.job.xp > 0);
+  // the Breeder hatches it later; the baby goes to Olen
+  const t = world.now();
+  bree.eggs.forEach(e => { e.hatchAt = t - 1; });
+  b.do({ t: 'stable.hatch', eid: bree.eggs[0].eid });
+  assert.equal(olen.pets.length + olen.stable.length, 3);
+  assert.equal(olen.pets[0].level, 1);
+  // a hatching order for an egg Olen owns, then cancelled: egg and gold come back
+  olen.eggs = [{ eid: 'old', id: 'sludgepup', quality: 'common', hatchAt: 0 }];
+  a.do({ t: 'order.post', kind: 'hatch', eid: 'old', fee: 50 });
+  assert.equal(olen.eggs.length, 0); assert.equal(olen.gold, 550);
+  a.do({ t: 'order.list' });
+  const h = a.last('orders').orders.find(o => o.kind === 'hatch');
+  a.do({ t: 'order.cancel', id: h.id });
+  assert.equal(olen.eggs.length, 1); assert.equal(olen.gold, 600);
+  // posted to any Breeder this time; Bree takes it and hatches it for Olen
+  a.do({ t: 'order.post', kind: 'hatch', eid: 'old', fee: 50 });
+  b.do({ t: 'order.list' });
+  b.do({ t: 'order.accept', id: b.last('orders').orders.find(o => o.kind === 'hatch').id });
+  b.do({ t: 'stable.hatch', eid: 'old' });
+  assert.equal(olen.pets.length + olen.stable.length, 4);
 });

@@ -102,6 +102,7 @@
       }
       case 'market': S.market = m.listings; render(); break;
       case 'trades': S.trades = m.trades; render(); break;
+      case 'orders': S.orders = m.orders; render(); break;
       case 'tradePeek': S.peek = m; render(); break;
       case 'clans': S.clans = m.clans; render(); break;
       case 'map.state': onMapState(m); break;
@@ -133,6 +134,15 @@
   const raceName = id => ((S.content && S.content.races || S.creation && S.creation.races || []).find(r => r.id === id) || {}).name || '';
   const item = id => (S.content && S.content.items[id]) || { name: id, type: '?', price: 0 };
   const capw = w => (w ? w[0].toUpperCase() + w.slice(1) : '');
+  // Same odds the server uses (breeder.js qualityOdds), shown from Breeder level 25.
+  function babyOdds(qa, qb) {
+    const T = S.content.tame, order = T.qualities.map(q => q.id), L = S.me.job.level;
+    const ia = order.indexOf(qa), ib = order.indexOf(qb), hi = Math.max(ia, ib), lo = Math.min(ia, ib);
+    const out = {}, add = (q, p) => { if (p > 0) out[q] = (out[q] || 0) + p; };
+    if (order[hi] === 'legendary' && order[lo] === 'legendary') { const m = L >= 75 ? 0.04 : T.breed.mythicFromLegendary; add('mythic', m); add('legendary', 1 - m); }
+    else { const up = T.breed.up + 0.10 * (L - 1) / 99, same = Math.min(T.breed.same, 1 - up); add(order[Math.min(hi + 1, order.indexOf('legendary'))], up); add(order[hi], same); add(order[lo], 1 - up - same); }
+    return Object.entries(out).map(([q, p]) => `${capw(q)} ${Math.round(p * 100)}%`).join(' · ');
+  }
   const petLine = p => `Lv ${p.level} ${capw(p.quality)} ${(S.content && S.content.monsters[p.id] ? S.content.monsters[p.id].name : p.id)}` + (p.bond ? ` · bond ${p.bond}` : '');
   const allMyPets = () => [...(S.me.pets || []), ...(S.me.stable || [])];
   // an item's name, colored by its rarity (Common grey ... Mythic orange)
@@ -625,12 +635,12 @@
       m.nextStableCost != null
         ? h('button', { class: 'btn block', style: 'margin-top:8px', disabled: m.gold < m.nextStableCost, onclick: () => send({ t: 'stable.buy' }) }, `Buy a stable space (${m.nextStableCost} gold)`)
         : h('p', { class: 'muted small' }, 'Your stable is as big as it gets.'),
-      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { S.sheet = 'breed'; render(); } }, 'Breeding pen'),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { S.sheet = 'breed'; send({ t: 'order.list' }); render(); } }, m.breeder ? 'Breeding pen' : 'Hire a Breeder'),
       (m.eggs || []).length ? [h('div', { class: 'section-title' }, 'Eggs'), h('div', { class: 'list' }, m.eggs.map(e => {
         const left = e.hatchAt - Date.now();
         return h('div', { class: 'item' },
           h('div', { class: 'meta' }, h('b', null, `${S.content.monsters[e.id].name} egg`), h('span', { class: 'muted small' }, left > 0 ? `Hatches in ${Math.ceil(left / 60000)} min` : 'Ready to hatch!')),
-          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: left > 0, onclick: () => send({ t: 'stable.hatch', eid: e.eid }) }, 'Hatch')));
+          h('div', { class: 'actions' }, m.breeder ? h('button', { class: 'btn sm primary', disabled: left > 0, onclick: () => send({ t: 'stable.hatch', eid: e.eid }) }, 'Hatch') : h('span', { class: 'muted small' }, 'Needs a Breeder')));
       }))] : null,
       h('button', { class: 'btn block', style: 'margin-top:24px', onclick: logout }, 'Sign out'));
   }
@@ -677,7 +687,11 @@
           j.xpNext ? bar('xp', j.xp, j.xpNext, `${j.name} XP to next level`) : h('p', { class: 'small gold' }, 'Mastered.'),
           next ? h('p', { class: 'muted small' }, `Next title: ${next[1]} at level ${next[0]}.`) : null,
           h('p', { class: 'muted small' }, J.list.find(x => x.id === j.id).makes),
-          j.id === 'brewing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'cauldron'; render(); } }, 'Open the cauldron') : null),
+          j.id === 'brewing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'cauldron'; render(); } }, 'Open the cauldron') : null,
+          j.id === 'breeder' && m.breeder ? [
+            h('p', { class: 'small' }, `${m.breeder.pens} ${m.breeder.pens === 1 ? 'pen' : 'pens'} · eggs hatch in ${m.breeder.hatchHours} hours · ${m.breeder.species} ${m.breeder.species === 1 ? 'species' : 'species'} hatched`),
+            h('div', { class: 'list', style: 'margin:6px 0' }, m.breeder.perks.map(pk => h('p', { class: 'small' + (pk.have ? ' gold' : ' muted') }, `${pk.have ? '✓' : `Lv ${pk.level}`} · ${pk.name}`))),
+            h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'breed'; send({ t: 'order.list' }); render(); } }, 'Open the breeding pen')] : null),
         elixirLine());
     }
     if (m.level < J.level) return h('div', null,
@@ -820,13 +834,50 @@
     const chosen = pick.map(uid => pets.find(p => p.uid === uid)).filter(Boolean);
     const toggle = uid => { const i = pick.indexOf(uid); if (i >= 0) pick.splice(i, 1); else { if (pick.length >= 2) pick.shift(); pick.push(uid); } render(); };
     const fee = chosen.length === 2 ? 20 * (chosen[0].level + chosen[1].level) : null;
+    const br = S.me.breeder;
+    if (!br) return hireSheet(pets, pick, chosen, toggle);
+    const odds = br.seeOdds && chosen.length === 2 && chosen[0].id === chosen[1].id ? babyOdds(chosen[0].quality, chosen[1].quality) : null;
     return h('div', null, h('h2', null, 'Breeding pen'),
-      h('p', { class: 'muted small' }, 'Pick two of the same kind, both level 25+ and bond 5+. Costs gold and a Beast Treat; the egg hatches in 8 hours. Each companion rests 3 days after and can breed 5 times.'),
+      h('p', { class: 'muted small' }, `Pick two of the same kind, both level 25+ and bond 5+. Costs gold and a Beast Treat; the egg hatches in ${br.hatchHours} hours. You have ${br.pens} ${br.pens === 1 ? 'pen' : 'pens'} (${(S.me.eggs || []).length} in use). Each companion rests 3 days after and can breed 5 times.`),
+      odds ? h('p', { class: 'small gold' }, 'Baby odds: ' + odds) : null,
       h('div', { class: 'list' }, pets.map(p => h('div', { class: 'item' + (pick.includes(p.uid) ? ' selected' : '') },
         h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, petLine(p) + ` · bred ${p.breeds || 0}/5`)),
         h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (pick.includes(p.uid) ? ' primary' : ''), onclick: () => toggle(p.uid) }, pick.includes(p.uid) ? 'Picked' : 'Pick'))))),
       h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: chosen.length !== 2, onclick: () => { send({ t: 'stable.breed', a: pick[0], b: pick[1] }); S.breedPick = []; close(); } },
-        fee ? `Breed (${fee} gold + 1 Beast Treat)` : 'Pick two companions'));
+        fee ? `Breed (${fee} gold + 1 Beast Treat)` : 'Pick two companions'),
+      ordersList());
+  }
+  // Orders you posted, orders sent to you, and (for Breeders) open orders anyone can take.
+  function ordersList() {
+    const me = S.me.name.toLowerCase(), list = S.orders || [];
+    return [h('div', { class: 'section-title' }, 'Breeding and hatching orders'),
+      list.length ? h('div', { class: 'list' }, list.map(o => {
+        const mine = o.owner.toLowerCase() === me, forMe = o.worker.toLowerCase() === me;
+        return h('div', { class: 'item' },
+          h('div', { class: 'meta' }, h('b', null, o.info), h('span', { class: 'muted small' }, `${o.fee} gold · from ${mine ? 'you' : o.owner} · ${o.worker ? `for ${forMe ? 'you' : o.worker}` : 'any Breeder'}`)),
+          h('div', { class: 'actions' },
+            S.me.breeder && !mine ? h('button', { class: 'btn sm primary', onclick: () => send({ t: 'order.accept', id: o.id }) }, 'Take') : null,
+            mine || forMe ? h('button', { class: 'btn sm', onclick: () => send({ t: 'order.cancel', id: o.id }) }, mine ? 'Cancel' : 'Decline') : null));
+      })) : h('p', { class: 'muted small' }, S.me.breeder ? 'No orders right now.' : 'You have no orders posted.')];
+  }
+  // Not a Breeder: hire one. Post a breeding order for two companions, or a hatching order for an egg.
+  function hireSheet(pets, pick, chosen, toggle) {
+    const fee = h('input', { type: 'number', min: 1, placeholder: 'Fee in gold', value: S.hireFee || '', oninput: e => { S.hireFee = e.target.value; } });
+    const who = h('input', { maxlength: 16, placeholder: 'Breeder name (blank = any Breeder)', autocapitalize: 'words', value: S.hireWho || '', oninput: e => { S.hireWho = e.target.value; } });
+    const post = body => { send({ ...body, fee: Number(S.hireFee), worker: S.hireWho || '' }); S.breedPick = []; };
+    return h('div', null, h('h2', null, 'Hire a Breeder'),
+      h('p', { class: 'muted small' }, 'Only Breeders can breed companions and hatch eggs. Post an order with a fee: the gold is held until a Breeder takes it. Your companions stay with you; the baby comes to you when the Breeder hatches it.'),
+      h('div', { class: 'field' }, fee), h('div', { class: 'field', style: 'margin-top:6px' }, who),
+      h('div', { class: 'section-title' }, 'Breeding order'),
+      h('p', { class: 'muted small' }, 'Pick two of the same kind, both level 25+ and bond 5+. The Breeder pays the pen.'),
+      h('div', { class: 'list' }, pets.map(p => h('div', { class: 'item' + (pick.includes(p.uid) ? ' selected' : '') },
+        h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, petLine(p) + ` · bred ${p.breeds || 0}/5` + (p.order ? ' · promised' : ''))),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (pick.includes(p.uid) ? ' primary' : ''), onclick: () => toggle(p.uid) }, pick.includes(p.uid) ? 'Picked' : 'Pick'))))),
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: chosen.length !== 2, onclick: () => post({ t: 'order.post', kind: 'breed', a: pick[0], b: pick[1] }) }, chosen.length === 2 ? 'Post breeding order' : 'Pick two companions'),
+      (S.me.eggs || []).length ? [h('div', { class: 'section-title' }, 'Hatching order'), h('div', { class: 'list' }, S.me.eggs.map(e => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${S.content.monsters[e.id].name} egg`)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => post({ t: 'order.post', kind: 'hatch', eid: e.eid }) }, 'Post hatching order')))))] : null,
+      ordersList());
   }
 
   function tradeSheet(name, close) {

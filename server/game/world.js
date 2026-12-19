@@ -16,6 +16,7 @@ const CHAT_COOLDOWN_MS = 800;
 const CLAN_COST = 100;
 const MAX_LISTINGS = 10;
 const MAX_TRADES = 5;
+const MAX_ORDERS = 3; // breeding and hatching orders a player can have posted at once
 
 // One side of a trade: { pets: [uid], items: { id: qty }, gold }.
 function cleanSide(side) {
@@ -129,6 +130,7 @@ class World {
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
       jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone }, recipes: Brew.recipeList(), stations: Brew.BREW.stations },
+      tame: { qualities: require('./data').TAME.qualities.map(q => ({ id: q.id, name: q.name })), breed: { up: require('./data').TAME.breed.up, same: require('./data').TAME.breed.same, mythicFromLegendary: require('./data').TAME.breed.mythicFromLegendary } },
     };
   }
 
@@ -281,7 +283,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept']);
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -446,6 +448,8 @@ const HANDLERS = {
     p.ch.activePet = uid;
   },
   'pet.release'(p, { uid }) {
+    const promised = C.findPet(p.ch, uid);
+    if (promised && promised.order) throw new C.GameError(`${promised.nickname} is promised to a breeding order. Cancel the order first.`);
     const inStable = (p.ch.stable || []).findIndex(x => x.uid === uid);
     if (inStable >= 0) {
       const [gone] = p.ch.stable.splice(inStable, 1);
@@ -471,14 +475,23 @@ const HANDLERS = {
   'stable.store'(p, { uid }) { const pet = C.stablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} settles into the stable.` }); },
   'stable.take'(p, { uid }) { const pet = C.unstablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} trots over to you.` }); },
   'stable.breed'(p, { a, b }) {
-    const { fee } = C.breedPets(p.ch, a, b, this.now());
-    p.send({ t: 'toast', message: `For ${fee} gold the stablehand settles them in. An egg will be ready in 8 hours.` });
+    const { fee, eggs, xp } = C.breedPets(p.ch, a, b, this.now());
+    const hrs = Math.round((eggs[0].hatchAt - this.now()) / 360e3) / 10;
+    const log = C.gainJobXp(p.ch, xp);
+    p.send({ t: 'toast', message: `For ${fee} gold you settle them in the pen. ${eggs.length > 1 ? 'Twin eggs! They' : 'An egg'} will be ready in ${hrs} hours. +${xp} Breeder XP.` + (log.length ? ' ' + log.join(' ') : '') });
   },
   'stable.hatch'(p, { eid }) {
-    const { pet, where } = C.hatchEgg(p.ch, eid, this.now());
+    const egg = (p.ch.eggs || []).find(e => e.eid === eid);
+    let res;
+    if (egg && egg.for) {
+      if (!this.withCharByName(egg.for, owner => { res = C.hatchEgg(p.ch, eid, this.now(), owner); })) throw new C.GameError('That player is gone.');
+      this.notify(egg.for, `${p.ch.name} hatched your egg: a ${res.pet.quality} ${res.pet.nickname} is waiting for you.`);
+    } else res = C.hatchEgg(p.ch, eid, this.now());
+    const { pet, where, xp } = res;
     const q = require('./data').TAME.qualities.find(x => x.id === pet.quality).name;
-    p.send({ t: 'toast', message: `The egg cracks: a ${q} ${pet.nickname}!` + (where === 'stable' ? ' It waits in your stable.' : '') });
-    if (pet.quality === 'mythic' || pet.quality === 'legendary') this.systemChat(`${p.ch.name} hatched a ${q} ${pet.nickname}!`);
+    const log = C.gainJobXp(p.ch, xp);
+    p.send({ t: 'toast', message: `The egg cracks: a ${q} ${pet.nickname}!` + (res.owner ? ` It goes to ${res.owner}.` : where === 'stable' ? ' It waits in your stable.' : '') + ` +${xp} Breeder XP.` + (log.length ? ' ' + log.join(' ') : '') });
+    if (pet.quality === 'mythic' || pet.quality === 'legendary') this.systemChat(`${p.ch.name} hatched a ${q} ${pet.nickname}${res.owner ? ` for ${res.owner}` : ''}!`);
   },
   'stable.buy'(p) { const cost = C.buyStableSlot(p.ch); p.send({ t: 'toast', message: `The stablehand builds another stall for ${cost} gold.` }); },
   'pet.feed'(p, { uid, item }) {
@@ -708,6 +721,106 @@ const HANDLERS = {
     this.store.q.deleteTrade.run(t.id);
     if (t.recipient.toLowerCase() === me) this.notify(t.sender, `${p.ch.name} turned down your trade.`);
     HANDLERS['trade.list'].call(this, p);
+  },
+
+  // ---- breeding and hatching orders (step J4) ----
+  // Only Breeders breed and hatch, so everyone else hires one. The owner posts an order with a
+  // fee, to a named Breeder or to any Breeder. The fee (and, for a hatching order, the egg) is
+  // held by the order; companions stay with the owner but are promised to it. When a Breeder
+  // accepts, they pay the pen costs, get the fee, and the egg goes into their pen; the baby
+  // goes to the owner when the Breeder hatches it.
+  'order.list'(p) {
+    const B = require('./breeder');
+    const rows = this.store.q.ordersFor.all(p.ch.name, p.ch.name, B.isBreeder(p.ch) ? 1 : 0)
+      .map(r => ({ id: r.id, kind: r.kind, owner: r.owner, worker: r.worker, fee: r.fee, created: r.created, info: JSON.parse(r.data).info }));
+    p.send({ t: 'orders', orders: rows });
+    return false;
+  },
+  'order.post'(p, { kind, a, b, eid, fee, worker }) {
+    const B = require('./breeder');
+    if (B.isBreeder(p.ch)) throw new C.GameError('You are a Breeder: use your own pen.');
+    if (this.store.q.ordersByOwner.get(p.ch.name).n >= MAX_ORDERS) throw new C.GameError(`You can have ${MAX_ORDERS} orders posted at once.`);
+    fee = int(fee, 1, 1000000, 'The fee');
+    worker = String(worker || '').trim();
+    if (worker) {
+      const row = this.store.q.charByName.get(worker);
+      const live = [...this.online.values()].find(o => o.ch && o.ch.name.toLowerCase() === worker.toLowerCase());
+      const w = live ? live.ch : row && C.load(row.data);
+      if (!w) throw new C.GameError('No such player.');
+      if (!B.isBreeder(w)) throw new C.GameError(`${w.name} is not a Breeder.`);
+      worker = w.name;
+    }
+    if (p.ch.gold < fee) throw new C.GameError(`You need ${fee} gold for the fee.`);
+    const mon = id => (MONSTERS[id] ? MONSTERS[id].name : id);
+    let data;
+    if (kind === 'breed') {
+      const [pa, pb] = C.breedPair(p.ch, a, b, this.now());
+      data = { a, b, info: `Breed ${pa.nickname} and ${pb.nickname} (${mon(pa.id)}, ${pa.quality} and ${pb.quality})` };
+      p.ch.gold -= fee;
+      const id = Number(this.store.q.insertOrder.run('breed', p.ch.name, worker, fee, JSON.stringify(data), this.now()).lastInsertRowid);
+      pa.order = id; pb.order = id;
+    } else if (kind === 'hatch') {
+      const i = (p.ch.eggs || []).findIndex(e => e.eid === eid);
+      if (i < 0) throw new C.GameError('No such egg.');
+      const [egg] = p.ch.eggs.splice(i, 1);
+      data = { egg, info: `Hatch a ${mon(egg.id)} egg` };
+      p.ch.gold -= fee;
+      this.store.q.insertOrder.run('hatch', p.ch.name, worker, fee, JSON.stringify(data), this.now());
+    } else throw new C.GameError('Unknown order.');
+    if (worker) this.notify(worker, `${p.ch.name} posted an order for you: ${data.info} for ${fee} gold.`);
+    p.send({ t: 'toast', message: `Order posted. ${fee} gold is held until a Breeder takes it.` });
+    HANDLERS['order.list'].call(this, p);
+  },
+  'order.accept'(p, { id }) {
+    const B = require('./breeder');
+    const o = this.store.q.orderById.get(Number(id));
+    if (!o) throw new C.GameError('That order is gone.');
+    if (!B.isBreeder(p.ch)) throw new C.GameError('Only Breeders can take breeding orders.');
+    if (o.worker && o.worker.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('That order is for another Breeder.');
+    if (o.owner.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError('That is your own order.');
+    const data = JSON.parse(o.data);
+    let msg, xp = 0;
+    this.store.tx(() => {
+      if (o.kind === 'breed') {
+        const found = this.withCharByName(o.owner, owner => {
+          const r = C.breedPets(p.ch, data.a, data.b, this.now(), Math.random, owner, o.id);
+          xp = r.xp;
+          msg = `${r.eggs.length > 1 ? 'Twin eggs are' : 'An egg is'} in your pen for ${o.owner}.`;
+        });
+        if (!found) throw new C.GameError('That player is gone.');
+      } else {
+        const pens = B.BREEDER.pens(p.ch.job.level);
+        if (p.ch.eggs.length >= pens) throw new C.GameError('Your pens are full. Hatch an egg first.');
+        p.ch.eggs.push({ ...data.egg, for: o.owner });
+        msg = `${o.owner}'s egg is in your pen.`;
+      }
+      p.ch.gold += o.fee;
+      this.store.q.deleteOrder.run(o.id);
+      this.save(p);
+    });
+    const log = xp ? C.gainJobXp(p.ch, xp) : [];
+    this.notify(o.owner, `${p.ch.name} took your order: ${data.info}. The baby comes to you when it hatches.`);
+    p.send({ t: 'toast', message: `${msg} You earned ${o.fee} gold.` + (xp ? ` +${xp} Breeder XP.` : '') + (log.length ? ' ' + log.join(' ') : '') });
+    HANDLERS['order.list'].call(this, p);
+  },
+  'order.cancel'(p, { id }) {
+    const o = this.store.q.orderById.get(Number(id));
+    if (!o) throw new C.GameError('That order is gone.');
+    const me = p.ch.name.toLowerCase();
+    if (o.owner.toLowerCase() !== me && o.worker.toLowerCase() !== me) throw new C.GameError('Not your order.');
+    const data = JSON.parse(o.data);
+    this.store.tx(() => {
+      const found = this.withCharByName(o.owner, owner => {
+        owner.gold += o.fee;
+        if (o.kind === 'breed') for (const uid of [data.a, data.b]) { const pet = C.findPet(owner, uid); if (pet && pet.order === o.id) delete pet.order; }
+        else owner.eggs.push(data.egg);
+      });
+      if (!found) throw new C.GameError('That player is gone.');
+      this.store.q.deleteOrder.run(o.id);
+    });
+    if (o.owner.toLowerCase() !== me) this.notify(o.owner, `${p.ch.name} turned down your order. Your gold is back.`);
+    else p.send({ t: 'toast', message: 'Order cancelled. Your gold is back.' });
+    HANDLERS['order.list'].call(this, p);
   },
 
   // ---- clans ----
