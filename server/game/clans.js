@@ -7,7 +7,7 @@
 //
 // Everything here runs on the server. World wires these handlers in and calls
 // the battle hooks; nothing else in the game needs to know clan rules.
-const { ITEMS, MONSTERS } = require('./data');
+const { ITEMS } = require('./data');
 const C = require('./character');
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -145,7 +145,7 @@ class Clans {
   // ---- state helpers ----
   load(clanId) {
     const row = this.q.getState.get(clanId);
-    const st = row ? JSON.parse(row.data) : newState(this.now());
+    const st = row ? C.load(row.data) : newState(this.now());
     if (!row) this.q.putState.run(clanId, JSON.stringify(st));
     return st;
   }
@@ -174,7 +174,7 @@ class Clans {
     const p = this.world.online.get(userId);
     if (p && p.ch) return p.ch;
     const row = this.world.store.q.charByUser.get(userId);
-    return row ? JSON.parse(row.data) : null;
+    return row ? C.load(row.data) : null;
   }
   onlineByUser(userId) { const p = this.world.online.get(userId); return p && p.ch ? p : null; }
 
@@ -328,7 +328,7 @@ class Clans {
     else {
       const row = this.world.store.q.charByUser.get(userId);
       if (row) {
-        const ch = JSON.parse(row.data); ch.clanCooldownUntil = until;
+        const ch = C.load(row.data); ch.clanCooldownUntil = until;
         this.world.store.q.saveChar.run(JSON.stringify(ch), null, this.now(), userId);
       }
     }
@@ -388,7 +388,8 @@ class Clans {
   // ---- battle hooks ----
   onBattleStart(p) {
     const b = this.bonuses(p);
-    if (b.tame && p.battle) p.battle.tameBonus += b.tame;
+    if (!b.tame || !p.battle) return;
+    for (const f of p.battle.foes) p.battle.tameBonus[f.key] = (p.battle.tameBonus[f.key] || 0) + b.tame;
   }
 
   onBattleEnd(p, goldBefore) {
@@ -396,7 +397,9 @@ class Clans {
     if (!p.clanId || !bt || !bt.over) return;
     const bonus = this.bonuses(p);
     if (bt.result === 'victory') {
-      const mon = MONSTERS[bt.monster.id];
+      const rewards = (bt.defeated || []).map(f => f.reward).filter(Boolean);
+      const mon = { xp: rewards.reduce((a, r) => a + (r.xp || 0), 0) };
+      const wins = Math.max(1, rewards.length);
       const goldGain = Math.max(0, p.ch.gold - goldBefore);
       // Small fights still show a bonus: at least 1 when the wing is built.
       const xpB = bonus.xp ? Math.max(1, Math.round(mon.xp * bonus.xp)) : 0;
@@ -408,11 +411,11 @@ class Clans {
       }
       const st = this.load(p.clanId);
       const m = this.memberRow(p.userId, p.clanId);
-      m.merit += 1; m.wins_week += 1;
+      m.merit += wins; m.wins_week += wins;
       this.saveMember(m);
       this.addClanXp(p.clanId, st, mon.xp);
       if (!st.goal.done) {
-        st.goal.progress += 1;
+        st.goal.progress += wins;
         if (st.goal.progress >= st.goal.target) this.completeGoal(p.clanId, st);
       }
       this.store(p.clanId, st);
@@ -506,7 +509,7 @@ const HANDLERS = {
     K.requireMember(p, 'officer');
     const row = K.q.charUserByName.get(cleanName(name));
     if (!row) throw new C.GameError('No player by that name.');
-    K.checkFree(JSON.parse(row.data), row.clan_id, row.name);
+    K.checkFree(C.load(row.data), row.clan_id, row.name);
     const st = K.load(p.clanId);
     st.invites[row.name.toLowerCase()] = this.now();
     K.log(st, `${p.ch.name} invited ${row.name}.`);

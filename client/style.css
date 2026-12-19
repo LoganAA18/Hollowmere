@@ -116,3 +116,53 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .stat b { display: block; font-size: 20px; } .stat span { font-size: 12px; color: var(--muted); }
 .conn { position: fixed; top: 0; left: 0; right: 0; background: var(--danger); color: #fff; text-align: center; font-size: 13px; padding: 4px; z-index: 40; }
 .dock { position: sticky; bottom: calc(68px + var(--safe-b)); background: var(--bg); padding: 8px 0; box-shadow: 0 -12px 12px -4px var(--bg); }
+
+/* race sprites (pixel art: never smooth) */
+.sprite { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+.race-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.race-grid .card { margin: 0; display: flex; flex-direction: column; }
+.race-art { height: 140px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 8px;
+  background: radial-gradient(ellipse at 50% 92%, rgba(0,0,0,.35) 0 22%, transparent 23%), #1f1e1a; border-radius: 8px; padding-bottom: 6px; }
+.race-info h3 { margin: 0 0 4px; }
+.race-info p { margin: 0 0 8px; }
+.hero-card { display: flex; gap: 14px; align-items: flex-end; margin-bottom: 12px; }
+.hero-card h2, .hero-card p { margin: 0 0 4px; }
+.sprite.hero { flex: none; }
+.item .thumb { width: 40px; height: 40px; flex: none; overflow: hidden; border-radius: 8px; background: #1f1e1a; margin-right: 10px; }
+.item .thumb .sprite { width: 80px; height: auto; margin: 2px 0 0 -20px; }
+
+/* combat v2 */
+.foes { display: grid; gap: 8px; }
+.foe-mini { display: flex; gap: 12px; align-items: center; padding: 10px 12px; margin: 0; cursor: pointer; }
+.foe-mini .portrait { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  background: var(--panel-2); border: 2px solid var(--line, #444); font-weight: 700; font-size: 20px; }
+.foe-mini .portrait.boss { color: var(--danger); border-color: var(--danger); }
+.foe-mini .foe-info { flex: 1; min-width: 0; }
+.foe-mini .row { display: flex; justify-content: space-between; align-items: baseline; }
+.foe-mini.targeted { outline: 2px solid var(--gold, #d4a94f); }
+.foe-mini.down { opacity: 0.45; cursor: default; }
+.fxrow { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pill.fx.bad { background: #5a2a2a; color: #f2c4c4; }
+.pill.fx.good { background: #24443a; color: #bfeee0; }
+.turnbar { margin: 10px 2px 4px; }
+/* walkable town map */
+.townmap { position: relative; margin: -16px -16px 0; height: min(64vh, 620px); background: #11100e; border-bottom: 1px solid var(--line); overflow: hidden; }
+.mapcanvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; }
+.maphud { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
+.chip { pointer-events: auto; background: rgba(27,26,23,.88); border: 1px solid var(--line); color: var(--gold); border-radius: 10px; padding: 5px 10px; font: 14px Georgia, serif; }
+.chip:empty { display: none; }
+.placebar { position: absolute; left: 12px; bottom: 12px; display: flex; max-width: calc(100% - 170px); }
+.placebar .btn { box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+.placebar[hidden] { display: none; }
+.pad { position: absolute; right: 10px; bottom: 64px; display: grid; grid-template: 42px 42px 42px / 42px 42px 42px; gap: 2px; opacity: .85; }
+.pad button { padding: 0; background: rgba(27,26,23,.85); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 15px; }
+.pad [data-d=up] { grid-area: 1 / 2; } .pad [data-d=left] { grid-area: 2 / 1; } .pad [data-d=right] { grid-area: 2 / 3; } .pad [data-d=down] { grid-area: 3 / 2; }
+@media (hover: hover) and (pointer: fine) { .pad { display: none; } }
+
+/* walking between places: a black curtain with the place name */
+.curtain { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none; transition: opacity .35s ease; }
+.curtain.on { opacity: 1; pointer-events: auto; }
+.curtain-name { font: 600 28px Georgia, serif; color: var(--gold, #d4a94f); letter-spacing: .04em; transform: translateY(6px); transition: transform .6s ease; }
+.curtain.on .curtain-name { transform: none; }
+.curtain-sub { margin-top: 6px; font-size: 13px; color: #9a958a; }

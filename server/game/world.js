@@ -1,18 +1,63 @@
 // The game world: holds online players, handles every client message, and
 // persists characters. Network-agnostic so it can be tested directly.
-const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS } = require('./data');
+const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS, RARE_NPCS } = require('./data');
+const { Maps, DEFAULT_MAP, spriteFor } = require('./maps');
+const { props: mapProps } = require('../../client/engine/tilemap.js');
 const C = require('./character');
 const Combat = require('./combat');
 const Clans = require('./clans');
+const Gear = require('./gear');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
 const CHAT_COOLDOWN_MS = 800;
 const MAX_LISTINGS = 10;
+const MAX_TRADES = 5;
+
+// One side of a trade: { pets: [uid], items: { id: qty }, gold }.
+function cleanSide(side) {
+  side = side || {};
+  const pets = Array.isArray(side.pets) ? [...new Set(side.pets.map(String))].slice(0, 6) : [];
+  const items = {};
+  for (const [id, q] of Object.entries(side.items || {})) {
+    if (!ITEMS[id]) throw new C.GameError('Unknown item.');
+    if (ITEMS[id].unique) continue; // One of One items move by their own rules
+    items[id] = int(q, 1, 999, 'Amount');
+  }
+  const gold = side.gold ? int(side.gold, 0, 100_000_000, 'Gold') : 0;
+  return { pets, items, gold };
+}
+function checkSide(ch, side, who) {
+  for (const uid of side.pets) {
+    const pet = C.findPet(ch, uid);
+    if (!pet) throw new C.GameError(`${who} no longer ${who === 'You' ? 'have' : 'has'} one of those companions.`);
+    if (pet.bound) throw new C.GameError(`${pet.nickname} can't be traded.`);
+  }
+  for (const [id, q] of Object.entries(side.items)) if ((ch.inventory[id] || 0) < q) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough ${ITEMS[id].name}.`);
+  if (ch.gold < side.gold) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough gold.`);
+}
+function bagFits(ch, items) {
+  const fresh = Object.keys(items).filter(id => !ch.inventory[id]).length;
+  return Object.keys(ch.inventory).length + fresh <= 40;
+}
+function moveGoods(from, to, side) {
+  for (const [id, q] of Object.entries(side.items)) { C.removeItem(from, id, q); C.addItem(to, id, q); }
+  from.gold -= side.gold; to.gold += side.gold;
+}
+// Walking: a small burst of steps is fine (network hiccups), but not faster
+// than about one tile every 140ms on average.
+const STEP_BURST = 4;
+const STEP_MS = 140;
 
 class World {
-  constructor(store, { rng = Math.random, now = Date.now } = {}) {
+  constructor(store, { rng = Math.random, now = Date.now, maps = new Maps() } = {}) {
     this.store = store;
+    // One of One items: only one copy ever, recorded in the database
+    if (store.q.uniqueOwner) Gear.setRegistry({
+      isClaimed: id => !!store.q.uniqueOwner.get(id),
+      claim: (id, owner) => store.q.claimUnique.run(id, owner, this.now ? this.now() : Date.now()).changes === 1,
+    });
+    this.maps = maps;
     this.rng = rng;
     this.now = now;
     this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat }
@@ -24,11 +69,11 @@ class World {
     const old = this.online.get(userId);
     if (old) { old.send({ t: 'kicked', reason: 'You signed in somewhere else.' }); old.close && old.close(); }
     const row = this.store.q.charByUser.get(userId);
-    const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0 };
-    if (row) { p.ch = JSON.parse(row.data); p.clanId = row.clan_id; }
+    const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0, stepTokens: STEP_BURST, stepAt: 0 };
+    if (row) { p.ch = C.load(row.data); p.clanId = row.clan_id; this.ensurePos(p); }
     this.online.set(userId, p);
     this.sendState(p);
-    if (p.ch) this.broadcastOnline();
+    if (p.ch) { this.broadcastOnline(); this.mapJoin(p); }
     return p;
   }
 
@@ -38,7 +83,7 @@ class World {
     if (p.battle) p.battle = null; // walking away from a fight just ends it
     this.save(p);
     this.online.delete(userId);
-    if (p.ch) this.broadcastOnline();
+    if (p.ch) { this.broadcastOnline(); this.mapBroadcast(p, { t: 'map.left', name: p.ch.name }); }
   }
 
   // Save everyone and stop writing (used on shutdown).
@@ -53,27 +98,33 @@ class World {
       t: 'state',
       me: p.ch ? C.selfView(p.ch) : null,
       clan: p.clanId ? this.clans.info(p) : null,
-      battle: p.battle,
+      battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       content: p.ch ? null : this.creationContent(),
     });
   }
 
   creationContent() {
     return {
-      races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name, blurb: r.blurb, bonus: r.bonus })),
-      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, base: c.base, skill: c.skill.name, evolves: c.evolvesTo })),
+      races: Object.entries(RACES).map(([id, r]) => { const k = RACE_KITS[id]; return { id, name: r.name, blurb: r.blurb, bonus: r.bonus, signature: SKILLS[k.signature].name, signatureDesc: SKILLS[k.signature].desc, passive: k.passiveText, twist: k.twistText }; }),
+      statNames: STAT_RULES.names,
+      classLevel: CLASS_LEVEL,
     };
   }
 
   staticContent() {
     return {
       town: TOWN,
-      zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, blurb: z.blurb })),
+      races: Object.entries(RACES).map(([id, r]) => ({ id, name: r.name })),
+      zones: Object.entries(ZONES).map(([id, z]) => ({ id, name: z.name, minLevel: z.minLevel, levels: z.levels, biome: z.biome, blurb: z.blurb })),
       items: ITEMS,
+      rarities: Gear.RARITIES.map(({ id, name, color, shadow }) => ({ id, name, color, shadow: !!shadow })),
       shop: SHOP,
       sellRate: SELL_RATE,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
-      classes: Object.fromEntries(Object.entries(CLASSES).map(([id, c]) => [id, { name: c.name, skill: c.skill }])),
+      classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, focus: c.focus,
+        paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, forms: pt.forms, raceForms: pt.raceForms || {} })) })),
+      effects: EFFECTS,
+      rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clan: this.clans.rules(),
     };
   }
@@ -95,6 +146,19 @@ class World {
     this.store.q.saveChar.run(JSON.stringify(p.ch), p.clanId ?? null, this.now(), p.userId);
   }
 
+  // Gives a One of One to a player (for events, quests and blacksmithing to call).
+  // Only the first award of each item ever succeeds; the whole server hears about it.
+  awardOneOfOne(ch, id, how = 'earned') {
+    const it = ITEMS[id];
+    if (!it || !it.unique) throw new C.GameError('Not a One of One.');
+    if (!Gear.isOneOfOneFree(id)) return false;
+    if (!ch.inventory[id] && Object.keys(ch.inventory).length >= 40) throw new C.GameError('Make room in your bag first.');
+    if (!Gear.claimOneOfOne(id, ch.name)) return false;
+    C.addItem(ch, id, 1);
+    this.systemChat(`${ch.name} has ${how} ${it.name}, a One of One. No other copy will ever exist.`);
+    return true;
+  }
+
   clanTag(id) { const c = this.store.q.clanById.get(id); return c ? c.tag : null; }
 
   // Run fn against a character by name, whether they are online or not.
@@ -104,10 +168,65 @@ class World {
     }
     const row = this.store.q.charByName.get(name);
     if (!row) return false;
-    const ch = JSON.parse(row.data);
+    const ch = C.load(row.data);
     fn(ch);
     this.store.q.saveChar.run(JSON.stringify(ch), row.clan_id ?? null, this.now(), row.user_id);
     return true;
+  }
+
+  // ---- maps ----
+  // Make sure the character stands on a real, walkable tile of a real map.
+  ensurePos(p) {
+    const pos = p.ch.pos;
+    const map = pos && this.maps.get(pos.map);
+    if (map && Number.isInteger(pos.x) && Number.isInteger(pos.y) && !map.isSolid(pos.x, pos.y)) return map;
+    return this.toSpawn(p, DEFAULT_MAP);
+  }
+  toSpawn(p, mapId) {
+    const map = this.maps.get(mapId) || this.maps.get(DEFAULT_MAP);
+    const s = map.spawn();
+    p.ch.pos = { map: mapId, x: s.x, y: s.y };
+    return map;
+  }
+  mapPlayer(p) {
+    return { name: p.ch.name, sprite: spriteFor(p.ch.race), level: p.ch.level, x: p.ch.pos.x, y: p.ch.pos.y,
+      clan: p.clanId ? this.clanTag(p.clanId) : null };
+  }
+  sameMap(p) {
+    return [...this.online.values()].filter(o => o !== p && o.ch && o.ch.pos && o.ch.pos.map === p.ch.pos.map);
+  }
+  mapBroadcast(p, msg) { for (const o of this.sameMap(p)) o.send(msg); }
+  // Tell the player which map they are on and who else is there; tell the others they arrived.
+  mapJoin(p) {
+    this.ensurePos(p);
+    p.send({ t: 'map.state', map: p.ch.pos.map, x: p.ch.pos.x, y: p.ch.pos.y, sprite: spriteFor(p.ch.race),
+      players: this.sameMap(p).map(o => this.mapPlayer(o)) });
+    this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
+  }
+  // Move a player to another map. They arrive just inside the exit on the far side that
+  // leads back to where they came from (or at the map's start point if there is none).
+  travel(p, target, via) {
+    const to = this.maps.get(target);
+    if (!to) throw new C.GameError("That road isn't open yet.");
+    const from = p.ch.pos.map;
+    this.mapBroadcast(p, { t: 'map.left', name: p.ch.name });
+    const at = arrivalPoint(to, from);
+    p.ch.pos = { map: target, x: at.x, y: at.y };
+    p.send({ t: 'map.travel', from, to: target, name: mapProps(to.json).name || target, via: via || null });
+    this.mapJoin(p);
+    return false;
+  }
+  // Something happened while walking (rare NPC etc.).
+  rareVisit(p, id) {
+    const n = RARE_NPCS[id];
+    const out = { t: 'map.event', kind: 'npc', id, name: n ? n.name : id.replace(/_/g, ' '), text: n ? n.text : '', sprite: n ? n.sprite : null };
+    if (n) {
+      const s = C.stats(p.ch);
+      if (n.heal) { p.ch.hp = Math.min(s.hp, p.ch.hp + Math.ceil(s.hp * n.heal)); p.ch.mp = Math.min(s.mp, p.ch.mp + Math.ceil(s.mp * n.heal)); }
+      if (n.gold) p.ch.gold += n.gold;
+      if (n.gift && C.addItem(p.ch, n.gift[0], n.gift[1])) out.gift = n.gift;
+    }
+    p.send(out);
   }
 
   // ---- inbound ----
@@ -121,7 +240,8 @@ class World {
       if (!p.ch && !['char.create', 'content', 'hello'].includes(msg.t)) throw new C.GameError('Create a character first.');
       if (p.battle && !p.battle.over && BLOCKED_IN_BATTLE.has(msg.t)) throw new C.GameError("You're in a fight!");
       const reply = fn.call(this, p, msg);
-      this.save(p);
+      // plain footsteps aren't worth a database write; position is saved with the next real change or on sign-out
+      if (!(msg.t === 'map.step' && reply === false)) this.save(p);
       if (reply !== false) this.sendState(p);
     } catch (e) {
       if (e instanceof C.GameError) p.send({ t: 'error', message: e.message, ref: msg && msg.t });
@@ -130,8 +250,29 @@ class World {
   }
 }
 
-const BLOCKED_IN_BATTLE = new Set(['fight.start', 'town.rest', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'market.list', 'market.buy', 'market.cancel', 'clan.donate', 'clan.shop.buy']);
+// Where you appear on `map` when you come from map `from`: the nearest open tile next to
+// the exit that leads back to `from`, so walking back the way you came returns you.
+function arrivalPoint(map, from) {
+  const back = map.objects('place').find(o => mapProps(o).action === 'exit' && mapProps(o).target === from);
+  if (!back) return map.spawn();
+  const r = map.objectTiles(back);
+  const start = { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
+  const seen = new Set([`${start.x},${start.y}`]);
+  const queue = [start];
+  while (queue.length) {
+    const c = queue.shift();
+    if (!map.isSolid(c.x, c.y) && !map.placeAt(c.x, c.y)) return c;
+    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const n = { x: c.x + dx, y: c.y + dy }, k = `${n.x},${n.y}`;
+      if (seen.has(k) || n.x < 0 || n.y < 0 || n.x >= map.width || n.y >= map.height || seen.size > 400) continue;
+      seen.add(k); queue.push(n);
+    }
+  }
+  return map.spawn();
+}
+
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -142,16 +283,18 @@ function int(v, min, max, label) {
 const HANDLERS = {
   content(p) { p.send({ t: 'content', content: this.staticContent() }); return false; },
 
-  'char.create'(p, { name, race, cls }) {
+  'char.create'(p, { name, race }) {
     if (p.ch) throw new C.GameError('You already have a character.');
-    const ch = C.createCharacter(String(name || '').trim(), race, cls);
+    const ch = C.createCharacter(String(name || '').trim(), race);
     if (this.store.q.charByName.get(ch.name)) throw new C.GameError('That name is taken.');
-    this.store.q.insertChar.run(p.userId, ch.name, JSON.stringify(ch), this.now());
     p.ch = ch;
+    this.ensurePos(p);
+    this.store.q.insertChar.run(p.userId, ch.name, JSON.stringify(ch), this.now());
     p.send({ t: 'content', content: this.staticContent() });
     p.send({ t: 'chat.history', channel: 'global', messages: this.chatHistory('global') });
     this.broadcastOnline();
-    this.systemChat(`${ch.name} the ${RACES[race].name} ${CLASSES[cls].name} has arrived in ${TOWN.name}.`);
+    this.systemChat(`${ch.name} the ${RACES[race].name} has arrived in ${TOWN.name}.`);
+    this.mapJoin(p);
   },
 
   hello(p) {
@@ -159,6 +302,45 @@ const HANDLERS = {
     p.send({ t: 'chat.history', channel: 'global', messages: this.chatHistory('global') });
     if (p.clanId) p.send({ t: 'chat.history', channel: `clan:${p.clanId}`, messages: this.chatHistory(`clan:${p.clanId}`) });
     p.send({ t: 'online', players: this.onlineList() });
+    if (p.ch) this.mapJoin(p);
+    return false;
+  },
+
+  // ---- walking on maps ----
+  'map.enter'(p) { if (p.ch) this.mapJoin(p); return false; },
+
+  // One step to a neighbouring tile. The client moves right away; if the server
+  // disagrees it sends map.pos and the client snaps back.
+  'map.step'(p, { x, y }) {
+    const map = this.ensurePos(p), pos = p.ch.pos;
+    const t = this.now();
+    p.stepTokens = Math.min(STEP_BURST, p.stepTokens + (t - p.stepAt) / STEP_MS); p.stepAt = t;
+    const reject = () => { p.send({ t: 'map.pos', x: pos.x, y: pos.y }); return false; };
+    if (!Number.isInteger(x) || !Number.isInteger(y)) return reject();
+    if (Math.abs(x - pos.x) + Math.abs(y - pos.y) !== 1) return reject();
+    if (p.stepTokens < 1) return reject();
+    if (map.isSolid(x, y)) return reject();
+    p.stepTokens -= 1;
+    pos.x = x; pos.y = y;
+    this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
+    const ev = map.rollStep(x, y, this.rng);
+    if (ev && ev.kind === 'npc') { this.rareVisit(p, ev.npc); return; }
+    if (ev && ev.kind === 'monster' && p.ch.hp > 0) {
+      const b = Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
+      if (b) { p.battle = b; this.clans.onBattleStart(p); return; }
+    }
+    return false;
+  },
+
+  // Use the door / board / stall the player is standing on.
+  // Walking onto a door enters it; walking onto an exit with a target map travels there.
+  'map.use'(p) {
+    const map = this.ensurePos(p);
+    const place = map.placeAt(p.ch.pos.x, p.ch.pos.y);
+    if (!place) throw new C.GameError('There is nothing here to use.');
+    const extra = mapProps(place.obj);
+    if (place.action === 'exit' && extra.target) return this.travel(p, extra.target, place.name);
+    p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop: extra.shop || null, hall: extra.hall || null });
     return false;
   },
 
@@ -189,7 +371,23 @@ const HANDLERS = {
     if (p.ch.hp > 0 && p.ch.gold < cost) throw new C.GameError(`A bed costs ${cost} gold.`);
     if (p.ch.hp > 0) p.ch.gold -= cost; // knocked-out players get patched up for free
     C.rest(p.ch);
+    p.ch.restSpot = 'reedhaven_inn';
     p.send({ t: 'toast', message: 'You wake refreshed.' });
+  },
+
+  // ---- growth: stat points, class and path ----
+  'stats.spend'(p, { alloc }) { C.spendPoints(p.ch, alloc); },
+  'stats.reset'(p) {
+    const used = C.resetPoints(p.ch);
+    p.send({ t: 'toast', message: used === 'free' ? 'Your free reset is used. Place your points again.' : 'The draught unwinds you. Place your points again.' });
+  },
+  'class.choose'(p, { cls }) {
+    C.chooseClass(p.ch, cls);
+    this.systemChat(`${p.ch.name} has become a ${CLASSES[cls].name}.`);
+  },
+  'path.choose'(p, { path }) {
+    C.choosePath(p.ch, path);
+    this.systemChat(`${p.ch.name} now walks the ${CLASSES[p.ch.cls].paths[path].name} path as a ${C.title(p.ch)}.`);
   },
 
   'shop.buy'(p, { item, qty }) {
@@ -205,6 +403,7 @@ const HANDLERS = {
   'shop.sell'(p, { item, qty }) {
     qty = int(qty ?? 1, 1, 999, 'Amount');
     if (!ITEMS[item]) throw new C.GameError('Unknown item.');
+    if (ITEMS[item].unique) throw new C.GameError("A One of One can't be sold to the trader. Trade it to another player instead.");
     C.removeItem(p.ch, item, qty);
     const gold = Math.max(1, Math.floor(ITEMS[item].price * SELL_RATE)) * qty;
     p.ch.gold += gold;
@@ -230,11 +429,19 @@ const HANDLERS = {
     p.ch.activePet = uid;
   },
   'pet.release'(p, { uid }) {
+    const inStable = (p.ch.stable || []).findIndex(x => x.uid === uid);
+    if (inStable >= 0) {
+      const [gone] = p.ch.stable.splice(inStable, 1);
+      C.addItem(p.ch, 'wildessence', 1);
+      p.send({ t: 'toast', message: `${gone.nickname} wanders back into the wild, leaving a Wild Essence.` });
+      return;
+    }
     const i = p.ch.pets.findIndex(x => x.uid === uid);
     if (i < 0) throw new C.GameError('No such companion.');
     const [pet] = p.ch.pets.splice(i, 1);
     if (p.ch.activePet === uid) p.ch.activePet = p.ch.pets[0]?.uid ?? null;
-    p.send({ t: 'toast', message: `${pet.nickname} wanders back into the wild.` });
+    C.addItem(p.ch, 'wildessence', 1);
+    p.send({ t: 'toast', message: `${pet.nickname} wanders back into the wild, leaving a Wild Essence.` });
   },
   'pet.rename'(p, { uid, nickname }) {
     const pet = p.ch.pets.find(x => x.uid === uid);
@@ -242,6 +449,30 @@ const HANDLERS = {
     nickname = String(nickname || '').trim();
     if (!/^[A-Za-z][A-Za-z ']{1,15}$/.test(nickname)) throw new C.GameError('Use 2 to 16 letters.');
     pet.nickname = nickname;
+  },
+  // ---- stable (a gold sink: 2 spaces to start, each extra one costs more) ----
+  'stable.store'(p, { uid }) { const pet = C.stablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} settles into the stable.` }); },
+  'stable.take'(p, { uid }) { const pet = C.unstablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} trots over to you.` }); },
+  'stable.breed'(p, { a, b }) {
+    const { fee } = C.breedPets(p.ch, a, b, this.now());
+    p.send({ t: 'toast', message: `For ${fee} gold the stablehand settles them in. An egg will be ready in 8 hours.` });
+  },
+  'stable.hatch'(p, { eid }) {
+    const { pet, where } = C.hatchEgg(p.ch, eid, this.now());
+    const q = require('./data').TAME.qualities.find(x => x.id === pet.quality).name;
+    p.send({ t: 'toast', message: `The egg cracks: a ${q} ${pet.nickname}!` + (where === 'stable' ? ' It waits in your stable.' : '') });
+    if (pet.quality === 'mythic' || pet.quality === 'legendary') this.systemChat(`${p.ch.name} hatched a ${q} ${pet.nickname}!`);
+  },
+  'stable.buy'(p) { const cost = C.buyStableSlot(p.ch); p.send({ t: 'toast', message: `The stablehand builds another stall for ${cost} gold.` }); },
+  'pet.feed'(p, { uid }) {
+    const log = C.feedPet(p.ch, uid);
+    p.send({ t: 'toast', message: log.join(' ') });
+  },
+  'pet.stance'(p, { uid, stance }) {
+    const pet = p.ch.pets.find(x => x.uid === uid);
+    if (!pet) throw new C.GameError('No such companion.');
+    if (!require('./data').TAME.stances.includes(stance)) throw new C.GameError('Unknown stance.');
+    pet.stance = stance;
   },
 
   // ---- combat ----
@@ -255,8 +486,13 @@ const HANDLERS = {
     const goldBefore = p.ch.gold;
     Combat.act(p.ch, p.battle, action, this.rng);
     if (p.battle.over) this.clans.onBattleEnd(p, goldBefore);
-    if (p.battle.over && p.battle.result === 'victory' && MONSTERS[p.battle.monster.id].boss) {
-      this.systemChat(`${p.ch.name} has defeated the ${p.battle.monster.name}!`);
+    if (p.battle.over && p.battle.result === 'defeat' && p.ch.pos) {
+      this.toSpawn(p, p.ch.pos.map);
+      p.send({ t: 'map.pos', x: p.ch.pos.x, y: p.ch.pos.y });
+      this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
+    }
+    if (p.battle.over && p.battle.result === 'victory') {
+      for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
     }
   },
   'fight.leave'(p) {
@@ -280,11 +516,34 @@ const HANDLERS = {
     p.send({ t: 'toast', message: 'Listed on the market board.' });
     HANDLERS['market.browse'].call(this, p);
   },
+  'market.listPet'(p, { uid, price }) {
+    price = int(price, 1, 10_000_000, 'Price');
+    if (this.store.q.listingsBySeller.get(p.ch.name).n >= MAX_LISTINGS) throw new C.GameError(`You can have ${MAX_LISTINGS} listings at once.`);
+    const pet = C.takePet(p.ch, uid);
+    this.store.q.insertPetListing.run(p.ch.name, price, this.now(), JSON.stringify(pet));
+    p.send({ t: 'toast', message: `${pet.nickname} is listed on the market board.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
   'market.buy'(p, { id }) {
     const l = this.store.q.listingById.get(Number(id));
     if (!l) throw new C.GameError('That listing is gone.');
     if (l.seller.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("That's your own listing.");
     if (p.ch.gold < l.price) throw new C.GameError('Not enough gold.');
+    if (l.pet) {
+      if (C.petRoom(p.ch) < 1) throw new C.GameError('No room: free a stable space first.');
+      const pet = JSON.parse(l.pet);
+      this.store.tx(() => {
+        this.store.q.deleteListing.run(l.id);
+        p.ch.gold -= l.price;
+        C.receivePet(p.ch, pet, 'm' + l.id + '_' + this.now().toString(36));
+        this.save(p);
+        this.withCharByName(l.seller, s => { s.gold += l.price; });
+      });
+      this.notify(l.seller, `${p.ch.name} bought your ${pet.nickname} for ${l.price} gold.`);
+      p.send({ t: 'toast', message: `${pet.nickname} is yours. Bond starts over at 1.` });
+      HANDLERS['market.browse'].call(this, p);
+      return;
+    }
     if (!p.ch.inventory[l.item] && Object.keys(p.ch.inventory).length >= 40) throw new C.GameError('Your bag is full.');
     this.store.tx(() => {
       this.store.q.deleteListing.run(l.id);
@@ -300,9 +559,91 @@ const HANDLERS = {
   'market.cancel'(p, { id }) {
     const l = this.store.q.listingById.get(Number(id));
     if (!l || l.seller.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('Not your listing.');
+    if (l.pet) {
+      if (C.petRoom(p.ch) < 1) throw new C.GameError('No room: free a stable space first.');
+      const pet = JSON.parse(l.pet);
+      const where = C.roomForPet(p.ch);
+      if (where === 'party') { p.ch.pets.push(pet); if (!p.ch.activePet) p.ch.activePet = pet.uid; } else p.ch.stable.push(pet);
+      this.store.q.deleteListing.run(l.id);
+      HANDLERS['market.browse'].call(this, p);
+      return;
+    }
     if (!C.addItem(p.ch, l.item, l.qty)) throw new C.GameError('Your bag is full.');
     this.store.q.deleteListing.run(l.id);
     HANDLERS['market.browse'].call(this, p);
+  },
+
+  // ---- direct trades: companions, items and gold for companions, items and gold ----
+  // An offer is checked when it's made and again when it's accepted; nothing is held aside in between.
+  'trade.peek'(p, { name }) {
+    let pets = null;
+    const online = [...this.online.values()].find(o => o.ch && o.ch.name.toLowerCase() === String(name).toLowerCase());
+    if (online) pets = [...online.ch.pets, ...online.ch.stable];
+    else { const row = this.store.q.charByName.get(String(name)); if (row) { const ch = C.load(row.data); pets = [...ch.pets, ...ch.stable]; } }
+    if (!pets) throw new C.GameError('No such player.');
+    p.send({ t: 'tradePeek', name, pets: pets.filter(x => !x.bound).map(C.petSummary) });
+    return false;
+  },
+  'trade.list'(p) {
+    const rows = this.store.q.tradesFor.all(p.ch.name, p.ch.name).map(r => ({ ...r, give: JSON.parse(r.give), want: JSON.parse(r.want) }));
+    p.send({ t: 'trades', trades: rows });
+    return false;
+  },
+  'trade.offer'(p, { to, give, want }) {
+    to = String(to || '');
+    if (to.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("You can't trade with yourself.");
+    if (!this.store.q.charByName.get(to)) throw new C.GameError('No such player.');
+    if (this.store.q.tradesBySender.get(p.ch.name).n >= MAX_TRADES) throw new C.GameError(`You can have ${MAX_TRADES} offers out at once.`);
+    give = cleanSide(give); want = cleanSide(want);
+    if (!give.pets.length && !give.gold && !Object.keys(give.items).length) throw new C.GameError('Offer something.');
+    if (!want.pets.length && !want.gold && !Object.keys(want.items).length) throw new C.GameError('Ask for something.');
+    checkSide(p.ch, give, 'You');
+    // readable names for the offer card (display only; the uids are what count)
+    const info = pet => `${pet.nickname} (Lv ${pet.level} ${pet.quality} ${MONSTERS[pet.id] ? MONSTERS[pet.id].name : pet.id})`;
+    const live = [...this.online.values()].find(o => o.ch && o.ch.name.toLowerCase() === to.toLowerCase());
+    const theirs = live ? live.ch : C.load(this.store.q.charByName.get(to).data);
+    for (const uid of want.pets) if (!C.findPet(theirs, uid)) throw new C.GameError(`${to} doesn't have that companion.`);
+    give.petInfo = give.pets.map(uid => info(C.findPet(p.ch, uid)));
+    want.petInfo = want.pets.map(uid => info(C.findPet(theirs, uid)));
+    this.store.q.insertTrade.run(p.ch.name, to, JSON.stringify(give), JSON.stringify(want), this.now());
+    this.notify(to, `${p.ch.name} sent you a trade offer.`);
+    p.send({ t: 'toast', message: `Offer sent to ${to}.` });
+    HANDLERS['trade.list'].call(this, p);
+  },
+  'trade.accept'(p, { id }) {
+    const t = this.store.q.tradeById.get(Number(id));
+    if (!t || t.recipient.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('That offer is gone.');
+    const give = JSON.parse(t.give), want = JSON.parse(t.want);
+    checkSide(p.ch, want, 'You');
+    const stamp = this.now().toString(36);
+    this.store.tx(() => {
+      const found = this.withCharByName(t.sender, s => {
+        checkSide(s, give, t.sender);
+        if (C.petRoom(p.ch) + want.pets.length < give.pets.length) throw new C.GameError('You need more stable room for this trade.');
+        if (C.petRoom(s) + give.pets.length < want.pets.length) throw new C.GameError(`${t.sender} has no room for those companions.`);
+        if (!bagFits(p.ch, give.items) || !bagFits(s, want.items)) throw new C.GameError('A bag is too full for this trade.');
+        // take everything first, then hand it over, so room freed by one side counts
+        const fromS = give.pets.map(uid => C.takePet(s, uid)), fromMe = want.pets.map(uid => C.takePet(p.ch, uid));
+        fromS.forEach((pet, i) => C.receivePet(p.ch, pet, 't' + t.id + 'a' + stamp + i));
+        fromMe.forEach((pet, i) => C.receivePet(s, pet, 't' + t.id + 'b' + stamp + i));
+        moveGoods(s, p.ch, give); moveGoods(p.ch, s, want);
+      });
+      if (!found) throw new C.GameError('That player is gone.');
+      this.store.q.deleteTrade.run(t.id);
+      this.save(p);
+    });
+    this.notify(t.sender, `${p.ch.name} accepted your trade.`);
+    p.send({ t: 'toast', message: 'Trade done. Companions you received start at bond 1.' });
+    HANDLERS['trade.list'].call(this, p);
+  },
+  'trade.decline'(p, { id }) {
+    const t = this.store.q.tradeById.get(Number(id));
+    if (!t) throw new C.GameError('That offer is gone.');
+    const me = p.ch.name.toLowerCase();
+    if (t.recipient.toLowerCase() !== me && t.sender.toLowerCase() !== me) throw new C.GameError('Not your offer.');
+    this.store.q.deleteTrade.run(t.id);
+    if (t.recipient.toLowerCase() === me) this.notify(t.sender, `${p.ch.name} turned down your trade.`);
+    HANDLERS['trade.list'].call(this, p);
   },
 
   // ---- clans: see clans.js ----

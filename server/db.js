@@ -23,7 +23,14 @@ function open(file) {
     CREATE TABLE IF NOT EXISTS market (
       id INTEGER PRIMARY KEY, seller TEXT NOT NULL, item TEXT NOT NULL,
       qty INTEGER NOT NULL, price INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS uniques (
+      item TEXT PRIMARY KEY, finder TEXT NOT NULL, found INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS trades (
+      id INTEGER PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+      give TEXT NOT NULL, want TEXT NOT NULL, created INTEGER NOT NULL);
   `);
+  // companions on the market board (added 2026-12-19): the companion's saved data
+  try { db.exec('ALTER TABLE market ADD COLUMN pet TEXT'); } catch { /* already there */ }
 
   const q = {
     insertUser: db.prepare('INSERT INTO users (username, salt, hash, created) VALUES (?, ?, ?, ?)'),
@@ -45,9 +52,17 @@ function open(file) {
     deleteClan: db.prepare('DELETE FROM clans WHERE id = ?'),
     setClanLeader: db.prepare('UPDATE clans SET leader = ? WHERE id = ?'),
     insertListing: db.prepare('INSERT INTO market (seller, item, qty, price, created) VALUES (?, ?, ?, ?, ?)'),
+    insertPetListing: db.prepare("INSERT INTO market (seller, item, qty, price, created, pet) VALUES (?, 'companion', 1, ?, ?, ?)"),
+    insertTrade: db.prepare('INSERT INTO trades (sender, recipient, give, want, created) VALUES (?, ?, ?, ?, ?)'),
+    tradeById: db.prepare('SELECT * FROM trades WHERE id = ?'),
+    deleteTrade: db.prepare('DELETE FROM trades WHERE id = ?'),
+    tradesFor: db.prepare('SELECT * FROM trades WHERE sender = ? COLLATE NOCASE OR recipient = ? COLLATE NOCASE ORDER BY id DESC LIMIT 50'),
+    tradesBySender: db.prepare('SELECT COUNT(*) AS n FROM trades WHERE sender = ? COLLATE NOCASE'),
     listingById: db.prepare('SELECT * FROM market WHERE id = ?'),
     deleteListing: db.prepare('DELETE FROM market WHERE id = ?'),
     listings: db.prepare('SELECT * FROM market ORDER BY id DESC LIMIT 100'),
+    uniqueOwner: db.prepare('SELECT * FROM uniques WHERE item = ?'),
+    claimUnique: db.prepare('INSERT OR IGNORE INTO uniques (item, finder, found) VALUES (?, ?, ?)'),
     listingsBySeller: db.prepare('SELECT COUNT(*) AS n FROM market WHERE seller = ?'),
   };
 

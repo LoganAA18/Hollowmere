@@ -1,0 +1,22 @@
+:root { color-scheme: dark; --gold: #c9a45c; --panel: rgba(27,26,23,.92); --line: #433f37; --text: #ece4d4; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #11100e; color: var(--text);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; touch-action: none; user-select: none; }
+canvas { display: block; width: 100vw; height: 100vh; image-rendering: pixelated; }
+#hud { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: 8px; right: 8px; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
+#where { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-family: Georgia, serif; }
+.chip { pointer-events: auto; background: var(--panel); border: 1px solid var(--line); color: var(--gold); border-radius: 10px; padding: 6px 10px; text-decoration: none; }
+#prompt, #dialog { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+  background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; max-width: min(92vw, 420px); }
+#dialog { flex-direction: column; align-items: stretch; }
+#dialog p { margin: 4px 0 8px; }
+#prompt[hidden], #dialog[hidden] { display: none; }
+button { font: inherit; color: #1b1a17; background: var(--gold); border: 0; border-radius: 8px; padding: 8px 14px; min-height: 40px; }
+#log { position: fixed; left: 8px; top: calc(52px + env(safe-area-inset-top, 0px)); display: grid; gap: 4px; pointer-events: none; max-width: 70vw; }
+#log div { background: var(--panel); border-left: 3px solid var(--gold); padding: 4px 8px; border-radius: 6px; font-size: 13px; animation: fade 4s forwards; }
+#log div.fight { border-color: #c0574b; }
+@keyframes fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+#pad { position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); display: grid; grid-template: 44px 44px 44px / 44px 44px 44px; gap: 2px; opacity: .85; }
+#pad button { padding: 0; min-height: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); font-size: 16px; }
+#pad [data-d=up] { grid-area: 1 / 2; } #pad [data-d=left] { grid-area: 2 / 1; } #pad [data-d=right] { grid-area: 2 / 3; } #pad [data-d=down] { grid-area: 3 / 2; }
+@media (hover: hover) and (pointer: fine) { #pad { display: none; } }
