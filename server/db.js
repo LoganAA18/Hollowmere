@@ -36,6 +36,16 @@ function open(file) {
   `);
   // companions on the market board (added 2026-12-19): the companion's saved data
   try { db.exec('ALTER TABLE market ADD COLUMN pet TEXT'); } catch { /* already there */ }
+  // trading post (jobs step J7): listings run for a paid time; old listings never expire
+  try { db.exec('ALTER TABLE market ADD COLUMN expires INTEGER'); } catch { /* already there */ }
+  // crafting orders (J7): which job an open order is for (older rows were all breeding orders)
+  try { db.exec("ALTER TABLE job_orders ADD COLUMN job TEXT NOT NULL DEFAULT 'breeder'"); } catch { /* already there */ }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bids (
+      id INTEGER PRIMARY KEY, listing INTEGER NOT NULL, bidder TEXT NOT NULL, amount INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS post_box (
+      id INTEGER PRIMARY KEY, owner TEXT NOT NULL, item TEXT, qty INTEGER NOT NULL DEFAULT 1, pet TEXT, note TEXT, created INTEGER NOT NULL);
+  `);
 
   const q = {
     insertUser: db.prepare('INSERT INTO users (username, salt, hash, created) VALUES (?, ?, ?, ?)'),
@@ -56,14 +66,26 @@ function open(file) {
     clanMembers: db.prepare('SELECT name FROM characters WHERE clan_id = ? ORDER BY name'),
     deleteClan: db.prepare('DELETE FROM clans WHERE id = ?'),
     setClanLeader: db.prepare('UPDATE clans SET leader = ? WHERE id = ?'),
-    insertListing: db.prepare('INSERT INTO market (seller, item, qty, price, created) VALUES (?, ?, ?, ?, ?)'),
-    insertPetListing: db.prepare("INSERT INTO market (seller, item, qty, price, created, pet) VALUES (?, 'companion', 1, ?, ?, ?)"),
+    insertListing: db.prepare('INSERT INTO market (seller, item, qty, price, created, expires) VALUES (?, ?, ?, ?, ?, ?)'),
+    insertPetListing: db.prepare("INSERT INTO market (seller, item, qty, price, created, pet, expires) VALUES (?, 'companion', 1, ?, ?, ?, ?)"),
+    expiredListings: db.prepare('SELECT * FROM market WHERE expires IS NOT NULL AND expires <= ?'),
+    insertBid: db.prepare('INSERT INTO bids (listing, bidder, amount, created) VALUES (?, ?, ?, ?)'),
+    bidById: db.prepare('SELECT * FROM bids WHERE id = ?'),
+    deleteBid: db.prepare('DELETE FROM bids WHERE id = ?'),
+    bidsForListing: db.prepare('SELECT * FROM bids WHERE listing = ? ORDER BY amount DESC, id'),
+    bidByBidder: db.prepare('SELECT * FROM bids WHERE listing = ? AND bidder = ? COLLATE NOCASE'),
+    bidsByBidder: db.prepare('SELECT * FROM bids WHERE bidder = ? COLLATE NOCASE ORDER BY id DESC'),
+    allBids: db.prepare('SELECT * FROM bids'),
+    insertBox: db.prepare('INSERT INTO post_box (owner, item, qty, pet, note, created) VALUES (?, ?, ?, ?, ?, ?)'),
+    boxFor: db.prepare('SELECT * FROM post_box WHERE owner = ? COLLATE NOCASE ORDER BY id'),
+    boxById: db.prepare('SELECT * FROM post_box WHERE id = ?'),
+    deleteBox: db.prepare('DELETE FROM post_box WHERE id = ?'),
     discover: db.prepare('INSERT OR IGNORE INTO discoveries (recipe, finder, found) VALUES (?, ?, ?)'),
     discoveries: db.prepare('SELECT recipe, finder FROM discoveries'),
-    insertOrder: db.prepare('INSERT INTO job_orders (kind, owner, worker, fee, data, created) VALUES (?, ?, ?, ?, ?, ?)'),
+    insertOrder: db.prepare('INSERT INTO job_orders (kind, owner, worker, fee, data, created, job) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     orderById: db.prepare('SELECT * FROM job_orders WHERE id = ?'),
     deleteOrder: db.prepare('DELETE FROM job_orders WHERE id = ?'),
-    ordersFor: db.prepare("SELECT * FROM job_orders WHERE owner = ? COLLATE NOCASE OR worker = ? COLLATE NOCASE OR (worker = '' AND ? = 1) ORDER BY id DESC LIMIT 50"),
+    ordersFor: db.prepare("SELECT * FROM job_orders WHERE owner = ? COLLATE NOCASE OR worker = ? COLLATE NOCASE OR (worker = '' AND job = ?) ORDER BY id DESC LIMIT 50"),
     ordersByOwner: db.prepare('SELECT COUNT(*) AS n FROM job_orders WHERE owner = ? COLLATE NOCASE'),
     insertTrade: db.prepare('INSERT INTO trades (sender, recipient, give, want, created) VALUES (?, ?, ?, ?, ?)'),
     tradeById: db.prepare('SELECT * FROM trades WHERE id = ?'),

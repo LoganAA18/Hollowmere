@@ -323,9 +323,24 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
   monsters: z.monsters, groupSize: z.groupSize, boss: z.boss,
 }]));
 
-// The town NPC trader. Prices come from ITEMS; selling pays 40%.
+// The town NPC trader. Prices come from ITEMS; selling pays 30% (the trading post pays better).
 const SHOP = ['tonic', 'ether', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding', 'pickaxe', 'rod'];
-const SELL_RATE = 0.4;
+const SELL_RATE = 0.3;
+
+// The trading post (jobs step J7). A listing runs for a paid time; the fee is a share of the
+// asking price with a floor, and is never refunded. 5% of every sale is taxed away.
+const TRADING_POST = {
+  durations: {
+    '12h': { label: '12 hours', ms: 12 * 3600e3, rate: 0.01, min: 5 },
+    '1d':  { label: '1 day',    ms: 24 * 3600e3, rate: 0.02, min: 10 },
+    '3d':  { label: '3 days',   ms: 72 * 3600e3, rate: 0.04, min: 25 },
+    '7d':  { label: '7 days',   ms: 168 * 3600e3, rate: 0.07, min: 50 },
+  },
+  tax: 0.05,
+  maxBids: 10, // open bids one player can hold
+};
+const listingFee = (price, dur) => Math.max(TRADING_POST.durations[dur].min, Math.round(price * TRADING_POST.durations[dur].rate));
+const saleTax = amount => Math.round(amount * TRADING_POST.tax);
 
 const TOWN = {
   name: 'Reedhaven',
@@ -343,4 +358,4 @@ const RARE_NPCS = {
 
 module.exports = {
   STAT_RULES, TAME, ARMOR, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
-  RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN, RARE_NPCS };
+  RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TRADING_POST, listingFee, saleTax, TOWN, RARE_NPCS };

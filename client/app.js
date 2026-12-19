@@ -102,7 +102,7 @@
         else { S.unread = true; renderTabs(); }
         break;
       }
-      case 'market': S.market = m.listings; render(); break;
+      case 'market': S.market = m.listings; S.myBids = m.myBids || []; S.box = m.box || []; render(); break;
       case 'trades': S.trades = m.trades; render(); break;
       case 'orders': S.orders = m.orders; render(); break;
       case 'tradePeek': S.peek = m; render(); break;
@@ -515,7 +515,7 @@
             h('span', { class: 'muted small', style: 'display:block' }, recipeNote(r) || (m.job.level < r.level ? `Needs Brewing level ${r.level}` : Object.entries(r.needs).map(([id, n]) => `${item(id).name} ${m.inventory[id] || 0}/${n}`).join(' · ') + feeNote(r))),
             h('span', { class: 'muted small', style: 'display:block' }, item(r.makes).desc)),
           h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (ok ? ' primary' : ''), disabled: !ok || !atCauldron(), onclick: () => send({ t: 'brew.start', recipe: r.id }) }, 'Brew')));
-      })));
+      })), ordersList('brewing'));
   }
   function brewSheet(g, close) {
     const r = recipeById(g.game.recipe), res = g.result;
@@ -594,7 +594,7 @@
         g && g.cracks ? h('p', { class: 'small', style: 'color:#e5484d;margin-top:6px' }, `This gear has ${g.cracks} of ${SM.maxCracks} cracks.`) : null,
         g && g.cracks && m.inventory.smithpolish > 0 ? h('button', { class: 'btn block', style: 'margin-top:6px', disabled: !atForge(), onclick: () => send({ t: 'gem.mend', item: pick.item }) }, "Mend a crack (uses a Smith's Polish)") : null];
     }
-    return h('div', null, h('h3', null, 'Forge'), where, tabs, body);
+    return h('div', null, h('h3', null, 'Forge'), where, tabs, body, ordersList('smithing'));
   }
   function smithGameSheet(g, close) {
     const res = g.result, forge = g.game.smith === 'forge';
@@ -790,8 +790,8 @@
             h('div', { class: 'meta' }, h('b', { class: 'gold' }, 'Your XP bar is full'), h('span', { class: 'muted small', style: 'display:block' }, `Visit your ${j.name} trainer in town to keep leveling past ${j.level}.`)),
             h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: m.gold < j.trainFee, onclick: () => send({ t: 'job.train' }) }, `Train (${j.trainFee} g)`))) : null,
           h('p', { class: 'muted small' }, J.list.find(x => x.id === j.id).makes),
-          j.id === 'brewing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'cauldron'; render(); } }, 'Open the cauldron') : null,
-          j.id === 'smithing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'forge'; render(); } }, 'Open the forge') : null,
+          j.id === 'brewing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'cauldron'; send({ t: 'order.list' }); render(); } }, 'Open the cauldron') : null,
+          j.id === 'smithing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'forge'; send({ t: 'order.list' }); render(); } }, 'Open the forge') : null,
           j.id === 'breeder' && m.breeder ? [
             h('p', { class: 'small' }, `${m.breeder.pens} ${m.breeder.pens === 1 ? 'pen' : 'pens'} · eggs hatch in ${m.breeder.hatchHours} hours · ${m.breeder.species} ${m.breeder.species === 1 ? 'species' : 'species'} hatched`),
             h('div', { class: 'list', style: 'margin:6px 0' }, m.breeder.perks.map(pk => h('p', { class: 'small' + (pk.have ? ' gold' : ' muted') }, `${pk.have ? '✓' : `Lv ${pk.level}`} · ${pk.name}`))),
@@ -871,7 +871,7 @@
     const body = { chat: chatView, players: playersView, market: marketView, clan: clanView }[S.socialTab]();
     return h('div', null,
       h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online ${S.online.length}`),
-        sub('market', 'Market', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' }))),
+        sub('market', 'Trading post', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' }))),
       body);
   }
 
@@ -952,17 +952,20 @@
       ordersList());
   }
   // Orders you posted, orders sent to you, and (for Breeders) open orders anyone can take.
-  function ordersList() {
-    const me = S.me.name.toLowerCase(), list = S.orders || [];
-    return [h('div', { class: 'section-title' }, 'Breeding and hatching orders'),
+  const JOB_ORDERS = { breeder: 'Breeding and hatching orders', smithing: 'Smithing orders', brewing: 'Brewing orders' };
+  function ordersList(job = 'breeder') {
+    const me = S.me.name.toLowerCase(), mineJob = S.me.job && S.me.job.id === job;
+    const list = (S.orders || []).filter(o => (o.job || 'breeder') === job);
+    const noun = { breeder: 'Breeder', smithing: 'Smith', brewing: 'Brewer' }[job];
+    return [h('div', { class: 'section-title' }, JOB_ORDERS[job]),
       list.length ? h('div', { class: 'list' }, list.map(o => {
         const mine = o.owner.toLowerCase() === me, forMe = o.worker.toLowerCase() === me;
         return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, h('b', null, o.info), h('span', { class: 'muted small' }, `${o.fee} gold · from ${mine ? 'you' : o.owner} · ${o.worker ? `for ${forMe ? 'you' : o.worker}` : 'any Breeder'}`)),
+          h('div', { class: 'meta' }, h('b', null, o.info), h('span', { class: 'muted small' }, `${o.fee} gold · from ${mine ? 'you' : o.owner} · ${o.worker ? `for ${forMe ? 'you' : o.worker}` : `any ${noun}`}`)),
           h('div', { class: 'actions' },
-            S.me.breeder && !mine ? h('button', { class: 'btn sm primary', onclick: () => send({ t: 'order.accept', id: o.id }) }, 'Take') : null,
+            mineJob && !mine ? h('button', { class: 'btn sm primary', onclick: () => send({ t: 'order.accept', id: o.id }) }, 'Take') : null,
             mine || forMe ? h('button', { class: 'btn sm', onclick: () => send({ t: 'order.cancel', id: o.id }) }, mine ? 'Cancel' : 'Decline') : null));
-      })) : h('p', { class: 'muted small' }, S.me.breeder ? 'No orders right now.' : 'You have no orders posted.')];
+      })) : h('p', { class: 'muted small' }, mineJob ? 'No orders right now.' : 'You have no orders posted.')];
   }
   // Not a Breeder: hire one. Post a breeding order for two companions, or a hatching order for an egg.
   function hireSheet(pets, pick, chosen, toggle) {
@@ -1016,21 +1019,101 @@
       h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: sendOffer }, 'Send offer'));
   }
 
+  // ---------- trading post (jobs step J7) ----------
+  const timeLeft = ms => ms == null ? 'no end' : ms >= 86400e3 ? `${Math.floor(ms / 86400e3)}d ${Math.floor(ms % 86400e3 / 3600e3)}h left` : ms >= 3600e3 ? `${Math.floor(ms / 3600e3)}h ${Math.floor(ms % 3600e3 / 60e3)}m left` : `${Math.max(1, Math.floor(ms / 60e3))}m left`;
+  const listingName = l => l.pet ? h('b', null, (pp => `${pp.nickname} (${petLine(pp)})`)(JSON.parse(l.pet))) : itemName(l.item, l.qty > 1 ? ` ×${l.qty}` : '');
+  const taxOf = g => Math.round(g * S.content.tradingPost.tax);
   function marketView() {
-    const mine = S.market.filter(l => l.seller.toLowerCase() === S.me.name.toLowerCase());
-    const others = S.market.filter(l => l.seller.toLowerCase() !== S.me.name.toLowerCase());
-    const row = (l, own) => h('div', { class: 'item' },
-      h('div', { class: 'meta' }, l.pet ? h('b', null, (pp => `${pp.nickname} (${petLine(pp)})`)(JSON.parse(l.pet))) : itemName(l.item, l.qty > 1 ? ` ×${l.qty}` : ''), !l.pet && rarityOf(l.item) ? h('span', { class: 'muted small' }, item(l.item).desc) : null,
-        h('span', { class: 'muted small' }, own ? 'Your listing' : `from ${l.seller}`)),
+    const me = S.me.name.toLowerCase();
+    const mine = S.market.filter(l => l.seller.toLowerCase() === me);
+    const others = S.market.filter(l => l.seller.toLowerCase() !== me);
+    const box = S.box || [], bids = S.myBids || [];
+    const row = l => h('div', { class: 'item' },
+      h('div', { class: 'meta' }, listingName(l), !l.pet && rarityOf(l.item) ? h('span', { class: 'muted small' }, item(l.item).desc) : null,
+        h('span', { class: 'muted small', style: 'display:block' }, `from ${l.seller} · ${timeLeft(l.left)}` + (l.bidCount ? ` · top bid ${l.topBid} g (${l.bidCount})` : ' · no bids')),
+        l.myBid ? h('span', { class: 'small gold', style: 'display:block' }, `Your bid: ${l.myBid} g`) : null),
       h('div', { class: 'actions' },
-        own ? h('button', { class: 'btn sm', onclick: () => send({ t: 'market.cancel', id: l.id }) }, 'Take back')
-            : h('button', { class: 'btn sm primary', disabled: S.me.gold < l.price, onclick: () => send({ t: 'market.buy', id: l.id }) }, `${l.price} g`)));
+        h('button', { class: 'btn sm primary', disabled: S.me.gold + (l.myBid || 0) < l.price, onclick: () => send({ t: 'market.buy', id: l.id }) }, `Buy ${l.price} g`),
+        h('button', { class: 'btn sm', onclick: () => { S.sheet = { bid: l.id }; render(); } }, l.myBid ? 'Raise' : 'Bid')));
+    const myRow = l => h('div', { class: 'card', style: 'padding:10px;margin-bottom:8px' },
+      h('div', { class: 'row', style: 'justify-content:space-between' }, h('div', null, listingName(l), h('div', { class: 'muted small' }, `Asking ${l.price} g · ${timeLeft(l.left)}`)),
+        h('button', { class: 'btn sm', onclick: () => send({ t: 'market.cancel', id: l.id }) }, 'Take down')),
+      (l.bids || []).length ? h('div', { class: 'list', style: 'margin-top:6px' }, l.bids.map(b => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${b.amount} g from ${b.bidder}`), h('span', { class: 'muted small' }, `You get ${b.amount - taxOf(b.amount)} after tax`)),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn sm primary', onclick: () => send({ t: 'market.bidAccept', id: b.id }) }, 'Accept'),
+          h('button', { class: 'btn sm', onclick: () => send({ t: 'market.bidDeny', id: b.id }) }, 'No')))))
+        : h('p', { class: 'muted small', style: 'margin:6px 0 0' }, 'No bids yet.'));
     return h('div', null,
-      h('p', { class: 'muted small' }, 'To sell to other players, open your Bag and choose Sell. To sell a companion, open it on your Hero page.'),
+      h('p', { class: 'muted small' }, `Buy now, or bid lower and let the seller decide. A bid holds your gold until they answer. To sell, open your Bag and choose Sell (companions: open one on your Hero page). Listings cost a fee for their time, and ${Math.round(S.content.tradingPost.tax * 100)}% of every sale is taxed.`),
+      h('button', { class: 'btn block', style: 'margin-bottom:10px', onclick: () => { S.sheet = 'hire'; send({ t: 'order.list' }); render(); } }, 'Hire a Smith or Brewer'),
       tradesView(),
-      mine.length ? [h('div', { class: 'section-title' }, 'Your listings'), h('div', { class: 'list' }, mine.map(l => row(l, true)))] : null,
+      box.length ? [h('div', { class: 'section-title' }, `Your trading post box (${box.length})`),
+        h('div', { class: 'list' }, box.map(b => h('div', { class: 'item' },
+          h('div', { class: 'meta' }, b.pet ? h('b', null, b.pet) : itemName(b.item, b.qty > 1 ? ` ×${b.qty}` : ''), h('span', { class: 'muted small' }, b.note)),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => send({ t: 'box.claim', id: b.id }) }, 'Take'))))),
+        box.length > 1 ? h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => send({ t: 'box.claim', id: 'all' }) }, 'Take all') : null] : null,
+      mine.length ? [h('div', { class: 'section-title' }, 'Your listings'), mine.map(myRow)] : null,
+      bids.length ? [h('div', { class: 'section-title' }, 'Your bids'), h('div', { class: 'list' }, bids.map(b => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, listingName(b), h('span', { class: 'muted small' }, `You bid ${b.amount} g · asking ${b.price} g · from ${b.seller}`)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'market.bidCancel', id: b.id }) }, 'Take back')))))] : null,
       h('div', { class: 'section-title' }, 'For sale'),
-      others.length ? h('div', { class: 'list' }, others.map(l => row(l, false))) : h('p', { class: 'muted' }, 'Nothing for sale right now.'));
+      others.length ? h('div', { class: 'list' }, others.map(row)) : h('p', { class: 'muted' }, 'Nothing for sale right now.'));
+  }
+  function bidSheet(id, close) {
+    const l = (S.market || []).find(x => x.id === id);
+    if (!l) { setTimeout(close); return h('div'); }
+    const amt = h('input', { type: 'number', min: 1, max: l.price - 1, inputmode: 'numeric', value: Math.max(l.myBid + 1, Math.min(l.price - 1, Math.max(l.topBid + 1, Math.round(l.price * 0.8)))) });
+    return h('div', null, h('h2', null, 'Place a bid'), h('p', null, listingName(l)),
+      h('p', { class: 'muted small' }, `Asking ${l.price} g from ${l.seller} · ${l.bidCount ? `top bid ${l.topBid} g` : 'no bids yet'} · ${timeLeft(l.left)}`),
+      h('p', { class: 'muted small' }, 'Your gold is held until the seller accepts or says no, someone buys it outright, or the listing runs out. You get it back if you don\'t win. You can take a bid back any time.'),
+      h('label', null, 'Your bid in gold'), amt,
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: () => { send({ t: 'market.bid', id, amount: Number(amt.value) }); close(); } }, l.myBid ? 'Raise my bid' : 'Bid'));
+  }
+  // Pick how long a listing runs; shows the fee as the price changes.
+  function durationPicker(priceInput) {
+    const TP = S.content.tradingPost;
+    if (!TP.durations[S.listDur]) S.listDur = '1d';
+    const fee = () => { const x = TP.durations[S.listDur]; return Math.max(x.min, Math.round((Number(priceInput.value) || 0) * x.rate)); };
+    const note = h('p', { class: 'muted small' });
+    const upd = () => { const p = Number(priceInput.value) || 0; note.textContent = `Listing fee ${fee()} g (not refunded). If it sells for ${p} g you get ${p - taxOf(p)} g after the ${Math.round(TP.tax * 100)}% tax.`; };
+    priceInput.addEventListener('input', upd); upd();
+    // no re-render here, so a typed price stays put
+    const row = h('div', { class: 'btnrow', style: 'flex-wrap:wrap;gap:6px' }, Object.entries(TP.durations).map(([id, x]) =>
+      h('button', { class: 'btn sm' + (id === S.listDur ? ' primary' : ''), 'data-dur': id, onclick: () => { S.listDur = id; row.querySelectorAll('button').forEach(el => el.classList.toggle('primary', el.dataset.dur === id)); upd(); } }, `${x.label} · ${Math.round(x.rate * 100)}%`)));
+    return [h('label', null, 'How long'), row, note];
+  }
+  // Hire a crafter: the customer hands over the materials (or gear and gem) and a fee.
+  function hireCrafterSheet() {
+    const m = S.me, job = S.hireJob || 'smithing';
+    const fee = h('input', { type: 'number', min: 1, placeholder: 'Fee in gold', value: S.hireFee || '', oninput: e => { S.hireFee = e.target.value; } });
+    const who = h('input', { maxlength: 16, placeholder: `${job === 'smithing' ? 'Smith' : 'Brewer'} name (blank = anyone)`, autocapitalize: 'words', value: S.hireWho || '', oninput: e => { S.hireWho = e.target.value; } });
+    const post = body => send({ ...body, fee: Number(S.hireFee), worker: S.hireWho || '' });
+    const tabs = h('div', { class: 'btnrow', style: 'margin-bottom:10px' }, [['smithing', 'Smith'], ['brewing', 'Brewer']].map(([id, label]) =>
+      h('button', { class: 'btn sm' + (job === id ? ' primary' : ''), onclick: () => { S.hireJob = id; render(); } }, label)));
+    const visible = r => !r.hidden || (S.content.discovered || []).includes(r.id);
+    const recipes = (job === 'smithing' ? S.content.smith.recipes : S.content.jobs.recipes).filter(visible);
+    const ready = recipes.filter(haveAll);
+    const recipeName = r => job === 'smithing' && r.kind ? `${item(r.makes).name.replace(/^Common /, '')}` : `${item(r.makes).name}${r.yield ? ` ×${r.yield}` : ''}`;
+    const gear = Object.keys(m.inventory).filter(id => ['weapon', 'armor', 'charm'].includes(item(id).type) && item(id).stats && (item(id).plus || 0) < 10);
+    const gems = Object.keys(m.inventory).filter(id => /^gem_t\d/.test(id));
+    const st = S.hireSet || (S.hireSet = {});
+    return h('div', null, h('h2', null, 'Hire a crafter'), tabs,
+      h('p', { class: 'muted small' }, `Post an order with a fee. The materials and gold are held until a ${job === 'smithing' ? 'Smith' : 'Brewer'} takes it; what they make goes to your trading post box. They need the level for the recipe and pay any station fee. Cancel any time to get everything back.`),
+      h('div', { class: 'field' }, fee), h('div', { class: 'field', style: 'margin-top:6px' }, who),
+      h('div', { class: 'section-title' }, job === 'smithing' ? 'Forge from your materials' : 'Brew from your ingredients'),
+      ready.length ? h('div', { class: 'list' }, ready.map(r => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, recipeName(r)), h('span', { class: 'muted small' }, `Needs ${job === 'smithing' ? 'Smithing' : 'Brewing'} level ${r.level} · ` + Object.entries(r.needs).map(([id, n]) => `${item(id).name} ×${n}`).join(' · '))),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => post({ t: 'order.post', kind: 'craft', recipe: r.id }) }, 'Post')))))
+        : h('p', { class: 'muted small' }, 'You don\'t have the materials for any recipe yet. Miners sell ore at the trading post.'),
+      job === 'smithing' ? [h('div', { class: 'section-title' }, 'Set a gem'),
+        h('p', { class: 'muted small' }, 'A Smith (level 50+) sets one gem. It can fail and crack the gear; three cracks shatter it.'),
+        gear.length && gems.length ? h('div', null,
+          h('select', { onchange: e => { st.item = e.target.value; } }, [h('option', { value: '' }, 'Pick gear'), ...gear.map(id => h('option', { value: id, selected: st.item === id }, item(id).name))]),
+          h('select', { style: 'margin-top:6px', onchange: e => { st.gem = e.target.value; } }, [h('option', { value: '' }, 'Pick a gem'), ...gems.map(id => h('option', { value: id, selected: st.gem === id }, `${item(id).name} (${m.inventory[id]})`))]),
+          h('button', { class: 'btn primary block', style: 'margin-top:8px', onclick: () => st.item && st.gem && post({ t: 'order.post', kind: 'gemset', item: st.item, gem: st.gem }) }, 'Post gem order'))
+          : h('p', { class: 'muted small' }, 'You need gear and a gem in your bag.')] : null,
+      ordersList(job));
   }
 
   function clanView() {
@@ -1062,6 +1145,8 @@
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
     else if (S.sheet === 'skills') body = skillsSheet(close);
     else if (S.sheet.listItem) body = sellSheet(S.sheet.listItem, close);
+    else if (S.sheet.bid) body = bidSheet(S.sheet.bid, close);
+    else if (S.sheet === 'hire') body = hireCrafterSheet();
     else if (S.sheet === 'inn') body = innSheet(close);
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
     else if (S.sheet === 'breed') body = breedSheet(close);
@@ -1114,9 +1199,9 @@
     return h('div', null, h('h2', null, it.name), h('p', { class: 'muted small' }, `You have ${have}.`),
       h('label', null, 'How many'), qty,
       h('button', { class: 'btn block', style: 'margin-top:12px', onclick: () => send({ t: 'shop.sell', item: id, qty: Number(qty.value) }) }, `Sell to the trader (${npc} g each)`),
-      h('div', { class: 'section-title' }, 'Or list for other players'),
-      h('label', null, 'Total price in gold'), price,
-      h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: () => { send({ t: 'market.list', item: id, qty: Number(qty.value), price: Number(price.value) }); close(); } }, 'List on the market'));
+      h('div', { class: 'section-title' }, 'Or list at the trading post'),
+      h('label', null, 'Asking price in gold (for all of them)'), price, durationPicker(price),
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: () => { send({ t: 'market.list', item: id, qty: Number(qty.value), price: Number(price.value), duration: S.listDur || '1d' }); close(); } }, 'List at the trading post'));
   }
 
   function petSheet(uid, close) {
@@ -1140,9 +1225,9 @@
       h('div', { class: 'btnrow' }, [['attack', 'Attack'], ['follow', 'Follow'], ['protect', 'Protect']].map(([id, name]) =>
         h('button', { class: 'btn sm' + ((p.stance || 'follow') === id ? ' primary' : ''), onclick: () => send({ t: 'pet.stance', uid, stance: id }) }, name))),
       h('p', { class: 'muted small' }, ({ attack: 'Goes for the weakest foe to finish it off.', follow: 'Hits whatever you hit.', protect: 'Stays by you, takes more hits, and shields you.' })[p.stance || 'follow']),
-      h('label', null, 'Sell on the market'),
+      h('label', null, 'Sell at the trading post'),
       (() => { const price = h('input', { type: 'number', min: 1, value: 500 });
-        return h('div', null, price, h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => { send({ t: 'market.listPet', uid, price: Number(price.value) }); close(); } }, 'List for gold'),
+        return h('div', null, price, durationPicker(price), h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => { send({ t: 'market.listPet', uid, price: Number(price.value), duration: S.listDur || '1d' }); close(); } }, 'List for gold'),
           h('p', { class: 'muted small' }, 'The buyer starts over at bond 1.')); })(),
       h('label', null, 'Rename'), nick,
       h('button', { class: 'btn block', style: 'margin-top:10px', onclick: () => send({ t: 'pet.rename', uid, nickname: nick.value }) }, 'Save name'),

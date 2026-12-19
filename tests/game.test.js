@@ -322,7 +322,8 @@ test('world: player market moves items and gold between players', () => {
   b.do({ t: 'market.buy', id: listing.id });
   assert.equal(b.last('state').me.inventory.tonic, 5);
   assert.equal(b.last('state').me.gold, 5);
-  assert.equal(a.last('state').me.gold, 45);
+  // 25 start - 10 listing fee (1 day) + 20 - 1 tax (5%)
+  assert.equal(a.last('state').me.gold, 34);
   assert.ok(a.inbox.some(m => m.t === 'toast' && m.message.includes('Bren bought')));
   // offline seller still gets paid
   a.do({ t: 'market.list', item: 'tonic', qty: 1, price: 3 });
@@ -330,7 +331,7 @@ test('world: player market moves items and gold between players', () => {
   world.disconnect(a.id, world.online.get(a.id).send);
   b.do({ t: 'market.buy', id: l2.id });
   const row = world.store.q.charByName.get('Alia');
-  assert.equal(JSON.parse(row.data).gold, 48);
+  assert.equal(JSON.parse(row.data).gold, 27); // 34 - 10 fee + 3 (tax rounds to 0)
 });
 
 test('world: clan founding and private clan chat', () => {
@@ -1061,7 +1062,7 @@ test('trading: sell a companion on the market; the buyer starts at bond 1', () =
   assert.equal(got[0].quality, 'rare');
   assert.equal(got[0].bond, 1);
   assert.equal(bren.gold, 700);
-  assert.equal(alia.gold, 25 + 300);
+  assert.equal(alia.gold, 25 - 10 + 300 - 15); // listing fee and 5% tax
 });
 
 test('trading: direct offer swaps companions, items and gold when accepted', () => {
@@ -1695,4 +1696,121 @@ test('J6 over the network: read a scroll from the bag, train with the job traine
   assert.deepEqual(world.staticContent().discovered, []);
   store.q.discover.run('elixir_hoard', 'Quill', 1);
   assert.deepEqual(world.staticContent().discovered, ['elixir_hoard']);
+});
+
+test('J7 trading post: NPC pays 30%, paid listing time, bids held, accept/deny, expiry to the box', () => {
+  const { mk, world } = setup();
+  assert.equal(D.SELL_RATE, 0.3);
+  assert.equal(D.listingFee(100, '12h'), 5); assert.equal(D.listingFee(10000, '7d'), 700); assert.equal(D.listingFee(1000, '3d'), 40);
+  const a = mk('seller'), b = mk('bidder'), c = mk('other');
+  a.do({ t: 'char.create', name: 'Sela', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bido', race: 'human' });
+  c.do({ t: 'char.create', name: 'Cora', race: 'human' });
+  const sela = world.online.get(a.id).ch, bido = world.online.get(b.id).ch, cora = world.online.get(c.id).ch;
+  sela.gold = 1000; bido.gold = 1000; cora.gold = 1000;
+  sela.inventory.ore_t1 = 20;
+  a.do({ t: 'market.list', item: 'ore_t1', qty: 10, price: 500, duration: '3d' });
+  assert.equal(sela.gold, 1000 - 25, '3 days: 4% of 500 = 20, floor 25');
+  let l = a.last('market').listings[0];
+  assert.ok(l.left > 71 * 3600e3);
+  // bids hold gold; a bid at the asking price is refused (buy it instead)
+  b.do({ t: 'market.bid', id: l.id, amount: 500 });
+  assert.match(b.last('error').message, /just buy it/);
+  b.do({ t: 'market.bid', id: l.id, amount: 300 });
+  c.do({ t: 'market.bid', id: l.id, amount: 350 });
+  assert.equal(bido.gold, 700); assert.equal(cora.gold, 650);
+  b.do({ t: 'market.bid', id: l.id, amount: 400 }); // raise: only the difference is held
+  assert.equal(bido.gold, 600);
+  a.do({ t: 'market.browse' });
+  l = a.last('market').listings[0];
+  assert.equal(l.topBid, 400); assert.equal(l.bids.length, 2);
+  // seller says no to Cora: her gold is back
+  a.do({ t: 'market.bidDeny', id: l.bids.find(x => x.bidder === 'Cora').id });
+  assert.equal(cora.gold, 1000);
+  c.do({ t: 'market.bid', id: l.id, amount: 380 });
+  // seller takes Bido's bid: 5% tax, Cora refunded, item waits in Bido's box
+  a.do({ t: 'market.bidAccept', id: l.bids.find(x => x.bidder === 'Bido').id });
+  assert.equal(sela.gold, 975 + 400 - 20);
+  assert.equal(cora.gold, 1000);
+  assert.equal(bido.gold, 600);
+  b.do({ t: 'market.browse' });
+  const box = b.last('market').box;
+  assert.equal(box.length, 1); assert.equal(box[0].item, 'ore_t1'); assert.equal(box[0].qty, 10);
+  b.do({ t: 'box.claim', id: 'all' });
+  assert.equal(bido.inventory.ore_t1, 10);
+  // buy now refunds open bids and taxes the seller
+  a.do({ t: 'market.list', item: 'ore_t1', qty: 5, price: 200, duration: '12h' });
+  l = a.last('market').listings[0];
+  c.do({ t: 'market.bid', id: l.id, amount: 100 });
+  b.do({ t: 'market.buy', id: l.id });
+  assert.equal(cora.gold, 1000, 'outbid by a buyout: refunded');
+  assert.equal(bido.gold, 400);
+  // a listing that runs out goes back to the seller's box and refunds bids
+  a.do({ t: 'market.list', item: 'ore_t1', qty: 5, price: 200, duration: '12h' });
+  l = a.last('market').listings[0];
+  c.do({ t: 'market.bid', id: l.id, amount: 150 });
+  const t0 = world.now(); world.now = () => t0 + 13 * 3600e3;
+  a.do({ t: 'market.browse' });
+  assert.equal(a.last('market').listings.length, 0);
+  assert.equal(cora.gold, 1000);
+  assert.equal(a.last('market').box[0].item, 'ore_t1');
+  a.do({ t: 'box.claim', id: a.last('market').box[0].id });
+  assert.equal(sela.inventory.ore_t1, 5);
+  // NPC sale pays 30%
+  const g = sela.gold; a.do({ t: 'shop.sell', item: 'ore_t1', qty: 5 });
+  assert.equal(sela.gold, g + Math.max(1, Math.floor(D.ITEMS.ore_t1.price * 0.3)) * 5);
+});
+
+test('J7 crafting orders: hire a Smith to forge or set a gem, a Brewer to brew; results go to the box', () => {
+  const { mk, world } = setup();
+  const a = mk('cust'), s = mk('smith'), w = mk('brewer');
+  a.do({ t: 'char.create', name: 'Cust', race: 'human' });
+  s.do({ t: 'char.create', name: 'Anvil', race: 'dwarf' });
+  w.do({ t: 'char.create', name: 'Brewa', race: 'elf' });
+  const cust = world.online.get(a.id).ch, anvil = world.online.get(s.id).ch, brewa = world.online.get(w.id).ch;
+  anvil.job = { id: 'smithing', level: 60, xp: 0, trained: 9 }; brewa.job = { id: 'brewing', level: 30, xp: 0, trained: 9 };
+  cust.gold = 2000; anvil.gold = 1000;
+  // missing materials: refused
+  a.do({ t: 'order.post', kind: 'craft', recipe: 'blade_t0', fee: 50 });
+  assert.match(a.last('error').message, /materials/);
+  Object.assign(cust.inventory, { ore_t0: 4, hide: 1 });
+  a.do({ t: 'order.post', kind: 'craft', recipe: 'blade_t0', fee: 50, worker: 'Brewa' });
+  assert.match(a.last('error').message, /not a Smith/);
+  a.do({ t: 'order.post', kind: 'craft', recipe: 'blade_t0', fee: 50 });
+  assert.equal(cust.gold, 1950); assert.ok(!cust.inventory.ore_t0);
+  // a Brewer can't see or take it
+  w.do({ t: 'order.list' });
+  assert.equal(w.last('orders').orders.length, 0);
+  s.do({ t: 'order.list' });
+  const ord = s.last('orders').orders[0];
+  assert.match(ord.info, /Forge/);
+  s.do({ t: 'order.accept', id: ord.id });
+  assert.equal(anvil.gold, 1050);
+  assert.ok(anvil.job.xp > 0);
+  assert.ok(!anvil.inventory.ore_t0, 'the smith used the held materials, not their own');
+  a.do({ t: 'market.browse' });
+  const made = a.last('market').box[0];
+  assert.match(made.item, /^g0_blade_\w+~Anvil$/);
+  // gem setting order
+  a.do({ t: 'box.claim', id: made.id });
+  cust.inventory.gem_t0 = 1;
+  a.do({ t: 'order.post', kind: 'gemset', item: made.item, gem: 'gem_t0', fee: 30, worker: 'Anvil' });
+  assert.ok(!cust.inventory[made.item] && !cust.inventory.gem_t0);
+  s.do({ t: 'order.list' });
+  s.do({ t: 'order.accept', id: s.last('orders').orders[0].id });
+  a.do({ t: 'market.browse' });
+  assert.match(a.last('market').box[0].item, /^g0_blade_\w+~Anvil~/, 'the gemmed (or cracked) gear comes back');
+  // a cancelled craft order hands everything back
+  Object.assign(cust.inventory, { herb: 10 });
+  const brewRecipe = Object.entries(require('../server/game/brew').RECIPES).find(([, r]) => !r.hidden && r.level <= 30);
+  for (const [id, n] of Object.entries(brewRecipe[1].needs)) cust.inventory[id] = n;
+  a.do({ t: 'order.post', kind: 'craft', recipe: brewRecipe[0], fee: 20 });
+  a.do({ t: 'order.list' });
+  const bo = a.last('orders').orders.find(o => o.kind === 'craft');
+  assert.match(bo.info, /Brew/);
+  const before = cust.gold;
+  a.do({ t: 'order.cancel', id: bo.id });
+  assert.equal(cust.gold, before + 20);
+  a.do({ t: 'market.browse' });
+  assert.ok(a.last('market').box.some(x => x.item === Object.keys(brewRecipe[1].needs)[0]));
 });
