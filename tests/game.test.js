@@ -1930,3 +1930,25 @@ test('supply orders: gold held up front, partial fills pay the filler, items go 
   s.do({ t: 'supply.cancel', id: so.id });
   assert.equal(anvil.gold, 400 + 30 * 12);
 });
+
+test('shops: each shop has its own stock, and you buy only where you stand', () => {
+  const { mk, world } = setup();
+  const a = mk('buyer');
+  a.do({ t: 'char.create', name: 'Buyer', race: 'human' });
+  const ch = world.online.get(a.id).ch; ch.gold = 1000;
+  assert.ok(D.SHOPS.weapons.items.includes('g1_blade_common'));
+  for (const s of Object.values(D.SHOPS)) for (const id of s.items) {
+    assert.ok(D.ITEMS[id], id);
+    assert.ok(!/^(ore|gem|fish)_t/.test(id), 'ore, gems and fish only come from players');
+    assert.ok(!D.ITEMS[id].rarity || ['common', 'rare'].includes(D.ITEMS[id].rarity) || !D.ITEMS[id].stats, id);
+  }
+  a.do({ t: 'shop.buy', item: 'tonic', qty: 1 });
+  assert.equal(ch.inventory.tonic, 4, 'the trader works from the town quick menu');
+  a.do({ t: 'shop.buy', item: 'g1_blade_common', qty: 1, shop: 'weapons' });
+  assert.match(a.last('error').message, /Walk into that shop/);
+  world.online.get(a.id).atShop = { id: 'weapons', map: ch.pos.map };
+  a.do({ t: 'shop.buy', item: 'g1_blade_common', qty: 1, shop: 'weapons' });
+  assert.equal(ch.inventory.g1_blade_common, 1);
+  a.do({ t: 'shop.buy', item: 'tonic', qty: 1, shop: 'weapons' });
+  assert.match(a.last('error').message, /doesn't sell that/);
+});

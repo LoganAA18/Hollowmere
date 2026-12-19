@@ -367,11 +367,11 @@
   function openPlace(m) {
     switch (m.action) {
       case 'inn': S.sheet = 'inn'; break;
-      case 'shop': S.shopName = m.name; S.sheet = 'shop'; break;
+      case 'shop': S.shopName = m.name; S.shopId = m.shop || 'trader'; S.sheet = 'shop'; break;
       case 'market': S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); break;
       case 'clanhall': S.tab = 'social'; S.socialTab = 'clan'; send({ t: 'clan.list' }); break;
       case 'exit': S.tab = 'explore'; break;
-      case 'smithy': S.shopName = m.name; S.sheet = 'shop'; break;
+      case 'smithy': S.shopName = m.name; S.shopId = 'smithy'; S.sheet = 'shop'; break;
       default: S.sheet = { info: m.name };
     }
     render();
@@ -386,7 +386,7 @@
       h('div', { class: 'list' },
         place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.sheet = 'inn'; render(); } }, 'Rest')),
         place("Odd Marten's Stall", 'Supplies, simple gear, and he buys anything.',
-          h('button', { class: 'btn sm', onclick: () => { S.shopName = null; S.sheet = 'shop'; render(); } }, 'Trade')),
+          h('button', { class: 'btn sm', onclick: () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); } }, 'Trade')),
         place('Market Board', 'Buy from and sell to other players.',
           h('button', { class: 'btn sm', onclick: () => { S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); render(); } }, 'Open')),
         place('Clan Hall', S.clan ? `You belong to ${S.clan.name}.` : 'Found or join a clan.',
@@ -1258,12 +1258,14 @@
   }
 
   function shopSheet() {
-    const shopName = S.shopName || "Odd Marten's Stall";
-    return h('div', null, h('h2', null, shopName), h('p', { class: 'muted small' }, `You have ${S.me.gold} gold.`),
-      h('div', { class: 'list' }, S.content.shop.map(id => {
-        const it = item(id);
-        return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, it.name), h('span', { class: 'muted small' }, it.desc)),
-          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, onclick: () => send({ t: 'shop.buy', item: id, qty: 1 }) }, `${it.price} g`)));
+    const shops = S.content.shops || { trader: { name: "Odd Marten's Stall", items: S.content.shop } };
+    const id = shops[S.shopId] ? S.shopId : 'trader', sh = shops[id];
+    const shopName = S.shopName || sh.name;
+    return h('div', null, h('h2', null, shopName), sh.blurb ? h('p', { class: 'muted small' }, sh.blurb) : null, h('p', { class: 'muted small' }, `You have ${S.me.gold} gold. Every shop buys anything from your Bag at ${Math.round(S.content.sellRate * 100)}%.`),
+      h('div', { class: 'list' }, sh.items.map(iid => {
+        const it = item(iid);
+        return h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(iid), h('span', { class: 'muted small', style: 'display:block' }, it.desc)),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
       })));
   }
 

@@ -1,6 +1,6 @@
 // The game world: holds online players, handles every client message, and
 // persists characters. Network-agnostic so it can be tested directly.
-const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TRADING_POST, listingFee, saleTax, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS, RARE_NPCS } = require('./data');
+const { RACES, CLASSES, ITEMS, ZONES, SHOP, SHOPS, SELL_RATE, TRADING_POST, listingFee, saleTax, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS, RARE_NPCS } = require('./data');
 const { Maps, DEFAULT_MAP, spriteFor } = require('./maps');
 const { props: mapProps } = require('../../client/engine/tilemap.js');
 const C = require('./character');
@@ -126,6 +126,7 @@ class World {
       items: ITEMS,
       rarities: Gear.RARITIES.map(({ id, name, color, shadow }) => ({ id, name, color, shadow: !!shadow })),
       shop: SHOP,
+      shops: SHOPS,
       sellRate: SELL_RATE,
       tradingPost: TRADING_POST,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
@@ -404,7 +405,10 @@ const HANDLERS = {
     if (!place) throw new C.GameError('There is nothing here to use.');
     const extra = mapProps(place.obj);
     if (place.action === 'exit' && extra.target) return this.travel(p, extra.target, place.name);
-    p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop: extra.shop || null, hall: extra.hall || null });
+    // remember which shop the player walked into: shop.buy only sells that shop's stock
+    const shop = place.action === 'smithy' ? 'smithy' : place.action === 'shop' ? (extra.shop || 'trader') : null;
+    if (shop) p.atShop = { id: SHOPS[shop] ? shop : 'trader', map: p.ch.pos.map };
+    p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop, hall: extra.hall || null });
     return false;
   },
 
@@ -460,8 +464,13 @@ const HANDLERS = {
     this.systemChat(`${p.ch.name} has become ${/^[AEIOU]/.test(J.noun) ? 'an' : 'a'} ${J.noun}.`);
   },
 
-  'shop.buy'(p, { item, qty }) {
-    if (!SHOP.includes(item)) throw new C.GameError("The trader doesn't sell that.");
+  'shop.buy'(p, { item, qty, shop }) {
+    // Odd Marten's stall is on every town's quick menu; any other shop needs you at its door
+    const id = shop && SHOPS[shop] ? shop : 'trader';
+    const inTown = !p.ch.pos || ['reedhaven', 'port_varrow'].includes(p.ch.pos.map);
+    const here = id === 'trader' ? inTown : !!(p.atShop && p.atShop.id === id && p.ch.pos && p.atShop.map === p.ch.pos.map);
+    if (!here) throw new C.GameError('Walk into that shop first.');
+    if (!SHOPS[id].items.includes(item)) throw new C.GameError(`${SHOPS[id].name} doesn't sell that.`);
     qty = int(qty ?? 1, 1, 99, 'Amount');
     const cost = ITEMS[item].price * qty;
     if (p.ch.gold < cost) throw new C.GameError('Not enough gold.');

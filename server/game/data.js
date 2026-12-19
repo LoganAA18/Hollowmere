@@ -330,6 +330,29 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
 const SHOP = ['tonic', 'ether', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding', 'pickaxe', 'rod'];
 const SELL_RATE = 0.3;
 
+// Each NPC shop sells its own stock (shop step, 12-19). Keyed by the `shop` property on a map
+// door (Port Varrow), plus 'trader' (Reedhaven's stall, also the town quick menu) and 'smithy'.
+// Per the jobs design, NPCs only sell basics: tonics, tier 1 monster materials, tier 1 tools and
+// Common gear of tiers 1 and 2. Ore, gems and fish come only from players, better gear from
+// drops and Smiths. Every shop buys anything at SELL_RATE.
+const commonGear = (kinds, tiers = [0, 1]) => tiers.flatMap(t => kinds.map(k => `g${t}_${k}_common`));
+const SHOPS = {
+  trader:  { name: "Odd Marten's Stall", blurb: 'Supplies, simple gear, and he buys anything.', items: SHOP },
+  smithy:  { name: 'Smithy', blurb: 'Tools and plain iron.', items: ['pickaxe', 'rod', 'hide', ...commonGear(['blade', 'plate'], [0])] },
+  weapons: { name: 'Ironbloom Weapons', blurb: 'Plain blades, bows, staves and totems.', items: commonGear(['blade', 'bow', 'staff', 'totem']) },
+  armor:   { name: 'Stoutplate Armory', blurb: 'Plate for the front line.', items: commonGear(['plate']) },
+  leather: { name: 'Tanner Hobb', blurb: 'Jerkins and hides.', items: ['hide', ...commonGear(['leather'])] },
+  tailor:  { name: 'Loom & Needle', blurb: 'Robes for casters.', items: ['reed', ...commonGear(['robe'])] },
+  jeweler: { name: 'Glimmer Jewels', blurb: 'Simple rings and amulets. Gems come from Miners.', items: commonGear(['ring', 'amulet']) },
+  bows:    { name: 'Fletcher Quill', blurb: 'Bows and nothing but bows.', items: ['reedbow', ...commonGear(['bow'])] },
+  magic:   { name: 'Tome & Taper', blurb: 'Wands, staves and a draught that unwinds your training.', items: ['wispwand', 'ether', 'unwinding', ...commonGear(['staff', 'totem'])] },
+  alchemy: { name: 'The Copper Alembic', blurb: 'Basic tonics. Stronger brews come from Brewers.', items: ['tonic', 'ether'] },
+  pets:    { name: 'Pet Emporium', blurb: 'Treats for your companion.', items: ['beasttreat'] },
+  stables: { name: 'Wind & Hoof Stables', blurb: 'Treats for the road. Buy stable spaces on your Hero page.', items: ['beasttreat'] },
+  bazaar:  { name: 'Bazaar stall', blurb: 'A little of everything.', items: ['tonic', 'ether', 'reed', 'hide'] },
+};
+for (const s of Object.values(SHOPS)) s.items = s.items.filter(id => BASE_ITEMS[id]);
+
 // The trading post (jobs step J7). A listing runs for a paid time; the fee is a share of the
 // asking price with a floor, and is never refunded. 5% of every sale is taxed away.
 const TRADING_POST = {
@@ -361,4 +384,4 @@ const RARE_NPCS = {
 
 module.exports = {
   STAT_RULES, TAME, ARMOR, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
-  RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TRADING_POST, listingFee, saleTax, TOWN, RARE_NPCS };
+  RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SHOPS, SELL_RATE, TRADING_POST, listingFee, saleTax, TOWN, RARE_NPCS };
