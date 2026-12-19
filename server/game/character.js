@@ -9,9 +9,13 @@ const MAX_INVENTORY = 40;
 const MAX_PETS = 1; // you carry one companion; the rest wait in the stable (Logan 2026-12-19)
 const SLOTS = ['weapon', 'armor', 'charm'];
 
+const XP_SLOW = 160; // 340 = ~150 h to Lv 100, 160 = ~300 h, 75 = ~630 h
 function xpForLevel(level) {
   // XP needed to go from `level` to `level + 1`.
-  return Math.round(20 * Math.pow(level, 1.6));
+  // Logan 12-19: leveling should be a marathon, not a sprint. The (1 + L^2/XP_SLOW) factor keeps
+  // the first levels quick and stretches the late game: at about 80 fights an hour, level 25 in
+  // ~7 hours, 50 in ~45 and 100 in ~300 (was ~13 hours to 100). See tools/balance/economy.js.
+  return Math.round(20 * Math.pow(level, 1.6) * (1 + (level * level) / XP_SLOW));
 }
 
 function validName(name) {
