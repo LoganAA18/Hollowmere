@@ -7,7 +7,8 @@
 //
 // Everything here runs on the server. World wires these handlers in and calls
 // the battle hooks; nothing else in the game needs to know clan rules.
-const { ITEMS } = require('./data');
+const D = require('./data');
+const { ITEMS } = D;
 const C = require('./character');
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -47,7 +48,14 @@ const WINGS = {
   stable: { name: 'Stable', mat: 'fang', desc: '+2% taming chance per level' },
   barracks: { name: 'Barracks', mat: 'ore', desc: '+3 member slots per level' },
   store: { name: 'Merit Store', mat: 'ore', desc: 'Unlocks better items in the clan shop' },
+  vault: { name: 'Vault', mat: 'ore', desc: 'Shared item storage: +10 slots per level' },
+  workshop: { name: 'Workshop', mat: 'hide', desc: '10% off job station and trainer fees, +1 market listing per level' },
 };
+const VAULT_BASE = 20;      // item stacks the vault holds before any Vault wing
+const VAULT_DAILY = 10;     // items a Member may take out per day (Officers and the Leader: no limit)
+
+// Your clan castle is a rest spot: resting there is free, and you wake there when you fall.
+D.REST_SPOTS.clan_castle = { name: 'your clan castle', town: 'Reedhaven' };
 function wingCost(level) { // cost to reach `level`
   return { gold: 500 * level * level, mat: 10 * level };
 }
@@ -69,6 +77,9 @@ function upkeep(st) {
   const wings = Object.values(st.wings).reduce((a, n) => a + n, 0);
   return 100 * (st.tier - 1) * (st.tier - 1) + 25 * wings;
 }
+function vaultCap(st) { return VAULT_BASE + 10 * (st.wings.vault || 0); }
+function dayOf(t) { return Math.floor(t / DAY); }
+function takenToday(m, now) { return m.taken_day === dayOf(now) ? m.taken : 0; }
 function goalTarget(members) { return 25 * Math.max(3, members); }
 
 function newState(now) {
@@ -76,6 +87,7 @@ function newState(now) {
   return {
     xp: 0, level: 1, tier: 1, wings: {},
     treasury: { gold: 0, mats: {} },
+    vault: {},
     open: true, motd: '', invites: {}, log: [],
     week, upkeepWeek: week, paused: false,
     goal: { target: goalTarget(1), progress: 0, done: false },
@@ -94,12 +106,16 @@ class Clans {
       CREATE TABLE IF NOT EXISTS clan_members (
         user_id INTEGER PRIMARY KEY, clan_id INTEGER NOT NULL, name TEXT NOT NULL, rank TEXT NOT NULL,
         joined INTEGER NOT NULL, merit INTEGER NOT NULL DEFAULT 0, donated INTEGER NOT NULL DEFAULT 0,
-        week INTEGER NOT NULL DEFAULT 0, donated_week INTEGER NOT NULL DEFAULT 0, wins_week INTEGER NOT NULL DEFAULT 0);
+        week INTEGER NOT NULL DEFAULT 0, donated_week INTEGER NOT NULL DEFAULT 0, wins_week INTEGER NOT NULL DEFAULT 0,
+        taken INTEGER NOT NULL DEFAULT 0, taken_day INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS clan_charters (
         id INTEGER PRIMARY KEY, founder_user INTEGER UNIQUE NOT NULL, founder_name TEXT NOT NULL,
         name TEXT UNIQUE COLLATE NOCASE NOT NULL, tag TEXT UNIQUE COLLATE NOCASE NOT NULL,
         signers TEXT NOT NULL, created INTEGER NOT NULL);
     `);
+    // older saves: add the vault columns if they're missing
+    const cols = db.prepare('PRAGMA table_info(clan_members)').all().map(c => c.name);
+    if (!cols.includes('taken')) db.exec('ALTER TABLE clan_members ADD COLUMN taken INTEGER NOT NULL DEFAULT 0; ALTER TABLE clan_members ADD COLUMN taken_day INTEGER NOT NULL DEFAULT 0;');
     this.q = {
       getState: db.prepare('SELECT data FROM clan_state WHERE clan_id = ?'),
       putState: db.prepare('INSERT INTO clan_state (clan_id, data) VALUES (?, ?) ON CONFLICT(clan_id) DO UPDATE SET data = excluded.data'),
@@ -112,7 +128,7 @@ class Clans {
         joined = excluded.joined, merit = 0, donated = 0, week = excluded.week, donated_week = 0, wins_week = 0`),
       delMember: db.prepare('DELETE FROM clan_members WHERE user_id = ?'),
       setRank: db.prepare('UPDATE clan_members SET rank = ? WHERE user_id = ?'),
-      saveMember: db.prepare('UPDATE clan_members SET merit = ?, donated = ?, week = ?, donated_week = ?, wins_week = ? WHERE user_id = ?'),
+      saveMember: db.prepare('UPDATE clan_members SET merit = ?, donated = ?, week = ?, donated_week = ?, wins_week = ?, taken = ?, taken_day = ? WHERE user_id = ?'),
       charUserByName: db.prepare('SELECT user_id, name, clan_id, data, updated FROM characters WHERE name = ?'),
       setCharClan: db.prepare('UPDATE characters SET clan_id = ? WHERE user_id = ?'),
       charsInClan: db.prepare('SELECT user_id FROM characters WHERE clan_id = ?'),
@@ -137,7 +153,7 @@ class Clans {
     return {
       foundLevel: RULES.foundLevel, foundFee: RULES.foundFee, signersNeeded: RULES.signersNeeded,
       cooldownHours: RULES.rejoinCooldownMs / 3600000, trialDays: RULES.trialMs / DAY,
-      tiers: TIERS.slice(1), wings: WINGS, maxLevel: RULES.maxLevel,
+      tiers: TIERS.slice(1), wings: WINGS, maxLevel: RULES.maxLevel, vaultBase: VAULT_BASE, vaultDaily: VAULT_DAILY,
       shop: Object.entries(CLAN_ITEMS).map(([id, it]) => ({ id, merit: it.merit, store: it.store })),
     };
   }
@@ -168,7 +184,7 @@ class Clans {
     if (m.week !== this.week()) { m.week = this.week(); m.donated_week = 0; m.wins_week = 0; this.saveMember(m); }
     return m;
   }
-  saveMember(m) { this.q.saveMember.run(m.merit, m.donated, m.week, m.donated_week, m.wins_week, m.user_id); }
+  saveMember(m) { this.q.saveMember.run(m.merit, m.donated, m.week, m.donated_week, m.wins_week, m.taken || 0, m.taken_day || 0, m.user_id); }
 
   charOf(userId) {
     const p = this.world.online.get(userId);
@@ -243,14 +259,15 @@ class Clans {
 
   // Bonuses this player gets right now (zero during the trial or while upkeep is unpaid).
   bonuses(p) {
-    const none = { xp: 0, gold: 0, tame: 0, infirmary: 0, active: false };
+    const none = { xp: 0, gold: 0, tame: 0, infirmary: 0, workshop: 0, listings: 0, active: false };
     if (!p.clanId) return none;
     const st = this.load(p.clanId);
     const m = this.memberRow(p.userId, p.clanId);
     if (this.inTrial(m) || st.paused) return none;
     const w = st.wings;
     return { xp: 0.02 * (w.training || 0), gold: 0.02 * (w.treasury || 0), tame: 0.02 * (w.stable || 0),
-      infirmary: Math.min(0.5, 0.1 * (w.infirmary || 0)), active: true };
+      infirmary: Math.min(0.5, 0.1 * (w.infirmary || 0)),
+      workshop: w.workshop ? 0.1 : 0, listings: w.workshop || 0, active: true };
   }
 
   // ---- views ----
@@ -275,7 +292,9 @@ class Clans {
       tier: st.tier, tierName: TIERS[st.tier].name, nextTier: next,
       wings: st.wings, wingSlots: st.tier + 1, wingMax: st.tier,
       wingCosts: Object.fromEntries(Object.keys(WINGS).map(id => [id, (st.wings[id] || 0) < st.tier ? wingCost((st.wings[id] || 0) + 1) : null])),
-      treasury: st.treasury, paused: st.paused, upkeep: upkeep(st),
+      treasury: st.treasury, paused: st.paused,
+      vault: st.vault || {}, vaultCap: vaultCap(st), vaultDaily: rankAtLeast(me.rank, 'officer') ? null : Math.max(0, VAULT_DAILY - takenToday(me, this.now())),
+      atCastle: p.ch.restSpot === 'clan_castle', upkeep: upkeep(st),
       upkeepDue: (st.upkeepWeek + 1) * WEEK,
       goal: st.goal, log: st.log.slice(0, 15),
       invites: Object.keys(st.invites),
@@ -324,11 +343,12 @@ class Clans {
   remove(userId, clanId) {
     const p = this.onlineByUser(userId);
     const until = this.now() + RULES.rejoinCooldownMs;
-    if (p) { p.ch.clanCooldownUntil = until; p.clanId = null; this.world.save(p); this.world.sendState(p); }
+    const homeless = ch => { if (ch.restSpot === 'clan_castle') ch.restSpot = D.DEFAULT_REST_SPOT; };
+    if (p) { p.ch.clanCooldownUntil = until; homeless(p.ch); p.clanId = null; this.world.save(p); this.world.sendState(p); }
     else {
       const row = this.world.store.q.charByUser.get(userId);
       if (row) {
-        const ch = C.load(row.data); ch.clanCooldownUntil = until;
+        const ch = C.load(row.data); ch.clanCooldownUntil = until; homeless(ch);
         this.world.store.q.saveChar.run(JSON.stringify(ch), null, this.now(), userId);
       }
     }
@@ -655,6 +675,56 @@ const HANDLERS = {
     }
   },
 
+  // Rest at the clan castle: free, and it becomes where you wake if you fall.
+  'clan.rest'(p) {
+    const K = this.clans;
+    K.requireMember(p);
+    C.rest(p.ch);
+    p.ch.restSpot = 'clan_castle';
+    p.send({ t: 'toast', message: 'You rest in your clan castle. You will wake here if you fall.' });
+  },
+
+  'clan.vault.put'(p, { item, qty }) {
+    const K = this.clans;
+    K.requireMember(p);
+    const it = ITEMS[item];
+    if (!it) throw new C.GameError('Unknown item.');
+    if (it.clanBound) throw new C.GameError('Clan shop items stay with you.');
+    const n = Number(qty);
+    if (!Number.isInteger(n) || n < 1 || n > 9999) throw new C.GameError('Amount must be a whole number.');
+    const st = K.load(p.clanId);
+    st.vault = st.vault || {};
+    if (!st.vault[item] && Object.keys(st.vault).length >= vaultCap(st)) throw new C.GameError('The clan vault is full. Build or raise the Vault wing.');
+    C.removeItem(p.ch, item, n);
+    st.vault[item] = (st.vault[item] || 0) + n;
+    K.log(st, `${p.ch.name} put ${n} × ${it.name} in the vault.`);
+    K.store(p.clanId, st);
+    p.send({ t: 'toast', message: `Stored ${n} × ${it.name}.` });
+    for (const o of this.online.values()) if (o.clanId === p.clanId && o !== p) this.sendState(o);
+  },
+
+  'clan.vault.take'(p, { item, qty }) {
+    const K = this.clans;
+    const m = K.requireMember(p, 'member');
+    const st = K.load(p.clanId);
+    st.vault = st.vault || {};
+    const n = Number(qty);
+    if (!Number.isInteger(n) || n < 1) throw new C.GameError('Amount must be a whole number.');
+    if ((st.vault[item] || 0) < n) throw new C.GameError("The vault doesn't have that many.");
+    const officer = rankAtLeast(m.rank, 'officer');
+    const day = dayOf(this.now());
+    if (m.taken_day !== day) { m.taken_day = day; m.taken = 0; }
+    if (!officer && m.taken + n > VAULT_DAILY) throw new C.GameError(`Members can take ${VAULT_DAILY} items a day from the vault (${VAULT_DAILY - m.taken} left today).`);
+    if (!C.addItem(p.ch, item, n)) throw new C.GameError('Your bag is full.');
+    st.vault[item] -= n;
+    if (!st.vault[item]) delete st.vault[item];
+    if (!officer) { m.taken += n; K.saveMember(m); }
+    K.log(st, `${p.ch.name} took ${n} × ${ITEMS[item].name} from the vault.`);
+    K.store(p.clanId, st);
+    p.send({ t: 'toast', message: `Took ${n} × ${ITEMS[item].name}.` });
+    for (const o of this.online.values()) if (o.clanId === p.clanId && o !== p) this.sendState(o);
+  },
+
   'clan.shop.buy'(p, { item }) {
     const K = this.clans;
     const m = K.requireMember(p);
@@ -670,4 +740,4 @@ const HANDLERS = {
   },
 };
 
-module.exports = { Clans, HANDLERS, RULES, TIERS, WINGS, CLAN_ITEMS, WEEK, DAY, xpForClanLevel };
+module.exports = { Clans, HANDLERS, RULES, TIERS, WINGS, CLAN_ITEMS, WEEK, DAY, VAULT_BASE, VAULT_DAILY, xpForClanLevel };

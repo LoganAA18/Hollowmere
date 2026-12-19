@@ -272,7 +272,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy']);
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -510,7 +510,8 @@ const HANDLERS = {
     if (ITEMS[item].clanBound) throw new C.GameError("Clan items can't be sold to other players.");
     qty = int(qty, 1, 999, 'Amount');
     price = int(price, 1, 1_000_000, 'Price');
-    if (this.store.q.listingsBySeller.get(p.ch.name).n >= MAX_LISTINGS) throw new C.GameError(`You can have ${MAX_LISTINGS} listings at once.`);
+    const maxListings = MAX_LISTINGS + this.clans.bonuses(p).listings;
+    if (this.store.q.listingsBySeller.get(p.ch.name).n >= maxListings) throw new C.GameError(`You can have ${maxListings} listings at once.`);
     C.removeItem(p.ch, item, qty);
     this.store.q.insertListing.run(p.ch.name, item, qty, price, this.now());
     p.send({ t: 'toast', message: 'Listed on the market board.' });
@@ -518,7 +519,8 @@ const HANDLERS = {
   },
   'market.listPet'(p, { uid, price }) {
     price = int(price, 1, 10_000_000, 'Price');
-    if (this.store.q.listingsBySeller.get(p.ch.name).n >= MAX_LISTINGS) throw new C.GameError(`You can have ${MAX_LISTINGS} listings at once.`);
+    const maxListings = MAX_LISTINGS + this.clans.bonuses(p).listings;
+    if (this.store.q.listingsBySeller.get(p.ch.name).n >= maxListings) throw new C.GameError(`You can have ${maxListings} listings at once.`);
     const pet = C.takePet(p.ch, uid);
     this.store.q.insertPetListing.run(p.ch.name, price, this.now(), JSON.stringify(pet));
     p.send({ t: 'toast', message: `${pet.nickname} is listed on the market board.` });

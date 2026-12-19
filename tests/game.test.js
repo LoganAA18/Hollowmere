@@ -1259,3 +1259,44 @@ test('trading: direct offer swaps companions, items and gold when accepted', () 
   b.do({ t: 'trade.list' });
   assert.equal(b.last('trades').trades.length, 0);
 });
+
+test('clans: castle rest point, shared vault with a daily limit, and the Workshop wing', () => {
+  const { found, mk, tick, world } = clanSetup();
+  const { a, b, c } = found();
+  // rest at the castle: free, and you wake there
+  c.p.ch.hp = 1;
+  c.do({ t: 'clan.rest' });
+  assert.equal(c.p.ch.restSpot, 'clan_castle');
+  assert.equal(c.p.ch.hp, C.stats(c.p.ch).hp);
+  assert.ok(c.last('state').clan.atCastle);
+  // vault: anyone deposits, members take up to 10 a day, officers have no limit
+  b.p.ch.inventory.reed = 30;
+  b.do({ t: 'clan.vault.put', item: 'reed', qty: 30 });
+  assert.equal(a.last('state').clan.vault.reed, 30);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 8 });
+  assert.equal(c.p.ch.inventory.reed, 8);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 5 });
+  assert.match(c.err(), /10 items a day from the vault \(2 left/);
+  a.do({ t: 'clan.vault.take', item: 'reed', qty: 15 });
+  assert.equal(a.last('state').clan.vault.reed, 7);
+  tick(24 * 3600 * 1000);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 5 });
+  assert.equal(c.p.ch.inventory.reed, 13);
+  // recruits can store but not take
+  const e = mk('erin', 'Edda');
+  e.do({ t: 'clan.join', id: a.p.clanId });
+  e.do({ t: 'clan.vault.take', item: 'reed', qty: 1 });
+  assert.match(e.err(), /Member/);
+  // leaving drops the castle rest spot
+  c.do({ t: 'clan.leave' });
+  assert.equal(c.p.ch.restSpot, 'reedhaven_inn');
+  // Workshop wing: 10% off job fees and +1 market listing per level
+  b.p.ch.gold = 5000; b.p.ch.inventory.hide = 20;
+  b.do({ t: 'clan.donate', gold: 1000 });
+  b.do({ t: 'clan.donate', item: 'hide', qty: 20 });
+  a.do({ t: 'clan.build', target: 'workshop' });
+  const bon = a.last('state').clan.me.bonuses;
+  assert.equal(bon.workshop, 0.1);
+  assert.equal(bon.listings, 1);
+  assert.ok(world);
+});

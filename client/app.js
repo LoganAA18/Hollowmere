@@ -766,14 +766,14 @@
     const K = S.clan;
     S.clanTab = S.clanTab || 'hall';
     const sub = (id, label) => h('button', { 'aria-pressed': S.clanTab === id, onclick: () => { S.clanTab = id; render(); } }, label);
-    const body = { hall: clanHall, members: clanMembers, castle: clanCastle, shop: clanShop }[S.clanTab]();
+    const body = { hall: clanHall, members: clanMembers, castle: clanCastle, vault: clanVault, shop: clanShop }[S.clanTab]();
     return h('div', null,
       h('div', { class: 'card' },
         h('h2', null, `${K.name} [${K.tag}]`),
         h('p', { class: 'muted small' }, `Level ${K.level} clan · ${K.tierName} · ${K.memberCount}/${K.memberCap} members · You: ${RANK[K.me.rank]} · ${K.me.merit} Merit`),
         K.xpNext ? bar('xp', K.xp, K.xpNext, 'Clan XP') : h('p', { class: 'small gold' }, 'Max clan level'),
         K.motd ? h('p', { style: 'margin-top:10px' }, '“', K.motd, '”') : null),
-      h('div', { class: 'seg' }, sub('hall', 'Hall'), sub('members', 'Members'), sub('castle', 'Castle'), sub('shop', 'Shop')),
+      h('div', { class: 'seg' }, sub('hall', 'Hall'), sub('members', 'Members'), sub('castle', 'Castle'), sub('vault', 'Vault'), sub('shop', 'Shop')),
       body);
   }
 
@@ -782,6 +782,9 @@
     const trial = K.me.trialEnds > Date.now();
     const motdIn = h('input', { maxlength: 160, placeholder: 'Message of the day', value: K.motd || '' });
     return h('div', null,
+      h('div', { class: 'card' },
+        h('p', { style: 'margin:0 0 8px' }, K.atCastle ? 'Your clan castle is your rest spot. If you fall, you wake here.' : 'Rest in the castle for free. It becomes the place you wake if you fall.'),
+        h('button', { class: 'btn primary block', onclick: () => send({ t: 'clan.rest' }) }, 'Rest at the castle (free)')),
       h('div', { class: 'section-title' }, 'Your clan bonuses'),
       h('div', { class: 'card' },
         trial ? h('p', null, `Your bonuses switch on in ${when(K.me.trialEnds)}, once your trial as a Recruit ends.`)
@@ -790,7 +793,9 @@
             h('div', { class: 'stat' }, h('b', null, `+${pct(b.xp)}`), h('span', null, 'XP')),
             h('div', { class: 'stat' }, h('b', null, `+${pct(b.gold)}`), h('span', null, 'Gold')),
             h('div', { class: 'stat' }, h('b', null, `+${pct(b.tame)}`), h('span', null, 'Taming')),
-            h('div', { class: 'stat' }, h('b', null, pct(b.infirmary)), h('span', null, 'Loss refund'))),
+            h('div', { class: 'stat' }, h('b', null, pct(b.infirmary)), h('span', null, 'Loss refund')),
+            h('div', { class: 'stat' }, h('b', null, `-${pct(b.workshop)}`), h('span', null, 'Job fees')),
+            h('div', { class: 'stat' }, h('b', null, `+${b.listings}`), h('span', null, 'Market listings'))),
         h('p', { class: 'muted small', style: 'margin-top:8px' }, 'Build castle wings to raise these.')),
       h('div', { class: 'section-title' }, 'Weekly clan goal'),
       h('div', { class: 'card' },
@@ -884,6 +889,31 @@
           officer && cost && !locked ? h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.build', target: id }) }, lvl ? 'Raise' : 'Build')) : null);
       })),
       officer ? null : h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Officers and the leader spend the treasury on upgrades.'));
+  }
+
+  function clanVault() {
+    const K = S.clan, R = S.content.clan;
+    const stored = Object.entries(K.vault || {});
+    const mine = Object.entries(S.me.inventory).filter(([id]) => !item(id).clanBound);
+    const canTake = K.me.rank !== 'recruit';
+    return h('div', null,
+      h('p', { class: 'muted small' }, `${stored.length}/${K.vaultCap} stacks used. Anyone can store items. `,
+        canTake ? (K.vaultDaily == null ? 'Officers and the leader can take as much as they need.' : `Members can take ${R.vaultDaily} items a day (${K.vaultDaily} left today).`)
+          : 'Recruits can take items once they become Members.', ' Everything is written in the clan log.'),
+      h('div', { class: 'section-title' }, 'In the vault'),
+      stored.length ? h('div', { class: 'list' }, stored.map(([id, n]) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc || '')),
+        canTake ? h('div', { class: 'actions' },
+          h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.vault.take', item: id, qty: 1 }) }, 'Take 1'),
+          n > 1 ? h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.vault.take', item: id, qty: K.vaultDaily == null ? n : Math.min(n, K.vaultDaily) }) }, 'Take all') : null) : null)))
+        : h('p', { class: 'muted' }, 'The vault is empty.'),
+      h('div', { class: 'section-title' }, 'From your bag'),
+      mine.length ? h('div', { class: 'list' }, mine.map(([id, n]) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`)),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.vault.put', item: id, qty: 1 }) }, 'Store 1'),
+          n > 1 ? h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.vault.put', item: id, qty: n }) }, 'Store all') : null))))
+        : h('p', { class: 'muted' }, 'Your bag is empty.'));
   }
 
   function clanShop() {
