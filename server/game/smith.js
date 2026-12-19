@@ -74,7 +74,7 @@ function gemBonus(gemTier, grade, gearTier) {
   if (stat === 'crit' || stat === 'dodge') return { [stat]: Math.round((0.002 + 0.001 * gearTier) * mult * 1000) / 1000 };
   return { [stat]: Math.max(1, Math.round((1 + 5 * gearTier / 9) * mult)) };
 }
-const LABEL = { str: 'STR', int: 'INT', agi: 'AGI', vit: 'VIT', spi: 'SPI', luk: 'LUK', crit: 'Critical', dodge: 'Dodge', mdef: 'Ward', def: 'Defense' };
+const LABEL = { str: 'STR', int: 'INT', agi: 'AGI', vit: 'VIT', dex: 'DEX', spi: 'SPI', luk: 'LUK', crit: 'Critical', dodge: 'Dodge', mdef: 'Ward', def: 'Defense' };
 const bonusText = b => Object.entries(b).map(([k, v]) => (k === 'crit' || k === 'dodge' ? `+${Math.round(v * 1000) / 10}% ${LABEL[k]}` : `+${v} ${LABEL[k]}`)).join(', ');
 
 const SET_ODDS = [0.95, 0.90, 0.80, 0.70, 0.60, 0.50, 0.40, 0.30, 0.20, 0.10]; // to reach +1 ... +10

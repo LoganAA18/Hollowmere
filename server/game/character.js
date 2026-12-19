@@ -107,16 +107,16 @@ function stats(ch) {
     mp: (10 + 2 * L + 2 * e.int + 2 * e.spi) * mods.mp + gear.mp,
     atk: e.str + 0.5 * L + gear.atk,         // weapon damage
     matk: 1.1 * e.int + 0.5 * L + gear.matk, // spell damage
-    def: 0.5 * e.vit + 0.3 * L + gear.def,   // cuts weapon damage taken
-    mdef: 0.6 * e.spi + 0.3 * L + gear.mdef, // cuts spell damage taken
+    def: 0.5 * e.dex + 0.3 * L + gear.def,   // cuts weapon damage taken (Dexterity: blocking, parrying)
+    mdef: 0.6 * e.dex + 0.3 * L + gear.mdef, // cuts spell damage taken
     spd: e.agi + 0.2 * L + gear.spd,                    // turn order and fleeing
   };
   if (D.ARMOR.enabled) {
     const a = D.ARMOR[ch.cls || 'novice'];
     const at = ([lo, hi]) => lo + (hi - lo) * (L - 10) / 90;
     out.armor = Math.max(0, Math.round(at(a.armor))); out.ward = Math.max(0, Math.round(at(a.ward)));
-    out.def = out.armor + 0.5 * e.vit + gear.def;
-    out.mdef = out.ward + 0.6 * e.spi + gear.mdef;
+    out.def = out.armor + 0.5 * e.dex + gear.def;
+    out.mdef = out.ward + 0.6 * e.dex + gear.mdef;
   }
   const ex = require('./brew').elixirMods(ch, ITEMS); // a brewed elixir (brew.js)
   if (ex) for (const k of ['atk', 'matk', 'def', 'mdef', 'spd']) if (ex[k]) out[k] *= 1 + ex[k];
@@ -163,8 +163,8 @@ function petStats(ch, pet) {
     hp: Math.max(1, Math.floor((20 + 4 * L + 4 * e.vit) * T.petHpMult)),
     atk: Math.max(1, Math.floor(e.str + 0.5 * L)),
     matk: Math.max(1, Math.floor(1.1 * e.int + 0.5 * L)),
-    def: Math.max(1, Math.floor(0.5 * e.vit + 0.3 * L)),
-    mdef: Math.max(1, Math.floor(0.6 * e.spi + 0.3 * L)),
+    def: Math.max(1, Math.floor(0.5 * e.dex + 0.3 * L)),
+    mdef: Math.max(1, Math.floor(0.6 * e.dex + 0.3 * L)),
     spd: Math.max(1, Math.floor(e.agi + 0.2 * L)),
     magic: role === 'caster' || role === 'support',
   };

@@ -918,7 +918,7 @@
         h('button', { class: 'btn primary', onclick: () => { send({ t: 'job.choose', job: id }); close(); } }, `Yes, become ${a} ${x.noun}`)));
   }
 
-  const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, defense', spi: 'healing, magic defense, mana', luk: 'drops, taming, crits' };
+  const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health', dex: 'defense and magic defense', spi: 'energy, healing, mana', luk: 'drops, taming, crits' };
   const focusText = f => Object.entries(f).sort((a, b) => b[1] - a[1]).map(([k]) => S.content.rules.stats.names[k]).join(', ');
   function growthCards() {
     const m = S.me;
@@ -1623,7 +1623,7 @@
       p.bondNext ? h('button', { class: 'btn sm', disabled: !(S.me.inventory.beasttreat > 0), onclick: () => send({ t: 'pet.feed', uid }) }, `Feed a Beast Treat (${S.me.inventory.beasttreat || 0})`) : null,
       S.me.inventory.feast > 0 ? h('button', { class: 'btn sm', style: 'margin-left:6px', onclick: () => send({ t: 'pet.feed', uid, item: 'feast' }) }, `Feed a Companion Feast (${S.me.inventory.feast})`) : null,
       h('p', { class: 'muted small' }, 'Bond 3: second move · Bond 5: +5% stats · Bond 7: third move · Bond 10: Together combo in fights'),
-      h('div', { class: 'stats' }, ['str', 'agi', 'int', 'vit', 'spi', 'luk'].map(k => h('div', { class: 'stat' }, h('b', null, String(ps[k] ?? '-')), h('span', null, k.toUpperCase())))),
+      h('div', { class: 'stats' }, ['str', 'agi', 'int', 'vit', 'dex', 'spi', 'luk'].map(k => h('div', { class: 'stat' }, h('b', null, String(ps[k] ?? '-')), h('span', null, k.toUpperCase())))),
       h('p', { class: 'muted small' }, `Attack ${ps.atk} · Spell ${ps.matk} · Defense ${ps.def} · Speed ${ps.spd}`),
       h('p', { class: 'muted small' }, 'Moves: ' + ((p.moves || []).map(mv => mv.name).join(', ') || 'none yet')),
       h('label', null, 'Stance'),
