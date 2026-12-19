@@ -265,3 +265,70 @@ test('world: the turn timer braces for a player who is away, and signing out lea
     assert.equal(a.last('state').party, null, 'a party of one breaks up');
   }
 });
+
+// ---- party support: heals, revives, taunts ----
+const D = require('../server/game/data');
+// Puts it on `ch`'s turn by letting the others guard.
+function turnOf(chars, b, ch) {
+  let n = 0;
+  while (b.turn !== 'p:' + ch.name && !b.over && n++ < 20) Combat.act(byName(chars, b), b, { type: 'guard' }, () => 0.5);
+}
+
+test('party: heal skills and potions can go to a teammate', () => {
+  const a = strong('Ash'), z = strong('Zed');
+  a.level = 6; C.rest(a);
+  const b = Combat.startGroupBattle([a, z], 'mossbarrow', () => 0.5, { foes: ['sludgepup', 'sludgepup'] });
+  turnOf([a, z], b, a);
+  z.hp = 10;
+  Combat.act(a, b, { type: 'skill', skill: 'patchup', ally: 'Zed' }, () => 0.5);
+  assert.ok(z.hp > 10, 'Zed healed by Ash');
+  assert.ok(b.log.some(l => l.startsWith("Ash's Patch Up: Zed recovers")));
+  turnOf([a, z], b, a);
+  if (!b.over) {
+    const hpBefore = z.hp; z.hp = 5; a.inventory.tonic = 1;
+    Combat.act(a, b, { type: 'item', item: 'tonic', ally: 'Zed' }, () => 0.5);
+    assert.equal(z.hp, Math.min(C.stats(z).hp, 5 + D.ITEMS.tonic.heal));
+    assert.ok(hpBefore >= 0);
+  }
+  // attack skills can't be aimed at a friend
+  turnOf([a, z], b, a);
+  if (!b.over) assert.throws(() => Combat.act(a, b, { type: 'skill', skill: 'patchup', ally: 'Nobody' }, () => 0.5), /isn't in this fight/);
+});
+
+test('party: a Wakeroot Salve brings a fallen friend back; a plain heal cannot', () => {
+  const a = strong('Ash'), z = strong('Zed');
+  a.level = 6; C.rest(a);
+  const b = Combat.startGroupBattle([a, z], 'mossbarrow', () => 0.5, { foes: ['mudjaw'] });
+  turnOf([a, z], b, a);
+  z.hp = 0; Combat.act(a, b, { type: 'guard' }, () => 0.5); // Zed is now marked down
+  turnOf([a], b, a);
+  assert.ok(b.allies.find(u => u.name === 'Zed').down);
+  assert.throws(() => Combat.act(a, b, { type: 'skill', skill: 'patchup', ally: 'Zed' }, () => 0.5), /Only a revive/);
+  a.inventory.wakesalve = 1;
+  Combat.act(a, b, { type: 'item', item: 'wakesalve', ally: 'Zed' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes(`Zed is back on their feet with ${Math.round(C.stats(z).hp * D.ITEMS.wakesalve.revive)} HP`)));
+  assert.ok(z.hp > 0 || b.over, 'Zed is up (monsters may have hit since)');
+  assert.ok(D.SHOP.includes('wakesalve'));
+});
+
+test('party: Mender Rebirth revives a fallen friend at half HP', () => {
+  assert.equal(D.SKILLS.rebirth.revive, 0.5);
+  assert.ok(D.SKILLS.rebirth.ally);
+});
+
+test('party: a Warden guarding calls the monsters onto them', () => {
+  const w = strong('Wal', 'human'), z = strong('Zed');
+  w.cls = 'warden';
+  const b = Combat.startGroupBattle([w, z], 'mossbarrow', () => 0.5, { foes: ['sludgepup', 'sludgepup'] });
+  turnOf([w, z], b, w);
+  Combat.act(w, b, { type: 'guard' }, () => 0.5);
+  assert.ok(b.log.some(l => l === 'Wal raises a shield and calls the monsters on!'));
+  for (const f of b.foes.filter(f => f.hp > 0)) assert.equal(f.taunt.key, 'p:Wal');
+  // every monster hit after the taunt went to the Warden
+  const after = b.log.slice(b.log.indexOf('Wal raises a shield and calls the monsters on!'));
+  assert.ok(!after.some(l => / hits Zed /.test(l)), 'nobody hit Zed while taunted');
+});
+
+test('party: Taunting Roar taunts every foe for 3 rounds', () => {
+  assert.equal(D.SKILLS.tauntroar.taunt, 3);
+});

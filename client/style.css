@@ -147,6 +147,9 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .ally-mini .row { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
 .ally-mini.targeted { outline: 2px solid var(--gold, #d4a94f); }
 .ally-mini.down { opacity: 0.45; }
+.ally-mini.fallen { opacity: 0.6; border-color: var(--danger); }
+.ally-mini.chosen { outline: 2px dashed var(--good, #7fbf7f); }
+.ally-mini[role=button] { cursor: pointer; }
 .fxrow { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .pill.fx.bad { background: #5a2a2a; color: #f2c4c4; }
 .pill.fx.good { background: #24443a; color: #bfeee0; }

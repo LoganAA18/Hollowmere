@@ -270,6 +270,7 @@ const ITEMS = {
   // consumables
   tonic: { name: 'Marsh Tonic', type: 'consumable', heal: 30, price: 12, desc: 'Restores 30 HP.' },
   ether: { name: 'Glow Draught', type: 'consumable', mana: 15, price: 18, desc: 'Restores 15 MP.' },
+  wakesalve: { name: 'Wakeroot Salve', type: 'consumable', revive: 0.3, price: 60, desc: 'Party fights: wakes a fallen friend with 30% HP.' },
   lure: { name: 'Bait Lure', type: 'consumable', tame: 0.2, price: 25, desc: 'Raises the tame chance in a fight.' },
   beasttreat: { name: 'Beast Treat', type: 'consumable', treat: 5, price: 40, desc: 'Feed it to a companion outside a fight to raise its bond.' },
   wildessence: { name: 'Wild Essence', type: 'material', price: 15, desc: 'What a released companion leaves behind. Used in breeding later.' },
@@ -307,7 +308,7 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
 }]));
 
 // The town NPC trader. Prices come from ITEMS; selling pays 40%.
-const SHOP = ['tonic', 'ether', 'lure', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
+const SHOP = ['tonic', 'ether', 'wakesalve', 'lure', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
 const SELL_RATE = 0.4;
 
 const TOWN = {

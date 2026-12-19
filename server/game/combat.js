@@ -541,6 +541,8 @@ function petTryMove(ch, b, u, id, target, stance, rng) {
 // (tanks and Protect stance more often) can draw the blow away from their owner.
 function pickPlayer(ch, b, foe, rng) {
   const live = players(b).filter(u => alive(ch, u));
+  // taunted: it must go after the player who taunted it (Warden Guard, Taunting Roar)
+  if (foe.taunt && foe.taunt.until >= b.round) { const t = live.find(u => u.key === foe.taunt.key); if (t) return t; }
   if (live.length <= 1) return live[0] || players(b)[0];
   const ag = live.find(u => u.key === foe.aggro);
   if (ag && rng() < GROUP.aggroChance) return ag;
@@ -695,6 +697,29 @@ function checkEnd(ch, b, rng) {
   return false;
 }
 
+// ---------- party support ----------
+// A monster taunted by `pu` goes after them until round `until` (group fights only).
+function taunt(b, pu, foes, rounds) {
+  if (!b.group) return;
+  for (const f of foes) if (f.hp > 0) f.taunt = { key: pu.key, until: b.round + rounds };
+}
+
+// The teammate an action aims at (group fights), or null for yourself.
+function allyTarget(ch, b, self, name) {
+  if (!name || !b.group) return null;
+  const u = players(b).find(x => x.name.toLowerCase() === String(name).toLowerCase());
+  if (!u || u.left) throw new C.GameError(`${name} isn't in this fight.`);
+  return u === self ? null : u;
+}
+
+// Wakes a fallen teammate with a share of their max HP.
+function revive(b, u, pct, how) {
+  const c = u.ch;
+  c.hp = Math.max(1, Math.round(C.stats(c).hp * pct));
+  u.down = false;
+  b.log.push(`${how} ${u.name} is back on their feet with ${c.hp} HP!`);
+}
+
 // ---------- player actions ----------
 // action: { type: 'attack' | 'skill' | 'item' | 'tame' | 'flee', skill?, item?, target? }
 function act(ch, b, action, rng = Math.random) {
@@ -720,6 +745,12 @@ function act(ch, b, action, rng = Math.random) {
       const id = action.skill;
       if (!C.skills(ch).includes(id)) throw new C.GameError("You don't know that skill yet.");
       const sk = SKILLS[id];
+      const ally = allyTarget(ch, b, self, action.ally);
+      if (ally) {
+        if (!(sk.target === 'self' && (sk.heal || sk.cleanse || sk.ally))) throw new C.GameError(`${sk.name} can't be cast on someone else.`);
+        const down = ally.ch.hp <= 0;
+        if (down && !sk.revive) throw new C.GameError(`${ally.name} has fallen. Only a revive can help now.`);
+      }
       if (sk.once && self.used.includes(id)) throw new C.GameError(`${sk.name} can only be used once per fight.`);
       const blocked = D.skillBlock(id, b.round, self.readyAt);
       if (blocked) throw new C.GameError(blocked);
@@ -730,13 +761,30 @@ function act(ch, b, action, rng = Math.random) {
       if (sk.once) self.used.push(id);
       D.startCooldown(id, b.round, self.readyAt);
       b.log.push(`${Me} ${v('use', 'uses')} ${sk.name}!${free ? ' (Whimsy: no MP spent)' : ''}`);
-      useSkill(ch, b, self, sk, pick, rng);
+      useSkill(ch, b, self, sk, pick, rng, ally);
       break;
     }
     case 'item': {
       const it = ITEMS[action.item];
       if (!it || it.type !== 'consumable') throw new C.GameError("You can't use that here.");
       if (it.treat) throw new C.GameError('Feed treats to your companion outside a fight.');
+      const ally = allyTarget(ch, b, self, action.ally);
+      if (it.revive) {
+        if (!ally) throw new C.GameError(b.group ? 'Pick a fallen friend to use it on.' : 'That only helps a fallen friend in a party fight.');
+        if (ally.ch.hp > 0) throw new C.GameError(`${ally.name} is still standing.`);
+        C.removeItem(ch, action.item, 1);
+        revive(b, ally, it.revive, `${Me} ${v('rub', 'rubs')} ${it.name} on ${ally.name}.`);
+        break;
+      }
+      if (ally) {
+        if (!it.heal) throw new C.GameError("You can only share healing items.");
+        if (ally.ch.hp <= 0) throw new C.GameError(`${ally.name} has fallen. Only a revive can help now.`);
+        C.removeItem(ch, action.item, 1);
+        const before = ally.ch.hp;
+        ally.ch.hp = Math.min(C.stats(ally.ch).hp, ally.ch.hp + it.heal);
+        b.log.push(`${Me} ${v('give', 'gives')} ${ally.name} a ${it.name}: +${ally.ch.hp - before} HP.`);
+        break;
+      }
       C.removeItem(ch, action.item, 1);
       const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`${Me} ${v('drink', 'drinks')} a ${it.name} and ${v('recover', 'recovers')} ${ch.hp - before} HP.`); }
@@ -804,7 +852,11 @@ function act(ch, b, action, rng = Math.random) {
       // brace: the next hit is halved (good against a wound-up blow) and you build Resolve
       addEffect(ch, b, self, { id: 'guard', turns: 2 });
       self.resolve = Math.min(MAX_RESOLVE, self.resolve + 1);
-      b.log.push(`${Me} ${v('brace', 'braces')} ${you(self) ? 'yourself' : 'for the next blow'}.`);
+      // Wardens in a party: bracing also calls every monster onto you until your next turn
+      if (b.group && ch.cls === 'warden' && !action.auto) {
+        taunt(b, self, liveFoes(b), 1);
+        b.log.push(`${Me} ${v('raise', 'raises')} a shield and ${v('call', 'calls')} the monsters on!`);
+      } else b.log.push(`${Me} ${v('brace', 'braces')} ${you(self) ? 'yourself' : 'for the next blow'}.`);
       break;
     }
     case 'flee': {
@@ -847,7 +899,7 @@ function autoAct(b, rng = Math.random) {
   const pu = unitByKey(b, b.turn);
   if (!pu || pu.kind !== 'player') return b;
   b.log.push(`${pu.name} hesitates...`);
-  return act(pu.ch, b, { type: 'guard' }, rng);
+  return act(pu.ch, b, { type: 'guard', auto: true }, rng);
 }
 
 // Group: drop a player from the fight (e.g. they signed out). Runs the fight on if it was their turn.
@@ -863,17 +915,21 @@ function dropPlayer(ch, b, rng = Math.random) {
   return b;
 }
 
-function useSkill(ch, b, self, sk, pick, rng) {
+function useSkill(ch, b, self, sk, pick, rng, ally = null) {
   const s = C.stats(ch);
   const k = kit(ch);
   if (sk.hpCost) { ch.hp = Math.max(1, ch.hp - Math.round(s.hp * sk.hpCost)); }
+  // party support: heals, cleanses and protective effects can land on a teammate instead
+  const to = ally || self, tc = own(ch, to);
+  if (ally && sk.revive && tc.hp <= 0) { revive(b, ally, sk.revive, `${label(self)}'s ${sk.name}:`); return; }
   if (sk.cleanse) {
-    const bad = self.effects.filter(e => EFFECTS[e.id].bad).slice(0, sk.cleanse);
-    if (bad.length) { self.effects = self.effects.filter(e => !bad.includes(e)); b.log.push(`${label(self)} ${verb(self, 'shake', 'shakes')} off ${bad.map(e => EFFECTS[e.id].name.toLowerCase()).join(', ')}.`); }
+    const bad = to.effects.filter(e => EFFECTS[e.id].bad).slice(0, sk.cleanse);
+    if (bad.length) { to.effects = to.effects.filter(e => !bad.includes(e)); b.log.push(`${label(to)} ${verb(to, 'shake', 'shakes')} off ${bad.map(e => EFFECTS[e.id].name.toLowerCase()).join(', ')}.`); }
   }
-  if (sk.heal) heal(ch, b, Math.round(s.hp * sk.heal.pct + C.effective(s.spi) * sk.heal.spi));
+  // heal size: a share of the target's max HP plus the caster's Spirit
+  if (sk.heal) heal(tc, b, Math.round(C.stats(tc).hp * sk.heal.pct + C.effective(s.spi) * sk.heal.spi), ally ? `${self.name}'s ${sk.name}` : undefined);
   for (const e of [sk.self, ...(sk.selfs || [])].filter(Boolean)) {
-    if (addEffect(ch, b, self, e, unitStats(ch, self))) b.log.push(`${label(self)} ${verb(self, 'are', 'is')} ${EFFECTS[e.id].name.toLowerCase()}.`);
+    if (addEffect(tc, b, to, e, unitStats(ch, self))) b.log.push(`${label(to)} ${verb(to, 'are', 'is')} ${EFFECTS[e.id].name.toLowerCase()}.`);
   }
   if (sk.summon) {
     b.allies = b.allies.filter(u => !(u.kind === 'spirit' && u.owner === self.owner));
@@ -960,6 +1016,7 @@ function useSkill(ch, b, self, sk, pick, rng) {
     }
     if (sk.tameBoost) { b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + sk.tameBoost; b.log.push(`The ${t.name} is pinned and wary.`); }
   }
+  if (sk.taunt) { taunt(b, self, targets, sk.taunt); if (b.group) b.log.push(`The monsters turn on ${whom(self)}!`); }
   if (sk.fillCombo) self.combo = MAX_COMBO;
   if (sk.mpDrain) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + sk.mpDrain); if (ch.mp > before) b.log.push(`${label(self)} ${verb(self, 'drain', 'drains')} ${ch.mp - before} MP.`); }
   if (sk.drain && dealt > 0) heal(ch, b, Math.round(dealt * sk.drain), 'Drain');

@@ -436,7 +436,7 @@ const HANDLERS = {
   // ---- inventory ----
   'inv.use'(p, { item }) {
     const it = ITEMS[item];
-    if (!it || it.type !== 'consumable' || it.tame) throw new C.GameError("You can't use that right now.");
+    if (!it || it.type !== 'consumable' || it.tame || it.revive) throw new C.GameError("You can't use that right now.");
     if (this.fighting(p)) throw new C.GameError('Use items from the fight screen.');
     const s = C.stats(p.ch);
     C.removeItem(p.ch, item, 1);
