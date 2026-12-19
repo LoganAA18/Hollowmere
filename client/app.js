@@ -736,7 +736,7 @@
       h('h2', null, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
         const it = item(id);
-        const canUse = it.type === 'consumable' && !it.tame && !it.treat;
+        const canUse = it.type === 'consumable' && !it.tame && !it.morsel && !it.treat;
         const canEquip = EQUIP_SLOTS.includes(it.type);
         return h('div', { class: 'item' },
           h('div', { class: 'meta' }, itemName(id, n > 1 ? ` ×${n}` : ''), h('span', { class: 'muted small' }, it.desc)),

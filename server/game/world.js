@@ -428,7 +428,7 @@ const HANDLERS = {
   // ---- inventory ----
   'inv.use'(p, { item }) {
     const it = ITEMS[item];
-    if (!it || it.type !== 'consumable' || it.tame) throw new C.GameError("You can't use that right now.");
+    if (!it || it.type !== 'consumable' || it.tame || it.morsel) throw new C.GameError("You can't use that right now.");
     if (p.battle && !p.battle.over) throw new C.GameError('Use items from the fight screen.');
     if (it.treat) throw new C.GameError('Feed it to a companion from the Hero page.');
     const s = C.stats(p.ch);

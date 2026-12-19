@@ -1355,3 +1355,21 @@ test('brewing: a Companion Feast gives bond and companion XP', () => {
   assert.equal(ch.inventory.feast, undefined);
   assert.throws(() => C.feedPet(ch, 'p1', 'tonic'), /won't eat/);
 });
+
+test('brewing: tame morsels give a small tame bonus, and only the best one counts', () => {
+  const ch = C.createCharacter('Morsel', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  const t = b.foes[0];
+  t.hp = Math.floor(t.maxHp * 0.5);
+  const base = Combat.tameChance(ch, b, t);
+  ch.inventory.morsel_wild = 2; ch.inventory.morsel_savory = 1;
+  Combat.act(ch, b, { type: 'item', item: 'morsel_savory' }, () => 0.99);
+  t.hp = Math.floor(t.maxHp * 0.5);
+  const withSavory = Combat.tameChance(ch, b, t);
+  assert.ok(Math.abs(withSavory - base - 0.05) < 1e-9, 'savory morsel adds 5%');
+  Combat.act(ch, b, { type: 'item', item: 'morsel_wild' }, () => 0.99);
+  t.hp = Math.floor(t.maxHp * 0.5);
+  assert.equal(ch.inventory.morsel_wild, 1);
+  assert.equal(Combat.tameChance(ch, b, t), withSavory, 'a weaker morsel does not stack');
+  assert.ok(!require('../server/game/data').SHOP.includes('morsel_wild'), 'only Brewers make them');
+});

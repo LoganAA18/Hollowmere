@@ -73,6 +73,7 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
     zone: zoneId, round: 0, queue: [], turn: null,
     allies, foes,
     tameBonus: {},       // per foe key
+    morsel: {},          // best tame morsel tossed, per foe key (they don't stack)
     defeated: [],        // rewards of foes beaten
     used: [],            // once-per-fight skills already used
     readyAt: {},         // skill cooldowns: first round each skill can be used again
@@ -612,6 +613,7 @@ function act(ch, b, action, rng = Math.random) {
       const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`You drink a ${it.name} and recover ${ch.hp - before} HP.`); }
       if (it.mana) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + it.mana); b.log.push(`You drink a ${it.name} and recover ${ch.mp - before} MP.`); }
+      if (it.morsel) { const t = pick(); b.morsel = b.morsel || {}; b.morsel[t.key] = Math.max(b.morsel[t.key] || 0, it.morsel); b.log.push(`You toss a ${it.name}. The ${t.name} gobbles it up. It ${tameHint(ch, b, t)}`); }
       if (it.tame) { const t = pick(); b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + it.tame; b.log.push(`You toss a ${it.name}. The ${t.name} sniffs at it. It ${tameHint(ch, b, t)}`); }
       break;
     }
@@ -821,7 +823,7 @@ function tameChance(ch, b, t) {
   if (t.rank === 'elite') p *= T.eliteMult;
   p -= Math.max(0, (t.level || 0) - ch.level) * T.levelGapPenalty;
   if (t.effects.some(e => T.disabledEffects.includes(e.id))) p += T.disabledBonus;
-  p += (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
+  p += (b.tameBonus[t.key] || 0) + ((b.morsel && b.morsel[t.key]) || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
   return Math.max(0, Math.min(T.cap, p));
 }
 
