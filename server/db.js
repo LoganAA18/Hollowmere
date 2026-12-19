@@ -56,9 +56,30 @@ function open(file) {
       price INTEGER NOT NULL, created INTEGER NOT NULL);
   `);
 
+  // staff tools (added 2026-12-19): roles, bans and mutes live on the account
+  try { db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'player'"); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE users ADD COLUMN banned_until INTEGER'); } catch { /* already there */ } // -1 = for good
+  try { db.exec('ALTER TABLE users ADD COLUMN ban_reason TEXT'); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE users ADD COLUMN muted_until INTEGER'); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE users ADD COLUMN mute_reason TEXT'); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE chat ADD COLUMN badge TEXT'); } catch { /* already there */ } // MOD / GM next to staff names
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mod_log (
+      id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, staff TEXT NOT NULL, staff_account INTEGER,
+      action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
+  `);
+
   const q = {
     insertUser: db.prepare('INSERT INTO users (username, salt, hash, created) VALUES (?, ?, ?, ?)'),
     userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
+    userById: db.prepare('SELECT * FROM users WHERE id = ?'),
+    setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),
+    setBan: db.prepare('UPDATE users SET banned_until = ?, ban_reason = ? WHERE id = ?'),
+    setMute: db.prepare('UPDATE users SET muted_until = ?, mute_reason = ? WHERE id = ?'),
+    insertModLog: db.prepare('INSERT INTO mod_log (ts, staff, staff_account, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)'),
+    recentModLog: db.prepare('SELECT * FROM mod_log ORDER BY id DESC LIMIT ?'),
+    modLogFor: db.prepare('SELECT * FROM mod_log WHERE target = ? COLLATE NOCASE OR staff = ? COLLATE NOCASE ORDER BY id DESC LIMIT ?'),
+    deleteChatBy: db.prepare("DELETE FROM chat WHERE name = ? COLLATE NOCASE AND channel = 'global' AND ts >= ?"),
     insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, created) VALUES (?, ?, ?)'),
     sessionUser: db.prepare('SELECT user_id FROM sessions WHERE token_hash = ?'),
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
@@ -69,8 +90,8 @@ function open(file) {
     charsByAccount: db.prepare('SELECT user_id, name, data, updated FROM characters WHERE account_id = ? ORDER BY user_id'),
     accountOfName: db.prepare('SELECT account_id FROM characters WHERE name = ?'),
     saveChar: db.prepare('UPDATE characters SET data = ?, clan_id = ?, updated = ? WHERE user_id = ?'),
-    insertChat: db.prepare('INSERT INTO chat (ts, channel, name, text) VALUES (?, ?, ?, ?)'),
-    recentChat: db.prepare('SELECT ts, channel, name, text FROM chat WHERE channel = ? ORDER BY id DESC LIMIT ?'),
+    insertChat: db.prepare('INSERT INTO chat (ts, channel, name, text, badge) VALUES (?, ?, ?, ?, ?)'),
+    recentChat: db.prepare('SELECT ts, channel, name, text, badge FROM chat WHERE channel = ? ORDER BY id DESC LIMIT ?'),
     insertClan: db.prepare('INSERT INTO clans (name, tag, leader, created) VALUES (?, ?, ?, ?)'),
     clanById: db.prepare('SELECT * FROM clans WHERE id = ?'),
     listClans: db.prepare(`SELECT c.id, c.name, c.tag, c.leader, COUNT(ch.user_id) AS members

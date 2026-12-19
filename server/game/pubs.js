@@ -62,8 +62,9 @@ class Pubs {
   say(p, text, ts) {
     const room = this.roomOf(p);
     if (!room) throw new C.GameError("You're not in a pub.");
-    this.world.store.q.insertChat.run(ts, this.channel(room.id), p.ch.name, text);
-    this.tell(room, { t: 'pub.chat', message: { ts, name: p.ch.name, text } });
+    const badge = this.world.staff.badge(p);
+    this.world.store.q.insertChat.run(ts, this.channel(room.id), p.ch.name, text, badge);
+    this.tell(room, { t: 'pub.chat', message: { ts, name: p.ch.name, text, badge } });
   }
 }
 

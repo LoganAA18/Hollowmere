@@ -34,6 +34,10 @@ class Maps {
     }
     return this.cache.get(id);
   }
+  // Every map id there is (for staff teleports).
+  list() {
+    try { return fs.readdirSync(this.dir).filter(f => f.endsWith('.json') && !/tiles|catalog/.test(f)).map(f => f.slice(0, -5)).filter(id => this.get(id)); } catch { return []; }
+  }
 }
 
 module.exports = { Maps, DEFAULT_MAP, spriteFor, readMap };

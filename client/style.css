@@ -189,6 +189,13 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .tapbar-mark { position: absolute; top: 0; bottom: 0; background: #fff3b0; box-shadow: 0 0 10px #ffe27a; }
 .tapbar-tap { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; }
 .gather-info { display: block; margin-top: 2px; }
+/* staff tools (Social > Staff) */
+.badge { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; margin-right: 5px; border-radius: 4px; background: var(--danger); color: #fff; vertical-align: 1px; }
+.staff-out { height: 220px; overflow-y: auto; background: #11100e; border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.staff-out p { margin: 2px 0; }
+.staff-out p.err { margin: 2px 0; min-height: 0; font-size: inherit; }
+.staff-card .row { flex-wrap: wrap; }
+.staff-card .row input, .staff-card .row select { flex: 1 1 140px; }
 
 /* Mining: sweet spot strike */
 .rock { position: relative; width: min(100%, 360px); aspect-ratio: 1; margin: 12px auto 0; border-radius: 10px; cursor: crosshair; user-select: none;
