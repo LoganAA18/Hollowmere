@@ -501,13 +501,16 @@ class Clans {
     for (const f of p.battle.foes) p.battle.tameBonus[f.key] = (p.battle.tameBonus[f.key] || 0) + b.tame;
   }
 
-  onBattleEnd(p, goldBefore) {
+  // opts.say: where this player's lines go (a group fight keeps per-player notes);
+  // opts.xpShare: this player's part of the fight's XP in a group fight.
+  onBattleEnd(p, goldBefore, { say, xpShare = 1 } = {}) {
     const bt = p.battle;
     if (!p.clanId || !bt || !bt.over) return;
     const bonus = this.bonuses(p);
+    const log = say || (line => bt.log.push(line));
     if (bt.result === 'victory') {
       const rewards = (bt.defeated || []).map(f => f.reward).filter(Boolean);
-      const mon = { xp: rewards.reduce((a, r) => a + (r.xp || 0), 0) };
+      const mon = { xp: Math.round(rewards.reduce((a, r) => a + (r.xp || 0), 0) * xpShare) };
       const wins = Math.max(1, rewards.length);
       const goldGain = Math.max(0, p.ch.gold - goldBefore);
       // Small fights still show a bonus: at least 1 when the wing is built.
@@ -515,8 +518,8 @@ class Clans {
       const goldB = bonus.gold && goldGain ? Math.max(1, Math.floor(goldGain * bonus.gold)) : 0;
       if (xpB || goldB) {
         p.ch.gold += goldB;
-        bt.log.push(`Clan bonus: +${xpB} XP, +${goldB} gold.`);
-        if (xpB) bt.log.push(...C.gainXp(p.ch, xpB));
+        log(`Clan bonus: +${xpB} XP, +${goldB} gold.`);
+        if (xpB) for (const line of C.gainXp(p.ch, xpB)) log(line);
       }
       const st = this.load(p.clanId);
       const m = this.memberRow(p.userId, p.clanId);
@@ -531,7 +534,7 @@ class Clans {
     } else if (bt.result === 'defeat' && bonus.infirmary) {
       const lost = Math.max(0, goldBefore - p.ch.gold);
       const back = Math.floor(lost * bonus.infirmary);
-      if (back) { p.ch.gold += back; bt.log.push(`The clan infirmary covers ${back} gold of your losses.`); }
+      if (back) { p.ch.gold += back; log(`The clan infirmary covers ${back} gold of your losses.`); }
     }
   }
 

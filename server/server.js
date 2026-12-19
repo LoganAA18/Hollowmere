@@ -15,6 +15,8 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
   if (dbFile !== ':memory:') fs.mkdirSync(path.dirname(dbFile), { recursive: true });
   const store = DB.open(dbFile);
   const world = new World(store);
+  const ticker = setInterval(() => world.tick(), 1000); // group fight turn timer
+  ticker.unref();
   const attempts = new Map(); // ip -> { n, reset }
 
   function rateLimited(ip) {
@@ -113,6 +115,7 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
   });
 
   return { server, world, store, close: () => {
+    clearInterval(ticker);
     world.shutdown();
     for (const c of wss.clients) c.terminate();
     wss.close(); server.close(); store.close();

@@ -86,7 +86,7 @@
       case 'kicked': S.token = null; store('hm.token', null); toast(m.reason, true); render(); break;
       case 'state': {
         const wasBattle = S.battle, wasMe = S.me;
-        S.me = m.me; S.clan = m.clan; S.battle = m.battle; S.creation = m.content || S.creation;
+        S.me = m.me; S.clan = m.clan; S.battle = m.battle; S.party = m.party || null; S.creation = m.content || S.creation;
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
         if (!wasMe && S.me) window.scrollTo(0, 0);
@@ -138,6 +138,7 @@
       case 'forge.done': case 'refine.done': if (S.gather) S.gather.result = m; for (const line of m.log || []) toast(line); render(); break;
       case 'masterwork.done': toast(m.message, !m.ok); for (const line of m.log || []) toast(line); render(); break;
       case 'gem.done': S.gemResult = m; toast(m.message, !m.ok); for (const line of m.log || []) toast(line); if (m.ok) S.setPick = { ...(S.setPick || {}), item: m.item }; else if (m.item) S.setPick = { ...(S.setPick || {}), item: m.item }; else S.setPick = {}; render(); break;
+      case 'party.invite': S.sheet = { partyInvite: m.from }; render(); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
     }
@@ -710,12 +711,19 @@
         h('div', { class: 'row' }, h('b', null, f.name), f.rank && f.rank !== 'normal' ? h('span', { class: 'pill' + (f.rank === 'boss' ? ' fx bad' : '') }, f.rank === 'boss' ? 'Boss' : 'Elite') : null, h('span', { class: 'muted small' }, `Lv ${f.level}`)),
         bar('hp', f.hp, f.maxHp, f.hp > 0 ? 'HP' : 'Defeated'),
         f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null));
+    // group fights: one small card per player, with whose turn it is
+    const allyCard = a => h('div', { class: 'card ally-mini' + (a.down || a.left ? ' down' : '') + (a.turn ? ' targeted' : '') },
+      h('div', { class: 'row' }, h('b', null, a.you ? `${a.name} (you)` : a.name), h('span', { class: 'muted small' }, a.left ? 'Left' : a.down ? 'Down' : `Lv ${a.level}`)),
+      bar('hp', a.hp, a.maxHp, 'HP'),
+      a.pet ? h('span', { class: 'muted small' }, a.pet.down ? `${a.pet.name}: knocked out` : `${a.pet.name} ${a.pet.hp}/${a.pet.maxHp}`) : null,
+      a.effects.length && !a.you ? h('div', { class: 'fxrow' }, pills(a.effects)) : null);
     return h('div', null,
       live.length > 1 && !b.over ? h('p', { class: 'muted small' }, 'Tap a creature to target it.') : null,
       h('div', { class: 'foes' }, b.foes.map(foeCard)),
+      b.group ? h('div', { class: 'party-strip' }, b.party.map(allyCard)) : null,
       h('div', { class: 'turnbar small' },
         h('span', { class: 'muted' }, `Round ${b.round} · `),
-        b.over ? h('span', null, 'Fight over') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : h('span', null, '...'),
+        b.over ? h('span', null, 'Fight over') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : b.turnOf ? h('span', null, `${b.turnOf}'s turn`) : h('span', null, '...'),
         b.next && b.next.length && !b.over ? h('span', { class: 'muted' }, `  ·  Next: ${b.next.slice(0, 4).join(', ')}`) : null),
       h('div', { class: 'fxrow' },
         m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
@@ -941,9 +949,9 @@
   // ---------- social: chat, players, market, clan ----------
   function socialView() {
     const sub = (id, label, onOpen) => h('button', { 'aria-pressed': S.socialTab === id, onclick: () => { S.socialTab = id; onOpen && onOpen(); render(); } }, label);
-    const body = { chat: chatView, players: playersView, market: marketView, clan: clanView }[S.socialTab]();
+    const body = { chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView }[S.socialTab]();
     return h('div', null,
-      h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online ${S.online.length}`),
+      h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online ${S.online.length}`), sub('party', S.party ? `Party ${S.party.members.length}` : 'Party'),
         sub('market', 'Trading post', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' }))),
       body);
   }
@@ -978,7 +986,31 @@
       h('div', { class: 'meta' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted small' }, ` [${p.clan}]`) : null),
         h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)),
       p.name.toLowerCase() === S.me.name.toLowerCase() ? null : h('div', { class: 'actions' },
+        canInvite(p.name) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'party.invite', name: p.name }) }, 'Invite') : null,
         h('button', { class: 'btn sm', onclick: () => { S.peek = null; send({ t: 'trade.peek', name: p.name }); S.sheet = { trade: p.name }; render(); } }, 'Trade')))));
+  }
+
+  // ---------- party ----------
+  const canInvite = name => (!S.party || (S.party.leader === S.me.name && S.party.members.length < S.party.max)) && !(S.party && S.party.members.some(x => x.name === name));
+  function partyView() {
+    const P = S.party;
+    if (!P) return h('div', null,
+      h('p', { class: 'muted' }, 'Team up with up to 3 other players. When anyone in your party starts a fight, everyone on the same map who is free jumps in. Each of you takes your own turns.'),
+      h('p', { class: 'muted small' }, 'Invite someone from the Online list.'));
+    const lead = P.leader === S.me.name;
+    return h('div', null,
+      h('p', { class: 'muted small' }, `Party of ${P.members.length}/${P.max}. Members on your map join your fights; the rest are marked away.`),
+      h('div', { class: 'list' }, P.members.map(x => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, x.name, x.name === P.leader ? h('span', { class: 'muted small' }, ' (leader)') : null),
+          h('span', { class: 'muted small' }, `Lv ${x.level} · ${x.hp}/${x.maxHp} HP · ${x.fighting ? 'Fighting' : x.near ? 'Nearby' : 'Away'}`)),
+        lead && !x.you ? h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'party.kick', name: x.name }) }, 'Remove')) : null))),
+      h('button', { class: 'btn block', style: 'margin-top:12px', onclick: () => send({ t: 'party.leave' }) }, 'Leave party'));
+  }
+  function partyInviteSheet(from, close) {
+    return h('div', null, h('h2', null, 'Party invite'), h('p', null, `${from} wants you to join their party.`),
+      h('div', { class: 'btnrow' },
+        h('button', { class: 'btn', onclick: () => { send({ t: 'party.decline', from }); close(); } }, 'No thanks'),
+        h('button', { class: 'btn primary', onclick: () => { send({ t: 'party.accept', from }); close(); } }, 'Join')));
   }
 
   function sideText(side) {
@@ -1487,6 +1519,7 @@
     else if (S.sheet.trade) body = tradeSheet(S.sheet.trade, close);
     else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
+    else if (S.sheet.partyInvite) body = partyInviteSheet(S.sheet.partyInvite, close);
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
       h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
