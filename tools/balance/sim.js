@@ -48,7 +48,7 @@ function makeChar(race, cls, pathId, level, build = 'focused') {
   for (const k of ['vit', ...D.STAT_RULES.keys]) { const n = Math.min(room(k), left); ch.alloc[k] += n; left -= n; }
   ch.points = left;
   // Beastcallers need a companion; give everyone one so Stalkers aren't punished
-  if (cls === 'stalker') { ch.pets = [{ uid: 'p', id: 'reedskulk', nickname: 'Pup' }]; ch.activePet = 'p'; }
+  if (cls === 'stalker') { ch.pets = [C.makePet(ch, 'reedskulk', ch.level, 'rare', 'p')]; ch.activePet = 'p'; }
   C.rest(ch);
   return ch;
 }

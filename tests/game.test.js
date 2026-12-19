@@ -768,3 +768,320 @@ test('walking onto a town exit travels to the next map and arrives by the gate b
   a.do({ t: 'map.use' });
   assert.match(a.last('error').message, /isn't open yet/);
 });
+
+test('taming step 1: odds follow the rules (low HP boost, elite, level gap, disabled, cap)', () => {
+  const ch = C.createCharacter('Rules', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  const t = b.foes[0];
+  const full = Combat.tameChance(ch, b, t);
+  t.hp = Math.floor(t.maxHp * 0.2);
+  const low = Combat.tameChance(ch, b, t);
+  assert.ok(low > full * 3, 'low HP raises odds a lot');
+  t.effects.push({ id: 'stun', turns: 1 });
+  assert.ok(Math.abs(Combat.tameChance(ch, b, t) - low - 0.10) < 1e-9, 'stunned gives +10%');
+  t.effects = [];
+  t.level = ch.level + 3;
+  assert.ok(Math.abs(low - Combat.tameChance(ch, b, t) - 0.12) < 1e-9, '-4% per level above you');
+  t.level = ch.level;
+  t.rank = 'elite';
+  assert.ok(Combat.tameChance(ch, b, t) < low, 'elites are harder');
+  t.rank = 'normal';
+  b.tameBonus[t.key] = 5;
+  assert.equal(Combat.tameChance(ch, b, t), 0.90, 'capped at 90%');
+});
+
+test('taming step 1: a miss can make the monster run away, and the fight ends as escaped', () => {
+  const ch = C.createCharacter('Miss', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  // rolls: quality (0 = common), tame (0.99 = miss), flee (0.01 < 5% = runs)
+  const rolls = [0, 0.99, 0.01];
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => rolls.length ? rolls.shift() : 0.5);
+  assert.equal(ch.pets.length, 0);
+  assert.equal(b.foes.length, 0);
+  assert.equal(b.result, 'escaped');
+  assert.ok(b.log.some(l => l.includes('bolts into the wild')));
+});
+
+test('taming step 1: a miss that does not flee gives a hint, never a number', () => {
+  const ch = C.createCharacter('Hint', 'human');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  const rolls = [0, 0.99, 0.99];
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => rolls.length ? rolls.shift() : 0.5);
+  const line = b.log.find(l => l.includes('resists your call'));
+  assert.ok(line && /snarls|warily|breathing hard|unsure/.test(line));
+  assert.ok(!/%/.test(line));
+});
+
+test('taming step 1: quality is rolled hidden, kept on the companion, never Mythic from the wild', () => {
+  const ch = C.createCharacter('Qual', 'human');
+  const seen = new Set();
+  for (let i = 0; i < 2000; i++) seen.add(Combat.rollQuality(ch, Math.random));
+  assert.ok(seen.has('common') && seen.has('rare'));
+  assert.ok(!seen.has('mythic'));
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  b.foes[0].hp = 1;
+  Combat.act(ch, b, { type: 'tame' }, () => 0.1);
+  assert.equal(ch.pets[0].quality, 'common');
+  const elite = { quality: 'legendary', rank: 'elite' };
+  assert.ok(Math.abs(Combat.fleeChance(elite) - 0.45) < 1e-9);
+});
+
+test('companions step 2: stat total follows the formula and the role spread', () => {
+  const ch = C.createCharacter('Form', 'human');
+  ch.level = 41;
+  const pet = { uid: 'w', id: 'briarwolf', nickname: 'Wolf', quality: 'rare', level: 41, xp: 0, hp: 1 };
+  ch.pets.push(pet);
+  const s = C.petStats(ch, pet);
+  // 30 + 3.6 x 40 = 174, plus 10% of your Spirit + Luck (5 + 5) = 175
+  assert.equal(s.total, 175);
+  assert.equal(s.role, 'skirmisher');
+  assert.ok(s.agi > s.str && s.str > s.vit && s.int < s.spi);
+  assert.ok(s.hp > 50 && s.atk > 20);
+});
+
+test('companions step 2: level cap is your level, then 100 / 125 / 200 by quality', () => {
+  const ch = C.createCharacter('Caps', 'human');
+  ch.level = 20;
+  const mk = q => ({ uid: q, id: 'sludgepup', nickname: 'x', quality: q, level: 1, xp: 0, hp: 1 });
+  assert.equal(C.petMaxLevel(ch, mk('mythic')), 20);
+  ch.level = 100;
+  assert.equal(C.petMaxLevel(ch, mk('common')), 100);
+  assert.equal(C.petMaxLevel(ch, mk('notable')), 100);
+  assert.equal(C.petMaxLevel(ch, mk('legendary')), 125);
+  assert.equal(C.petMaxLevel(ch, mk('mythic')), 200);
+  assert.ok(C.petXpForLevel(100) === C.xpForLevel(100) * 3);
+  const p = mk('common'); ch.level = 3;
+  C.petGainXp(ch, p, 1e9);
+  assert.equal(p.level, 3, 'never above you');
+});
+
+test('companions step 2: a tamed monster joins at its level (capped at yours) with full HP', () => {
+  const ch = C.createCharacter('Join', 'human');
+  ch.level = 5;
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  b.foes[0].level = 9; // stronger than you: joins at your level
+  b.foes[0].hp = 1;
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => 0.01);
+  const pet = ch.pets[0];
+  assert.equal(pet.level, 5);
+  assert.equal(pet.hp, C.petStats(ch, pet).hp);
+});
+
+test('companions step 2: companions get knocked out, earn half XP, and are back at half HP after', () => {
+  const ch = C.createCharacter('Kayo', 'human');
+  ch.level = 5; C.rest(ch);
+  const pet = C.makePet(ch, 'sludgepup', 3, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup'] });
+  const u = b.allies.find(x => x.kind === 'pet');
+  assert.ok(u && u.maxHp === pet.hp);
+  u.hp = 0;
+  b.foes[0].hp = 1;
+  let guard = 0;
+  while (!b.over && guard++ < 20) Combat.act(ch, b, { type: 'attack' }, () => 0.5);
+  assert.equal(b.result, 'victory');
+  assert.ok(b.log.some(l => l.includes('is knocked out')));
+  assert.equal(pet.hp, Math.round(C.petStats(ch, pet).hp * 0.5));
+  assert.ok(pet.xp > 0 || pet.level > 3, 'earned XP');
+  C.rest(ch);
+  assert.equal(pet.hp, C.petStats(ch, pet).hp, 'resting heals companions');
+});
+
+test('companions step 2: old saves get levels, quality and HP', () => {
+  const ch = C.createCharacter('Old', 'human');
+  ch.level = 12;
+  ch.pets = [{ uid: 'o', id: 'sludgepup', nickname: 'Goo' }];
+  const loaded = C.load(JSON.parse(JSON.stringify(ch)));
+  const p = loaded.pets[0];
+  assert.equal(p.quality, 'common');
+  assert.ok(p.level >= 1 && p.level <= 12);
+  assert.equal(p.hp, C.petStats(loaded, p).hp);
+});
+
+test('companions step 3: companions use their first wild move and never hit a monster you are taming', () => {
+  const ch = C.createCharacter('Mover', 'human');
+  ch.level = 10; C.rest(ch);
+  const pet = C.makePet(ch, 'reedskulk', 10, 'common', 'p1'); // move: Rending Bite
+  ch.pets.push(pet); ch.activePet = 'p1';
+  assert.deepEqual(C.petMoves(pet), ['rend']);
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.99, { foes: ['mirebeetle'] });
+  const foe = b.foes[0];
+  foe.quality = 'common'; // you've tried to tame it
+  const hp = foe.hp;
+  const u = b.allies.find(x => x.kind === 'pet');
+  for (let i = 0; i < 5; i++) { b.round = i + 1; Combat.__petTurn(ch, b, u, () => 0.1); }
+  assert.equal(foe.hp, hp, 'held back');
+  assert.ok(b.log.some(l => l.includes('holding back')));
+  delete foe.quality;
+  Combat.__petTurn(ch, b, u, () => 0.1);
+  assert.ok(b.log.some(l => l.includes('Rending Bite')));
+  assert.ok(foe.hp < hp);
+});
+
+test('companions step 3: stances pick targets; protect puts shields on you', () => {
+  const ch = C.createCharacter('Stance', 'human');
+  ch.level = 10; C.rest(ch);
+  const pet = C.makePet(ch, 'mirebeetle', 10, 'common', 'p1'); // tank, move: Shell Up
+  ch.pets.push(pet); ch.activePet = 'p1';
+  pet.stance = 'protect';
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.99, { foes: ['sludgepup', 'reedskulk'] });
+  const u = b.allies.find(x => x.kind === 'pet');
+  b.allies[0].effects = [];
+  Combat.__petTurn(ch, b, u, () => 0.1);
+  assert.ok(b.allies[0].effects.some(e => e.id === 'guard'), 'shell on you');
+  // attack stance goes for the weakest foe
+  pet.stance = 'attack'; u.cds = {};
+  b.foes[1].hp = 2; const before0 = b.foes[0].hp;
+  Combat.__petTurn(ch, b, u, () => 0.99);
+  assert.equal(b.foes[0].hp, before0);
+});
+
+test('stable step 4: starts with 2 spaces, extra spaces cost more and more gold', () => {
+  const ch = C.createCharacter('Stab', 'human');
+  assert.equal(ch.stableSlots, 2);
+  assert.equal(C.nextStableCost(ch), 250);
+  ch.gold = 250 + 1000;
+  C.buyStableSlot(ch); assert.equal(ch.stableSlots, 3);
+  assert.equal(C.nextStableCost(ch), 1000);
+  C.buyStableSlot(ch); assert.equal(ch.gold, 0);
+  assert.throws(() => C.buyStableSlot(ch), /2250 gold/);
+  ch.stableSlots = 30;
+  assert.equal(C.nextStableCost(ch), null);
+});
+
+test('stable step 4: you carry one companion; take swaps; tames overflow into the stable', () => {
+  const ch = C.createCharacter('Barn', 'human');
+  ch.level = 10;
+  ch.pets.push(C.makePet(ch, 'sludgepup', 5, 'common', 'a')); ch.activePet = 'a';
+  ch.stable.push(C.makePet(ch, 'reedskulk', 5, 'common', 'b'));
+  C.unstablePet(ch, 'b');
+  assert.deepEqual(ch.pets.map(p => p.uid), ['b']);
+  assert.deepEqual(ch.stable.map(p => p.uid), ['a']);
+  assert.equal(ch.activePet, 'b');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  b.foes[0].hp = 1;
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => 0.01);
+  assert.equal(ch.pets.length, 1);
+  assert.equal(ch.stable.length, 2, 'went to the stable');
+  const b2 = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  b2.foes[0].hp = 1;
+  assert.throws(() => Combat.act(ch, b2, { type: 'tame', target: 'f0' }, () => 0.01), /stable are full/);
+});
+
+test('bond step 5: wins and treats raise bond; bond 3 teaches the second move, bond 5 boosts stats', () => {
+  const ch = C.createCharacter('Bondy', 'human');
+  ch.level = 10;
+  const pet = C.makePet(ch, 'sludgepup', 10, 'common', 'p1'); // moves: call, poisonspit
+  ch.pets.push(pet); ch.activePet = 'p1';
+  assert.equal(pet.bond, 1);
+  assert.deepEqual(C.petMoves(pet), ['call']);
+  const before = C.petStats(ch, pet).total;
+  ch.inventory.beasttreat = 10;
+  C.feedPet(ch, 'p1'); C.feedPet(ch, 'p1'); // 10 points: bond 2
+  assert.equal(pet.bond, 2);
+  C.addBond(ch, pet, 20); // bond 3
+  assert.equal(pet.bond, 3);
+  assert.deepEqual(C.petMoves(pet), ['call', 'poisonspit']);
+  C.addBond(ch, pet, 30 + 40); // bond 5
+  assert.equal(pet.bond, 5);
+  assert.ok(C.petStats(ch, pet).total > before);
+  // a win together gives a bond point
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup'] });
+  b.foes[0].hp = 1;
+  let guard = 0;
+  while (!b.over && guard++ < 20) Combat.act(ch, b, { type: 'attack' }, () => 0.5);
+  assert.equal(pet.bondPts, 1);
+  assert.throws(() => Combat.act(ch, Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup'] }), { type: 'item', item: 'beasttreat' }, () => 0.5), /outside a fight/);
+});
+
+test('bond step 5: Together needs bond 10 and works once per fight', () => {
+  const ch = C.createCharacter('Duo', 'human');
+  ch.level = 10; C.rest(ch);
+  const pet = C.makePet(ch, 'reedskulk', 10, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  let b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['mirebeetle'] });
+  if (!b.over && b.turn) assert.throws(() => Combat.act(ch, b, { type: 'together' }, () => 0.5), /bond 10/);
+  C.addBond(ch, pet, 10000);
+  assert.equal(pet.bond, 10);
+  b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['mirebeetle'] });
+  const hp = b.foes[0].hp;
+  Combat.act(ch, b, { type: 'together' }, () => 0.5);
+  assert.ok(b.log.some(l => l.includes('move as one')));
+  assert.ok(b.foes.length === 0 || b.foes[0].hp < hp || b.over);
+  if (!b.over) assert.throws(() => Combat.act(ch, b, { type: 'together' }, () => 0.5), /Once per fight/);
+});
+
+test('breeding: two of a kind make an egg that hatches into a Lv 1, bond 3 baby', () => {
+  const ch = C.createCharacter('Breeder', 'human');
+  ch.level = 30; ch.gold = 5000; ch.inventory.beasttreat = 2;
+  const a = C.makePet(ch, 'sludgepup', 30, 'rare', 'a'), b = C.makePet(ch, 'sludgepup', 25, 'common', 'b');
+  a.bond = 5; b.bond = 5;
+  ch.pets.push(a); ch.activePet = 'a'; ch.stable.push(b);
+  const now = 1_000_000;
+  assert.throws(() => C.breedPets(ch, 'a', 'a', now), /two different/);
+  const { egg, fee } = C.breedPets(ch, 'a', 'b', now, () => 0.1); // 0.1 < 20%: one step up from Rare
+  assert.equal(fee, 20 * 55);
+  assert.equal(egg.quality, 'notable');
+  assert.equal(ch.gold, 5000 - 1100);
+  assert.equal(ch.inventory.beasttreat, 1);
+  assert.throws(() => C.breedPets(ch, 'a', 'b', now + 1000), /resting/);
+  assert.throws(() => C.hatchEgg(ch, egg.eid, now + 1000), /still warm/);
+  ch.stableSlots = 3;
+  const { pet, where } = C.hatchEgg(ch, egg.eid, now + 8 * 3600e3);
+  assert.equal(where, 'stable');
+  assert.equal(pet.level, 1); assert.equal(pet.bond, 3); assert.equal(pet.quality, 'notable');
+});
+
+test('breeding: quality odds; Mythic only from two Legendaries (2%)', () => {
+  assert.equal(C.rollBabyQuality('rare', 'common', () => 0.5), 'rare');
+  assert.equal(C.rollBabyQuality('rare', 'common', () => 0.9), 'common');
+  assert.equal(C.rollBabyQuality('notable', 'legendary', () => 0.1), 'legendary', 'never Mythic from one Legendary');
+  assert.equal(C.rollBabyQuality('legendary', 'legendary', () => 0.01), 'mythic');
+  assert.equal(C.rollBabyQuality('legendary', 'legendary', () => 0.1), 'legendary');
+});
+
+test('trading: sell a companion on the market; the buyer starts at bond 1', () => {
+  const { mk, world } = setup();
+  const a = mk('alice'), b = mk('bob');
+  a.do({ t: 'char.create', name: 'Alia', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bren', race: 'dwarf' });
+  const alia = world.online.get(a.id).ch, bren = world.online.get(b.id).ch;
+  const pet = C.makePet(alia, 'sludgepup', 1, 'rare', 'p1'); pet.bond = 6;
+  alia.stable.push(pet);
+  bren.gold = 1000;
+  a.do({ t: 'market.listPet', uid: 'p1', price: 300 });
+  assert.equal(alia.stable.length, 0);
+  const l = a.last('market').listings.find(x => x.item === 'companion');
+  assert.ok(l && l.pet);
+  b.do({ t: 'market.buy', id: l.id });
+  const got = [...bren.pets, ...bren.stable];
+  assert.equal(got.length, 1);
+  assert.equal(got[0].quality, 'rare');
+  assert.equal(got[0].bond, 1);
+  assert.equal(bren.gold, 700);
+  assert.equal(alia.gold, 25 + 300);
+});
+
+test('trading: direct offer swaps companions, items and gold when accepted', () => {
+  const { mk, world } = setup();
+  const a = mk('alice'), b = mk('bob');
+  a.do({ t: 'char.create', name: 'Alia', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bren', race: 'dwarf' });
+  const alia = world.online.get(a.id).ch, bren = world.online.get(b.id).ch;
+  alia.pets.push(C.makePet(alia, 'sludgepup', 1, 'common', 'ap')); alia.activePet = 'ap';
+  bren.pets.push(C.makePet(bren, 'reedskulk', 1, 'rare', 'bp')); bren.activePet = 'bp';
+  a.do({ t: 'trade.peek', name: 'Bren' });
+  assert.equal(a.last('tradePeek').pets[0].uid, 'bp');
+  a.do({ t: 'trade.offer', to: 'Bren', give: { pets: ['ap'], items: { tonic: 2 }, gold: 10 }, want: { pets: ['bp'] } });
+  b.do({ t: 'trade.list' });
+  const offer = b.last('trades').trades[0];
+  assert.ok(offer.give.petInfo[0].includes('Sludgepup'));
+  b.do({ t: 'trade.accept', id: offer.id });
+  assert.equal(alia.pets[0].id, 'reedskulk');
+  assert.equal(bren.pets[0].id, 'sludgepup');
+  assert.equal(alia.pets[0].bond, 1);
+  assert.equal(bren.inventory.tonic, 5);
+  assert.equal(bren.gold, 35); assert.equal(alia.gold, 15);
+  b.do({ t: 'trade.list' });
+  assert.equal(b.last('trades').trades.length, 0);
+});

@@ -19,6 +19,81 @@ const STAT_RULES = {
   maxCrit: 0.50,       // critical hit chance never goes above this
 };
 
+// Taming rules (design doc "Hollowmere taming and companions", Logan 2026-12-18).
+// Odds are never shown to the player; the fight log gives hints instead.
+const TAME = {
+  cap: 0.90,                 // never a sure thing
+  hpWeight: 0.85,            // HP factor = 1 - hpWeight x HP left
+  lowHpBelow: 0.25,          // under this much HP...
+  lowHpMult: 1.25,           // ...the odds get this extra boost
+  eliteMult: 0.5,            // elites tame at half odds (bosses never)
+  levelGapPenalty: 0.04,     // minus this per level the monster is above you
+  disabledBonus: 0.10,       // bonus while the monster is stunned, frozen, dazed or slowed (rooted)
+  disabledEffects: ['stun', 'freeze', 'daze', 'slow'],
+  eliteFlee: 0.10,           // extra chance an elite runs off after a miss
+  // Hidden quality, rolled the first time you try to tame a monster, kept if it joins you.
+  // weight: share of wild monsters; flee: chance it runs off after a missed tame; growth: stat points per level (step 2+).
+  qualities: [
+    { id: 'common',    name: 'Common',    weight: 0.60,  flee: 0.05, growth: 3.0 },
+    { id: 'uncommon',  name: 'Uncommon',  weight: 0.25,  flee: 0.10, growth: 3.3 },
+    { id: 'rare',      name: 'Rare',      weight: 0.11,  flee: 0.15, growth: 3.6 },
+    { id: 'notable',   name: 'Notable',   weight: 0.035, flee: 0.25, growth: 3.9 },
+    { id: 'legendary', name: 'Legendary', weight: 0.005, flee: 0.35, growth: 4.35 },
+    { id: 'mythic',    name: 'Mythic',    weight: 0,     flee: 0.35, growth: 4.8 }, // never wild: evolving or breeding only
+  ],
+  // ---- companions (step 2) ----
+  // Max companion level by quality. Below Lv 100 a companion is also capped at your level.
+  maxLevel: { common: 100, uncommon: 100, rare: 100, notable: 100, legendary: 125, mythic: 200 },
+  petXpShare: 0.5,           // companions earn half the XP of each fight they're in
+  xpPast100Mult: 3,          // levels past 100 need this many times the XP
+  tamerBonus: 0.10,          // share of your Spirit + Luck added to every companion's stat total
+  petHpMult: 0.8,            // companion HP = player HP formula x this
+  koRecover: 0.5,            // a knocked-out companion is back at this share of HP after the fight
+  targetChance: { tank: 0.5, default: 0.25 }, // chance a monster's basic attack goes at your companion
+  protectDraw: 0.25,         // Protect stance: this much more often the monster goes for your companion instead of you
+  stances: ['attack', 'follow', 'protect'],
+  // Town stable (step 4): a gold sink. Starts with 2 spaces; each extra space costs more.
+  stable: { start: 2, max: 30, priceBase: 250 }, // space n (3rd and up) costs priceBase x (n - 2)^2
+  // Breeding: two of the same species give an egg (Logan 2026-12-18; numbers from the design doc).
+  breed: {
+    minLevel: 25, minBond: 5,
+    feePerLevel: 20,          // gold = feePerLevel x (parent A level + parent B level)
+    treats: 1,                // Beast Treats used
+    hatchMs: 8 * 3600e3,      // the egg hatches after 8 real hours
+    restMs: 3 * 24 * 3600e3,  // each parent rests 3 days after breeding
+    lifetime: 5,              // times a companion can breed
+    maxEggs: 3,               // eggs waiting at once
+    up: 0.20, same: 0.50,     // baby quality: one step above the better parent / same as better / else same as weaker
+    mythicFromLegendary: 0.02, // two Legendary parents: chance of a Mythic baby (otherwise Legendary)
+  },
+  movesAtStart: 1,
+  // Bond (step 5): 1-10. Points from fights together and treats; bond n -> n+1 needs pointsPerLevel x n.
+  bond: {
+    max: 10, pointsPerLevel: 10,
+    win: 1, toughWin: 3,     // per fight won together; elite or boss fights count as tough
+    treat: 5,                // per Beast Treat
+    secondMove: 3, statBoostAt: 5, statBoost: 0.05, thirdMove: 7, comboAt: 10,
+    tradeResetTo: 1,         // a traded companion starts over with its new owner (trading comes later)
+    bredStart: 3,            // babies you raise start here (breeding comes later)
+  },           // wild moves a new companion knows (bond adds more in step 5)
+  // How each role spreads its stat points (shares add up to 1).
+  roleSpread: {
+    tank:       { str: 0.20, agi: 0.10, int: 0.05, vit: 0.35, spi: 0.20, luk: 0.10 },
+    brute:      { str: 0.40, agi: 0.10, int: 0.05, vit: 0.25, spi: 0.10, luk: 0.10 },
+    skirmisher: { str: 0.25, agi: 0.30, int: 0.05, vit: 0.15, spi: 0.10, luk: 0.15 },
+    caster:     { str: 0.05, agi: 0.15, int: 0.40, vit: 0.10, spi: 0.20, luk: 0.10 },
+    support:    { str: 0.05, agi: 0.10, int: 0.20, vit: 0.20, spi: 0.35, luk: 0.10 },
+    swarm:      { str: 0.20, agi: 0.20, int: 0.10, vit: 0.15, spi: 0.10, luk: 0.25 },
+  },
+  // Fight-log hints by how good the odds are (highest threshold first).
+  hints: [
+    [0.60, 'looks at you, unsure.'],
+    [0.35, 'is breathing hard.'],
+    [0.15, 'eyes you warily.'],
+    [0, 'snarls at you.'],
+  ],
+};
+
 // Class armor (on since 2026-12-12). Rules:
 //   Defense = class armor + half Vitality, Ward = class ward + 0.6 Spirit
 //   hit Power (attack x skill multiplier) above Defense: damage = Power - Defense
@@ -196,6 +271,8 @@ const ITEMS = {
   tonic: { name: 'Marsh Tonic', type: 'consumable', heal: 30, price: 12, desc: 'Restores 30 HP.' },
   ether: { name: 'Glow Draught', type: 'consumable', mana: 15, price: 18, desc: 'Restores 15 MP.' },
   lure: { name: 'Bait Lure', type: 'consumable', tame: 0.2, price: 25, desc: 'Raises the tame chance in a fight.' },
+  beasttreat: { name: 'Beast Treat', type: 'consumable', treat: 5, price: 40, desc: 'Feed it to a companion outside a fight to raise its bond.' },
+  wildessence: { name: 'Wild Essence', type: 'material', price: 15, desc: 'What a released companion leaves behind. Used in breeding later.' },
   // materials
   reed: { name: 'Bogreed Fiber', type: 'material', price: 3, desc: 'Tough reed used in crafting.' },
   hide: { name: 'Mudhide Scrap', type: 'material', price: 5, desc: 'A scrap of rough hide.' },
@@ -230,7 +307,7 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
 }]));
 
 // The town NPC trader. Prices come from ITEMS; selling pays 40%.
-const SHOP = ['tonic', 'ether', 'lure', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
+const SHOP = ['tonic', 'ether', 'lure', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
 const SELL_RATE = 0.4;
 
 const TOWN = {
@@ -248,5 +325,5 @@ const RARE_NPCS = {
 };
 
 module.exports = {
-  STAT_RULES, ARMOR, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
+  STAT_RULES, TAME, ARMOR, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, REST_SPOTS, DEFAULT_REST_SPOT, RESET_ITEM, NOVICE, ...SK,
   RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN, RARE_NPCS };
