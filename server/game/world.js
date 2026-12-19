@@ -5,12 +5,12 @@ const { Maps, DEFAULT_MAP, spriteFor } = require('./maps');
 const { props: mapProps } = require('../../client/engine/tilemap.js');
 const C = require('./character');
 const Combat = require('./combat');
+const Clans = require('./clans');
 const Gear = require('./gear');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
 const CHAT_COOLDOWN_MS = 800;
-const CLAN_COST = 100;
 const MAX_LISTINGS = 10;
 const MAX_TRADES = 5;
 
@@ -33,7 +33,10 @@ function checkSide(ch, side, who) {
     if (!pet) throw new C.GameError(`${who} no longer ${who === 'You' ? 'have' : 'has'} one of those companions.`);
     if (pet.bound) throw new C.GameError(`${pet.nickname} can't be traded.`);
   }
-  for (const [id, q] of Object.entries(side.items)) if ((ch.inventory[id] || 0) < q) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough ${ITEMS[id].name}.`);
+  for (const [id, q] of Object.entries(side.items)) {
+    if ((ch.inventory[id] || 0) < q) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough ${ITEMS[id].name}.`);
+    Clans.Clans.assertFree(ch, id, q);
+  }
   if (ch.gold < side.gold) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough gold.`);
 }
 function bagFits(ch, items) {
@@ -61,6 +64,7 @@ class World {
     this.rng = rng;
     this.now = now;
     this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat }
+    this.clans = new Clans.Clans(this);
   }
 
   // ---- connection lifecycle ----
@@ -96,7 +100,7 @@ class World {
     p.send({
       t: 'state',
       me: p.ch ? C.selfView(p.ch) : null,
-      clan: p.clanId ? this.clanInfo(p.clanId) : null,
+      clan: p.clanId ? this.clans.info(p) : null,
       battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       content: p.ch ? null : this.creationContent(),
     });
@@ -124,7 +128,7 @@ class World {
         paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, forms: pt.forms, raceForms: pt.raceForms || {} })) })),
       effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
-      clanCost: CLAN_COST,
+      clan: this.clans.rules(),
     };
   }
 
@@ -159,12 +163,6 @@ class World {
   }
 
   clanTag(id) { const c = this.store.q.clanById.get(id); return c ? c.tag : null; }
-
-  clanInfo(id) {
-    const c = this.store.q.clanById.get(id);
-    if (!c) return null;
-    return { id: c.id, name: c.name, tag: c.tag, leader: c.leader, members: this.store.q.clanMembers.all(id).map(r => r.name) };
-  }
 
   // Run fn against a character by name, whether they are online or not.
   withCharByName(name, fn) {
@@ -277,7 +275,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept']);
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take', 'clan.armory.give', 'clan.armory.borrow', 'clan.armory.return']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -332,7 +330,7 @@ const HANDLERS = {
     if (ev && ev.kind === 'npc') { this.rareVisit(p, ev.npc); return; }
     if (ev && ev.kind === 'monster' && p.ch.hp > 0) {
       const b = Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
-      if (b) { p.battle = b; return; }
+      if (b) { p.battle = b; this.clans.onBattleStart(p); return; }
     }
     return false;
   },
@@ -409,6 +407,7 @@ const HANDLERS = {
     qty = int(qty ?? 1, 1, 999, 'Amount');
     if (!ITEMS[item]) throw new C.GameError('Unknown item.');
     if (ITEMS[item].unique) throw new C.GameError("A One of One can't be sold to the trader. Trade it to another player instead.");
+    Clans.Clans.assertFree(p.ch, item, qty);
     C.removeItem(p.ch, item, qty);
     const gold = Math.max(1, Math.floor(ITEMS[item].price * SELL_RATE)) * qty;
     p.ch.gold += gold;
@@ -484,10 +483,13 @@ const HANDLERS = {
   'fight.start'(p, { zone }) {
     p.battle = Combat.startBattle(p.ch, zone, this.rng);
     p.ch.zone = zone;
+    this.clans.onBattleStart(p);
   },
   'fight.act'(p, { action }) {
     if (!p.battle || p.battle.over) throw new C.GameError("You're not in a fight.");
+    const goldBefore = p.ch.gold;
     Combat.act(p.ch, p.battle, action, this.rng);
+    if (p.battle.over) this.clans.onBattleEnd(p, goldBefore);
     if (p.battle.over && p.battle.result === 'defeat' && p.ch.pos) {
       this.toSpawn(p, p.ch.pos.map);
       p.send({ t: 'map.pos', x: p.ch.pos.x, y: p.ch.pos.y });
@@ -509,9 +511,12 @@ const HANDLERS = {
   },
   'market.list'(p, { item, qty, price }) {
     if (!ITEMS[item]) throw new C.GameError('Unknown item.');
+    if (ITEMS[item].clanBound) throw new C.GameError("Clan items can't be sold to other players.");
     qty = int(qty, 1, 999, 'Amount');
+    Clans.Clans.assertFree(p.ch, item, qty);
     price = int(price, 1, 1_000_000, 'Price');
-    if (this.store.q.listingsBySeller.get(p.ch.name).n >= MAX_LISTINGS) throw new C.GameError(`You can have ${MAX_LISTINGS} listings at once.`);
+    const maxListings = MAX_LISTINGS + this.clans.bonuses(p).listings;
+    if (this.store.q.listingsBySeller.get(p.ch.name).n >= maxListings) throw new C.GameError(`You can have ${maxListings} listings at once.`);
     C.removeItem(p.ch, item, qty);
     this.store.q.insertListing.run(p.ch.name, item, qty, price, this.now());
     p.send({ t: 'toast', message: 'Listed on the market board.' });
@@ -519,7 +524,8 @@ const HANDLERS = {
   },
   'market.listPet'(p, { uid, price }) {
     price = int(price, 1, 10_000_000, 'Price');
-    if (this.store.q.listingsBySeller.get(p.ch.name).n >= MAX_LISTINGS) throw new C.GameError(`You can have ${MAX_LISTINGS} listings at once.`);
+    const maxListings = MAX_LISTINGS + this.clans.bonuses(p).listings;
+    if (this.store.q.listingsBySeller.get(p.ch.name).n >= maxListings) throw new C.GameError(`You can have ${maxListings} listings at once.`);
     const pet = C.takePet(p.ch, uid);
     this.store.q.insertPetListing.run(p.ch.name, price, this.now(), JSON.stringify(pet));
     p.send({ t: 'toast', message: `${pet.nickname} is listed on the market board.` });
@@ -647,45 +653,8 @@ const HANDLERS = {
     HANDLERS['trade.list'].call(this, p);
   },
 
-  // ---- clans ----
-  'clan.list'(p) { p.send({ t: 'clans', clans: this.store.q.listClans.all() }); return false; },
-  'clan.create'(p, { name, tag }) {
-    if (p.clanId) throw new C.GameError('Leave your clan first.');
-    name = String(name || '').trim(); tag = String(tag || '').trim().toUpperCase();
-    if (!/^[A-Za-z][A-Za-z ']{2,23}$/.test(name)) throw new C.GameError('Clan names are 3 to 24 letters.');
-    if (!/^[A-Z]{2,4}$/.test(tag)) throw new C.GameError('Tags are 2 to 4 letters.');
-    if (p.ch.gold < CLAN_COST) throw new C.GameError(`Founding a clan costs ${CLAN_COST} gold.`);
-    try {
-      const r = this.store.q.insertClan.run(name, tag, p.ch.name, this.now());
-      p.clanId = Number(r.lastInsertRowid);
-    } catch { throw new C.GameError('That clan name or tag is taken.'); }
-    p.ch.gold -= CLAN_COST;
-    this.save(p);
-    this.broadcastOnline();
-    this.systemChat(`${p.ch.name} founded the clan ${name} [${tag}].`);
-  },
-  'clan.join'(p, { id }) {
-    if (p.clanId) throw new C.GameError('Leave your clan first.');
-    const c = this.store.q.clanById.get(Number(id));
-    if (!c) throw new C.GameError('No such clan.');
-    p.clanId = c.id;
-    this.save(p);
-    this.clanSystem(c.id, `${p.ch.name} joined the clan.`);
-    p.send({ t: 'chat.history', channel: `clan:${c.id}`, messages: this.chatHistory(`clan:${c.id}`) });
-    this.broadcastOnline();
-  },
-  'clan.leave'(p) {
-    if (!p.clanId) throw new C.GameError("You're not in a clan.");
-    const id = p.clanId;
-    const c = this.store.q.clanById.get(id);
-    p.clanId = null;
-    this.save(p);
-    const rest = this.store.q.clanMembers.all(id).map(r => r.name);
-    if (rest.length === 0) this.store.q.deleteClan.run(id);
-    else if (c && c.leader === p.ch.name) this.store.q.setClanLeader.run(rest[0], id);
-    if (rest.length) this.clanSystem(id, `${p.ch.name} left the clan.`);
-    this.broadcastOnline();
-  },
+  // ---- clans: see clans.js ----
+  ...Clans.HANDLERS,
 };
 
 World.prototype.chatHistory = function (channel) {

@@ -333,24 +333,201 @@ test('world: player market moves items and gold between players', () => {
   assert.equal(JSON.parse(row.data).gold, 48);
 });
 
-test('world: clan founding and private clan chat', () => {
-  const { mk, world } = setup();
-  const a = mk('alice'), b = mk('bob'), c = mk('cara');
-  a.do({ t: 'char.create', name: 'Alia', race: 'human', cls: 'warden' });
-  b.do({ t: 'char.create', name: 'Bren', race: 'human', cls: 'warden' });
-  c.do({ t: 'char.create', name: 'Cass', race: 'human', cls: 'warden' });
-  world.online.get(a.id).ch.gold = 200;
-  a.do({ t: 'clan.create', name: 'Reed Wardens', tag: 'rw' });
+function clanSetup() {
+  let clock = Date.UTC(2027, 0, 4);
+  const store = DB.open(':memory:');
+  const world = new World(store, { rng: () => 0.5, now: () => clock });
+  const players = {};
+  const mk = (username, name) => {
+    const id = Number(store.q.insertUser.run(username, 's', 'h', clock).lastInsertRowid);
+    const inbox = [];
+    world.connect(id, m => inbox.push(m));
+    const pl = { id, inbox, last: t => [...inbox].reverse().find(m => m.t === t), do: m => world.handle(id, m),
+      get p() { return world.online.get(id); }, err: () => pl.last('error') && pl.last('error').message };
+    pl.do({ t: 'char.create', name, race: 'human', cls: 'warden' });
+    players[name] = pl;
+    return pl;
+  };
+  const found = () => {
+    const a = mk('alice', 'Alia'), b = mk('bob', 'Bren'), c = mk('cara', 'Cass'), d = mk('dan', 'Dorn');
+    a.p.ch.level = 50; a.p.ch.gold = 1500;
+    a.do({ t: 'clan.charter', name: 'Reed Wardens', tag: 'rw' });
+    const charter = a.last('clans').charters[0];
+    for (const x of [b, c, d]) x.do({ t: 'clan.sign', id: charter.id });
+    return { a, b, c, d, clan: a.last('state').clan };
+  };
+  return { store, world, mk, found, tick: ms => { clock += ms; }, now: () => clock };
+}
+
+test('clans: founding needs level 50, a fee and 3 signers', () => {
+  const { mk, world } = clanSetup();
+  const a = mk('alice', 'Alia'), b = mk('bob', 'Bren'), c = mk('cara', 'Cass'), d = mk('dan', 'Dorn');
+  a.p.ch.gold = 5000;
+  a.do({ t: 'clan.charter', name: 'Reed Wardens', tag: 'rw' });
+  assert.match(a.err(), /level 50/);
+  a.p.ch.level = 50;
+  a.do({ t: 'clan.charter', name: 'Reed Wardens', tag: 'rw' });
+  assert.equal(a.last('state').me.gold, 4000);
+  const charter = a.last('clans').charters[0];
+  assert.equal(charter.tag, 'RW');
+  a.do({ t: 'clan.sign', id: charter.id });
+  assert.match(a.err(), /own charter/);
+  b.do({ t: 'clan.sign', id: charter.id });
+  c.do({ t: 'clan.sign', id: charter.id });
+  assert.equal(a.last('state').clan, null);
+  d.do({ t: 'clan.sign', id: charter.id });
   const clan = a.last('state').clan;
-  assert.equal(clan.tag, 'RW');
-  b.do({ t: 'clan.join', id: clan.id });
-  assert.deepEqual(b.last('state').clan.members.sort(), ['Alia', 'Bren']);
-  world.online.get(b.id).lastChat = 0;
-  b.do({ t: 'chat.send', channel: 'clan', text: 'secret plan' });
-  assert.ok(a.inbox.some(m => m.t === 'chat' && m.message.text === 'secret plan'));
-  assert.ok(!c.inbox.some(m => m.t === 'chat' && m.message.text === 'secret plan'));
-  a.do({ t: 'clan.leave' });
-  assert.equal(b.last('state').clan.leader, 'Bren');
+  assert.equal(clan.name, 'Reed Wardens');
+  assert.equal(clan.leader, 'Alia');
+  assert.equal(clan.memberCount, 4);
+  assert.equal(clan.me.rank, 'leader');
+  assert.equal(d.last('state').clan.me.rank, 'member');
+  assert.ok(d.last('state').clan.me.bonuses !== undefined);
+  assert.equal(world.store.q.listClans.all().length, 1);
+});
+
+test('clans: one clan per character, rejoin cooldown, invites and private chat', () => {
+  const { mk, found, tick, world } = clanSetup();
+  const { a, b, clan } = found();
+  const e = mk('erin', 'Edda');
+  a.do({ t: 'clan.settings', open: false });
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /invite only/);
+  b.do({ t: 'clan.invite', name: 'Edda' });
+  assert.match(b.err(), /Officer/);
+  a.do({ t: 'clan.invite', name: 'Edda' });
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.equal(e.last('state').clan.me.rank, 'recruit');
+  assert.equal(e.last('state').clan.me.bonuses.active, false);
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /one clan/);
+  e.p.lastChat = 0;
+  e.do({ t: 'chat.send', channel: 'clan', text: 'secret plan' });
+  assert.ok(b.inbox.some(m => m.t === 'chat' && m.message.text === 'secret plan'));
+  e.do({ t: 'clan.leave' });
+  a.do({ t: 'clan.settings', open: true });
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /14 days/);
+  tick(13 * 24 * 3600 * 1000);
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /24 hours/);
+  tick(24 * 3600 * 1000 + 1);
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.equal(e.last('state').clan.name, 'Reed Wardens');
+  tick(3 * 24 * 3600 * 1000);
+  world.sendState(e.p);
+  assert.equal(e.last('state').clan.me.rank, 'member');
+});
+
+test('clans: ranks, kicking and leadership', () => {
+  const { found } = clanSetup();
+  const { a, b, c, d } = found();
+  a.do({ t: 'clan.rank', name: 'Bren', rank: 'officer' });
+  assert.equal(b.last('state').clan.me.rank, 'officer');
+  b.do({ t: 'clan.kick', name: 'Alia' });
+  assert.match(b.err(), /below you/);
+  b.do({ t: 'clan.kick', name: 'Cass' });
+  assert.equal(c.last('state').clan, null);
+  assert.ok(c.last('state').me);
+  b.do({ t: 'clan.rank', name: 'Dorn', rank: 'officer' });
+  assert.match(b.err(), /leader/);
+  a.do({ t: 'clan.lead', name: 'Dorn' });
+  assert.equal(d.last('state').clan.leader, 'Dorn');
+  assert.equal(a.last('state').clan.me.rank, 'officer');
+  d.do({ t: 'clan.leave' });
+  const leader = a.last('state').clan.leader;
+  assert.ok(['Alia', 'Bren'].includes(leader));
+});
+
+test('clans: an inactive leader hands over after 14 days', () => {
+  const { found, tick, world } = clanSetup();
+  const { a, b } = found();
+  a.do({ t: 'clan.rank', name: 'Bren', rank: 'officer' });
+  world.disconnect(a.id, a.p.send);
+  tick(15 * 24 * 3600 * 1000);
+  b.do({ t: 'hello' });
+  b.do({ t: 'clan.settings', motd: 'Hunt at dusk' });
+  const clan = b.last('state').clan;
+  assert.equal(clan.leader, 'Bren');
+  assert.equal(clan.motd, 'Hunt at dusk');
+});
+
+test('clans: donations fund the castle, earn Merit, and wings give bonuses', () => {
+  const { found, world } = clanSetup();
+  const { a, b, clan } = found();
+  b.p.ch.gold = 10000;
+  b.do({ t: 'clan.donate', gold: 6000 });
+  let st = b.last('state').clan;
+  assert.equal(st.treasury.gold, 6000);
+  assert.equal(st.me.merit, 600);
+  b.p.ch.inventory.reed = 50; b.p.ch.inventory.hide = 70;
+  b.do({ t: 'clan.donate', item: 'reed', qty: 50 });
+  b.do({ t: 'clan.donate', item: 'hide', qty: 70 });
+  b.do({ t: 'clan.donate', item: 'tonic', qty: 1 });
+  assert.match(b.err(), /materials/);
+  b.do({ t: 'clan.build', target: 'tier' });
+  assert.match(b.err(), /Officer/);
+  a.do({ t: 'clan.build', target: 'tier' });
+  st = a.last('state').clan;
+  assert.ok(st.level >= 2, 'donations raise clan level');
+  assert.equal(st.tierName, 'Hall');
+  assert.equal(st.treasury.gold, 4000);
+  a.do({ t: 'clan.build', target: 'training' });
+  st = a.last('state').clan;
+  assert.equal(st.wings.training, 1);
+  assert.equal(st.treasury.gold, 3500);
+  a.do({ t: 'clan.build', target: 'training' });
+  st = a.last('state').clan;
+  assert.equal(st.wings.training, 2);
+  a.do({ t: 'clan.build', target: 'training' });
+  assert.match(a.err(), /Upgrade the castle/);
+  assert.equal(a.last('state').clan.me.bonuses.xp, 0.04);
+  // shop: Merit buys clan items, which can't go on the market
+  b.do({ t: 'clan.shop.buy', item: 'clantonic' });
+  assert.equal(b.last('state').me.inventory.clantonic, 1);
+  b.do({ t: 'clan.shop.buy', item: 'clanmail' });
+  assert.match(b.err(), /Merit Store level 3/);
+  b.do({ t: 'market.list', item: 'clantonic', qty: 1, price: 5 });
+  assert.match(b.err(), /Clan items/);
+  // wins feed clan XP, Merit and the weekly goal, and the training yard adds XP
+  const p = a.p;
+  p.ch.hp = 9999;
+  a.do({ t: 'fight.start', zone: 'mossbarrow' });
+  let guard = 0;
+  while (!p.battle.over && guard++ < 60) a.do({ t: 'fight.act', action: { type: 'attack' } });
+  assert.equal(p.battle.result, 'victory');
+  assert.ok(p.battle.log.some(l => l.startsWith('Clan bonus')));
+  assert.equal(a.last('state').clan.goal.progress, 1);
+  assert.ok(clan.id);
+});
+
+test('clans: weekly upkeep pauses bonuses until it is paid', () => {
+  const { found, tick, world } = clanSetup();
+  const { a, b } = found();
+  b.p.ch.gold = 100000;
+  b.p.ch.inventory.reed = 40; b.p.ch.inventory.hide = 30;
+  b.do({ t: 'clan.donate', gold: 3000 });
+  b.do({ t: 'clan.donate', item: 'reed', qty: 40 });
+  b.do({ t: 'clan.donate', item: 'hide', qty: 30 });
+  a.do({ t: 'clan.build', target: 'tier' });
+  a.do({ t: 'clan.build', target: 'training' });
+  let st = a.last('state').clan;
+  assert.equal(st.upkeep, 125);
+  assert.equal(st.treasury.gold, 500);
+  a.do({ t: 'clan.build', target: 'treasury' });
+  assert.match(a.err(), /Wisp Shard/);
+  tick(7 * 24 * 3600 * 1000);
+  world.sendState(a.p);
+  st = a.last('state').clan;
+  assert.equal(st.paused, false);
+  assert.equal(st.treasury.gold, 375);
+  for (let i = 0; i < 4; i++) { tick(7 * 24 * 3600 * 1000); world.sendState(a.p); }
+  st = a.last('state').clan;
+  assert.equal(st.paused, true);
+  assert.equal(st.me.bonuses.active, false);
+  b.do({ t: 'clan.donate', gold: 200 });
+  st = a.last('state').clan;
+  assert.equal(st.paused, false);
 });
 
 test('network: two players sign up, see each other, and chat', async () => {
@@ -1084,4 +1261,98 @@ test('trading: direct offer swaps companions, items and gold when accepted', () 
   assert.equal(bren.gold, 35); assert.equal(alia.gold, 15);
   b.do({ t: 'trade.list' });
   assert.equal(b.last('trades').trades.length, 0);
+});
+
+test('clans: castle rest point, shared vault with a daily limit, and the Workshop wing', () => {
+  const { found, mk, tick, world } = clanSetup();
+  const { a, b, c } = found();
+  // rest at the castle: free, and you wake there
+  c.p.ch.hp = 1;
+  c.do({ t: 'clan.rest' });
+  assert.equal(c.p.ch.restSpot, 'clan_castle');
+  assert.equal(c.p.ch.hp, C.stats(c.p.ch).hp);
+  assert.ok(c.last('state').clan.atCastle);
+  // vault: anyone deposits, members take up to 10 a day, officers have no limit
+  b.p.ch.inventory.reed = 30;
+  b.do({ t: 'clan.vault.put', item: 'reed', qty: 30 });
+  assert.equal(a.last('state').clan.vault.reed, 30);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 8 });
+  assert.equal(c.p.ch.inventory.reed, 8);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 5 });
+  assert.match(c.err(), /10 items a day from the vault \(2 left/);
+  a.do({ t: 'clan.vault.take', item: 'reed', qty: 15 });
+  assert.equal(a.last('state').clan.vault.reed, 7);
+  tick(24 * 3600 * 1000);
+  c.do({ t: 'clan.vault.take', item: 'reed', qty: 5 });
+  assert.equal(c.p.ch.inventory.reed, 13);
+  // recruits can store but not take
+  const e = mk('erin', 'Edda');
+  e.do({ t: 'clan.join', id: a.p.clanId });
+  e.do({ t: 'clan.vault.take', item: 'reed', qty: 1 });
+  assert.match(e.err(), /Member/);
+  // leaving drops the castle rest spot
+  c.do({ t: 'clan.leave' });
+  assert.equal(c.p.ch.restSpot, 'reedhaven_inn');
+  // Workshop wing: 10% off job fees and +1 market listing per level
+  b.p.ch.gold = 5000; b.p.ch.inventory.hide = 20;
+  b.do({ t: 'clan.donate', gold: 1000 });
+  b.do({ t: 'clan.donate', item: 'hide', qty: 20 });
+  a.do({ t: 'clan.build', target: 'workshop' });
+  const bon = a.last('state').clan.me.bonuses;
+  assert.equal(bon.workshop, 0.1);
+  assert.equal(bon.listings, 1);
+  assert.ok(world);
+});
+
+test('clans: General and Treasurer ranks; only Leader and Treasurer spend the treasury', () => {
+  const { found } = clanSetup();
+  const { a, b, c, d } = found();
+  a.do({ t: 'clan.rank', name: 'Bren', rank: 'treasurer' });
+  a.do({ t: 'clan.rank', name: 'Cass', rank: 'general' });
+  a.do({ t: 'clan.rank', name: 'Dorn', rank: 'officer' });
+  assert.equal(b.last('state').clan.me.rank, 'treasurer');
+  d.p.ch.gold = 5000; d.p.ch.inventory.hide = 20;
+  d.do({ t: 'clan.donate', gold: 1000 });
+  d.do({ t: 'clan.donate', item: 'hide', qty: 20 });
+  d.do({ t: 'clan.build', target: 'training' });
+  assert.match(d.err(), /Leader and the Treasurer/);
+  b.do({ t: 'clan.build', target: 'training' });
+  assert.equal(b.last('state').clan.wings.training, 1);
+  // only one Treasurer: appointing Dorn moves Bren back to Officer
+  a.do({ t: 'clan.rank', name: 'Dorn', rank: 'treasurer' });
+  assert.equal(b.last('state').clan.roster.find(m => m.name === 'Bren').rank, 'officer');
+  c.do({ t: 'clan.rank', name: 'Dorn', rank: 'member' });
+  assert.match(c.err(), /Only the leader/);
+});
+
+test('clans: armory lends gear that can be recalled and cannot be sold', () => {
+  const { found, world } = clanSetup();
+  const { a, b, c, d } = found();
+  const gear = Object.keys(require('../server/game/data').ITEMS).find(id => { const it = require('../server/game/data').ITEMS[id]; return it.type === 'weapon' && !it.clanBound && !it.unique && !(it.level > 1); });
+  b.p.ch.inventory[gear] = 1;
+  b.do({ t: 'clan.armory.give', item: gear });
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  c.do({ t: 'clan.armory.borrow', item: gear });
+  assert.equal(c.p.ch.inventory[gear], 1);
+  c.do({ t: 'shop.sell', item: gear, qty: 1 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'market.list', item: gear, qty: 1, price: 5 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'clan.vault.put', item: gear, qty: 1 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'inv.equip', item: gear });
+  assert.equal(c.p.ch.equipment.weapon, gear);
+  // a member can't recall; the leader can, even while it's worn
+  d.do({ t: 'clan.armory.recall', name: 'Cass' });
+  assert.match(d.err(), /Officer/);
+  a.do({ t: 'clan.armory.recall', name: 'Cass' });
+  assert.equal(c.p.ch.equipment.weapon, null);
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  // lend to someone, then they leave: it comes back
+  a.do({ t: 'clan.armory.lend', item: gear, name: 'Dorn' });
+  assert.equal(d.p.ch.inventory[gear], 1);
+  d.do({ t: 'clan.leave' });
+  assert.ok(!d.p.ch.inventory[gear]);
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  assert.ok(world);
 });
