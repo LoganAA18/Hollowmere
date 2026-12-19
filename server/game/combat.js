@@ -772,6 +772,7 @@ function act(ch, b, action, rng = Math.random) {
       if (!it || it.type !== 'consumable') throw new C.GameError("You can't use that here.");
       if (it.treat) throw new C.GameError('Feed treats to your companion outside a fight.');
       if (it.elixir) throw new C.GameError('Drink elixirs before a fight, from your bag.');
+      if (it.energy) throw new C.GameError('Drink energy potions after the fight, from your bag.');
       const ally = allyTarget(ch, b, self, action.ally);
       if (it.revive) {
         if (!ally) throw new C.GameError(b.group ? 'Pick a fallen friend to use it on.' : 'That only helps a fallen friend in a party fight.');
