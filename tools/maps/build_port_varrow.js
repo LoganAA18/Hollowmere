@@ -84,7 +84,7 @@ building('Smithy', 2, 21, 'Ironbloom Weapons', 'shop', { shop: 'weapons', text: 
 building('House (red roof)', 7, 21, 'Stoutplate Armory', 'shop', { shop: 'armor', text: 'Browse armour' });
 building('House (blue roof)', 11, 21, 'The Copper Alembic', 'shop', { shop: 'alchemy', text: 'Browse potions' });
 building('House (green roof)', 16, 21, 'Loom & Needle', 'shop', { shop: 'tailor', text: 'Browse cloth' });
-building('Inn', 20, 20, 'The Salt Lantern', 'inn');
+building('Inn', 20, 20, 'The Salt Lantern', 'pub');
 building('Cottage (brown roof)', 26, 21, 'Glimmer Jewels', 'shop', { shop: 'jeweler', text: 'Browse jewels' });
 
 // ---------------- shops + Auction House (east of the plaza)

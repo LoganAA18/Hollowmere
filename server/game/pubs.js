@@ -1,4 +1,4 @@
-// Pubs: every inn or pub door in a village or city opens a room with its own
+// Pubs: the one pub door in each village or city opens a room with its own
 // local chat. Only the people inside that building hear what is said there, and
 // anyone can talk, whatever clan they belong to.
 //
@@ -6,7 +6,7 @@
 // walk off, travel, start a fight or sign out.
 const C = require('./character');
 
-const PUB_ACTIONS = new Set(['inn', 'pub']);
+const PUB_ACTIONS = new Set(['pub']); // inns are just for resting; each village and city has one pub
 const HISTORY = 30;                  // lines shown to someone walking in
 const HISTORY_MS = 60 * 60 * 1000;   // ...if they were said in the last hour
 

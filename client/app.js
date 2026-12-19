@@ -365,7 +365,8 @@
   // The server confirmed we are standing at a door: open what it leads to.
   function openPlace(m) {
     switch (m.action) {
-      case 'inn': case 'pub': S.sheet = 'pub'; break;
+      case 'inn': S.innName = m.name; S.sheet = 'inn'; break;
+      case 'pub': S.sheet = 'pub'; break;
       case 'shop': S.shopName = m.name; S.sheet = 'shop'; break;
       case 'market': S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); break;
       case 'clanhall': S.tab = 'social'; S.socialTab = 'clan'; send({ t: 'clan.list' }); break;
@@ -383,7 +384,7 @@
       mapEl,
       h('div', { class: 'section-title' }, 'Quick menu'),
       h('div', { class: 'list' },
-        place('The Lantern Inn', 'Rest and recover. Walk in on the map to chat with whoever is inside.', h('button', { class: 'btn sm', onclick: () => { S.sheet = 'inn'; render(); } }, 'Rest')),
+        place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.innName = null; S.sheet = 'inn'; render(); } }, 'Rest')),
         place("Odd Marten's Stall", 'Supplies, simple gear, and he buys anything.',
           h('button', { class: 'btn sm', onclick: () => { S.shopName = null; S.sheet = 'shop'; render(); } }, 'Trade')),
         place('Market Board', 'Buy from and sell to other players.',
@@ -780,14 +781,14 @@
 
   function innSheet() {
     const m = S.me, cost = 2 * m.level;
-    return h('div', null, h('h2', null, 'The Lantern Inn'),
+    return h('div', null, h('h2', null, S.innName || 'The Lantern Inn'),
       h('p', { class: 'muted' }, m.hp <= 0 ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
       h('button', { class: 'btn primary block', onclick: () => send({ t: 'town.rest' }) }, 'Rest'));
   }
   // A pub: everyone inside can talk to each other, whatever clan they're in.
   // Only people in this building hear it.
   function pubSheet() {
-    const m = S.me, cost = 2 * m.level, pub = S.pub;
+    const m = S.me, pub = S.pub;
     if (!pub) return h('div', null, h('h2', null, 'Finding a seat...'));
     const input = h('input', { id: 'pubbox', maxlength: 200, placeholder: 'Say something to the room', value: S.pubDraft,
       oninput: e => { S.pubDraft = e.target.value; }, enterkeyhint: 'send' });
@@ -801,9 +802,7 @@
         h('div', { class: 'msgs', id: 'pubmsgs' }, pub.messages.length ? pub.messages.map(chatLine) : h('p', { class: 'muted' }, 'No one has said anything yet.')),
         h('form', { onsubmit: e => { e.preventDefault(); const text = S.pubDraft.trim(); if (!text) return;
           send({ t: 'chat.send', channel: 'pub', text }); S.pubDraft = ''; input.value = ''; } },
-          input, h('button', { class: 'btn primary', type: 'submit' }, 'Say'))),
-      h('button', { class: 'btn block', style: 'margin-top:10px', onclick: () => send({ t: 'town.rest' }) },
-        m.hp <= 0 ? 'Rest (free when knocked out)' : `Rent a bed: full HP and MP for ${cost} gold`));
+          input, h('button', { class: 'btn primary', type: 'submit' }, 'Say'))));
   }
   function visitorSheet(v) {
     const gift = v.gift ? `You received ${v.gift[1]} × ${item(v.gift[0]).name}.` : null;
