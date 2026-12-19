@@ -1,4 +1,5 @@
 'use strict';
+const { cutFee } = require('./fees');
 // Smithing, step J5. Only Smiths forge. Three parts:
 //  1. Forging: every gear kind at every tier, plus tiered pickaxes and rods. Forged gear rolls
 //     a rarity up to Notable (Legendary and up only through Masterwork forging, step J8) and
@@ -192,7 +193,7 @@ function startForge(ch, recipeId, now, rng = Math.random, catalyst = null) {
     if (ch.job.level < SMITH.catalystLevel) throw new SmithError(`Relic catalysts need Smithing level ${SMITH.catalystLevel}.`);
     if (!RELICS.includes(catalyst) || !(ch.inventory[catalyst] > 0)) throw new SmithError('You need a relic to use as a catalyst.');
   }
-  const fee = stationFee(r);
+  const fee = cutFee(ch, stationFee(r)); // clan Workshop discount
   if (ch.gold < fee) throw new SmithError(`The forge fee for this tier is ${fee} gold.`);
   return game(SMITH.markWidth(r.tier), rng, now, { recipe: recipeId, catalyst: catalyst || null, fee });
 }
@@ -219,7 +220,7 @@ function finishForge(ch, session, hit, removeItem, rng = Math.random) {
   const r = RECIPES[session.recipe];
   haveAll(ch, r.needs);
   const cat = session.catalyst && (ch.inventory[session.catalyst] || 0) > 0 ? session.catalyst : null;
-  const fee = stationFee(r);
+  const fee = cutFee(ch, stationFee(r)); // clan Workshop discount
   if (ch.gold < fee) throw new SmithError(`The forge fee for this tier is ${fee} gold.`);
   for (const [id, n] of Object.entries(r.needs)) removeItem(ch, id, n);
   if (cat) removeItem(ch, cat, 1);

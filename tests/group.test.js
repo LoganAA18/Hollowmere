@@ -285,3 +285,63 @@ test('world: clanmates in a party fight both earn Merit, and the clan bonus goes
   assert.ok(b.notes.Ash.some(l => /^Clan bonus/.test(l)) && b.notes.Zed.some(l => /^Clan bonus/.test(l)));
   assert.ok(!b.log.some(l => /^Clan bonus/.test(l)), 'not in the shared log');
 });
+
+// A clan with the given wings built; members joined long ago (past the trial).
+function clanWith(world, wings, ...members) {
+  const clanId = Number(world.store.q.insertClan.run('Reed Wolves', 'RW', members[0].name, 0).lastInsertRowid);
+  members.forEach((m, i) => world.clans.join(m.id, m.name, clanId, i ? 'member' : 'leader', -1e10));
+  const st = world.clans.load(clanId); Object.assign(st.wings, wings); world.clans.store(clanId, st);
+  return clanId;
+}
+
+test('clan Stable: the taming bonus helps the clan member in a party fight, not their partymates', () => {
+  const { world, mk } = worldWith();
+  const a = mk('Ash'), z = mk('Zed');
+  clanWith(world, { stable: 2 }, { id: a.id, name: 'Ash' }); // Zed is not in the clan
+  a.do({ t: 'party.invite', name: 'Zed' });
+  z.do({ t: 'party.accept', from: 'Ash' });
+  a.do({ t: 'fight.start', zone: 'mossbarrow' });
+  const b = a.p().battle;
+  assert.equal(b.group, true);
+  const t = b.foes[0];
+  t.hp = Math.floor(t.maxHp * 0.2); // low HP so neither chance sits at 0
+  const diff = Combat.tameChance(a.p().ch, b, t) - Combat.tameChance(z.p().ch, b, t);
+  assert.ok(Math.abs(diff - 0.04) < 1e-9, `Stable level 2 gives Ash +4% (got ${diff})`);
+});
+
+test('clan Stable: solo fights still get the taming bonus', () => {
+  const { world, mk } = worldWith();
+  const a = mk('Ash');
+  clanWith(world, { stable: 1 }, { id: a.id, name: 'Ash' });
+  a.do({ t: 'fight.start', zone: 'mossbarrow' });
+  const b = a.p().battle, t = b.foes[0];
+  t.hp = Math.floor(t.maxHp * 0.2);
+  const withBonus = Combat.tameChance(a.p().ch, b, t);
+  b.allies[0].clanTame = 0;
+  assert.ok(Math.abs(withBonus - Combat.tameChance(a.p().ch, b, t) - 0.02) < 1e-9);
+});
+
+test('clan Workshop: 10% off the job trainer and the cauldron fee', () => {
+  const Jobs = require('../server/game/jobs');
+  const Brew = require('../server/game/brew');
+  const Fees = require('../server/game/fees');
+  const { world, mk } = worldWith();
+  const a = mk('Ash'), z = mk('Zed');
+  clanWith(world, { workshop: 1 }, { id: a.id, name: 'Ash' });
+  for (const c of [a, z]) {
+    const ch = c.p().ch; ch.level = 10; C.chooseJob(ch, 'brewing'); C.gainJobXp(ch, 1e7); ch.gold = 5000;
+  }
+  const full = Jobs.trainFee(a.p().ch.job);
+  a.do({ t: 'job.train' }); z.do({ t: 'job.train' });
+  assert.equal(a.p().ch.gold, 5000 - Math.round(full * 0.9), 'Ash pays 10% less');
+  assert.equal(z.p().ch.gold, 5000 - full, 'Zed pays full price');
+  // the cauldron fee (recipes Lv 50+), as the World sets it before a brew
+  const ch = a.p().ch;
+  ch.job.level = 50; ch.gold = 1000;
+  Object.assign(ch.inventory, { fish_t5: 1, dunesilk: 1, gem_t1: 1 });
+  world.applyFeeCut(a.p());
+  const r = Brew.finish(ch, { recipe: 'elixir_fortune' }, false, C.removeItem);
+  assert.equal(r.fee, 225, '250 gold less 10%');
+  Fees.setFeeCut(ch, 0);
+  assert.equal(Fees.cutFee(ch, 250), 250);
+});
