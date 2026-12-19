@@ -6,6 +6,7 @@ const { props: mapProps } = require('../../client/engine/tilemap.js');
 const C = require('./character');
 const Combat = require('./combat');
 const Gear = require('./gear');
+const Party = require('./party');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -60,7 +61,11 @@ class World {
     this.maps = maps;
     this.rng = rng;
     this.now = now;
-    this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat }
+    this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat, partyId }
+    this.parties = new Map(); // party id -> { id, leader: userId, members: [userId] } (memory only)
+    this.invites = new Map(); // 'toUserId:fromUserId' -> { from, to, until }
+    this.nextPartyId = 1;
+    this.groupBattles = new Set(); // group fights still running (for the turn timer)
   }
 
   // ---- connection lifecycle ----
@@ -79,7 +84,15 @@ class World {
   disconnect(userId, send) {
     const p = this.online.get(userId);
     if (!p || p.send !== send) return;
-    if (p.battle) p.battle = null; // walking away from a fight just ends it
+    // walking away from a fight just ends it; in a group fight the others fight on
+    if (p.battle && p.battle.group && !p.battle.over && p.ch && !Combat.doneFor(p.ch, p.battle)) {
+      const b = p.battle;
+      Combat.dropPlayer(p.ch, b, this.rng);
+      p.battle = null;
+      this.syncBattle(b);
+    }
+    p.battle = null;
+    if (p.partyId) this.leaveParty(p, 'signed out');
     this.save(p);
     this.online.delete(userId);
     if (p.ch) { this.broadcastOnline(); this.mapBroadcast(p, { t: 'map.left', name: p.ch.name }); }
@@ -98,6 +111,7 @@ class World {
       me: p.ch ? C.selfView(p.ch) : null,
       clan: p.clanId ? this.clanInfo(p.clanId) : null,
       battle: p.ch ? Combat.view(p.ch, p.battle) : null,
+      party: p.ch ? this.partyView(p) : null,
       content: p.ch ? null : this.creationContent(),
     });
   }
@@ -243,7 +257,7 @@ class World {
       const fn = HANDLERS[msg.t];
       if (!fn) throw new C.GameError('Unknown command.');
       if (!p.ch && !['char.create', 'content', 'hello'].includes(msg.t)) throw new C.GameError('Create a character first.');
-      if (p.battle && !p.battle.over && BLOCKED_IN_BATTLE.has(msg.t)) throw new C.GameError("You're in a fight!");
+      if (this.fighting(p) && BLOCKED_IN_BATTLE.has(msg.t)) throw new C.GameError("You're in a fight!");
       const reply = fn.call(this, p, msg);
       // plain footsteps aren't worth a database write; position is saved with the next real change or on sign-out
       if (!(msg.t === 'map.step' && reply === false)) this.save(p);
@@ -331,8 +345,12 @@ const HANDLERS = {
     const ev = map.rollStep(x, y, this.rng);
     if (ev && ev.kind === 'npc') { this.rareVisit(p, ev.npc); return; }
     if (ev && ev.kind === 'monster' && p.ch.hp > 0) {
-      const b = Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
-      if (b) { p.battle = b; return; }
+      // party members on this map who are free jump in with you
+      const crew = this.fightCrew(p);
+      const b = crew.length > 1
+        ? Combat.startGroupEncounter(crew.map(o => o.ch), ev.monster, ev.level, ev.zone, this.rng)
+        : Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
+      if (b) { this.joinBattle(crew, b); if (b.group) this.syncBattle(b, p); return; }
     }
     return false;
   },
@@ -419,7 +437,7 @@ const HANDLERS = {
   'inv.use'(p, { item }) {
     const it = ITEMS[item];
     if (!it || it.type !== 'consumable' || it.tame) throw new C.GameError("You can't use that right now.");
-    if (p.battle && !p.battle.over) throw new C.GameError('Use items from the fight screen.');
+    if (this.fighting(p)) throw new C.GameError('Use items from the fight screen.');
     const s = C.stats(p.ch);
     C.removeItem(p.ch, item, 1);
     if (it.heal) p.ch.hp = Math.min(s.hp, p.ch.hp + it.heal);
@@ -481,24 +499,31 @@ const HANDLERS = {
   },
 
   // ---- combat ----
+  // Hunting a zone. In a party, members on the same map who are free (and meet the
+  // zone's level) join the same fight.
   'fight.start'(p, { zone }) {
-    p.battle = Combat.startBattle(p.ch, zone, this.rng);
-    p.ch.zone = zone;
+    const crew = this.fightCrew(p, zone);
+    const b = crew.length > 1 ? Combat.startGroupBattle(crew.map(o => o.ch), zone, this.rng) : Combat.startBattle(p.ch, zone, this.rng);
+    for (const o of crew) o.ch.zone = zone;
+    this.joinBattle(crew, b);
+    if (b.group) this.syncBattle(b, p);
   },
   'fight.act'(p, { action }) {
-    if (!p.battle || p.battle.over) throw new C.GameError("You're not in a fight.");
-    Combat.act(p.ch, p.battle, action, this.rng);
-    if (p.battle.over && p.battle.result === 'defeat' && p.ch.pos) {
+    if (!p.battle || Combat.doneFor(p.ch, p.battle)) throw new C.GameError("You're not in a fight.");
+    const b = p.battle;
+    Combat.act(p.ch, b, action, this.rng);
+    if (b.group) { this.syncBattle(b, p); return; }
+    if (b.over && b.result === 'defeat' && p.ch.pos) {
       this.toSpawn(p, p.ch.pos.map);
       p.send({ t: 'map.pos', x: p.ch.pos.x, y: p.ch.pos.y });
       this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
     }
-    if (p.battle.over && p.battle.result === 'victory') {
-      for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
+    if (b.over && b.result === 'victory') {
+      for (const f of b.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
     }
   },
   'fight.leave'(p) {
-    if (p.battle && !p.battle.over) throw new C.GameError('Finish the fight or flee first.');
+    if (this.fighting(p)) throw new C.GameError('Finish the fight or flee first.');
     p.battle = null;
   },
 
@@ -706,5 +731,9 @@ World.prototype.clanSystem = function (clanId, text) {
 World.prototype.notify = function (name, message) {
   for (const p of this.online.values()) if (p.ch && p.ch.name.toLowerCase() === name.toLowerCase()) p.send({ t: 'toast', message });
 };
+
+// Parties and group battles (party.js)
+Object.assign(World.prototype, Party.methods);
+Object.assign(HANDLERS, Party.handlers);
 
 module.exports = { World };

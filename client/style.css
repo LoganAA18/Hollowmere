@@ -141,6 +141,12 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .foe-mini .row { display: flex; justify-content: space-between; align-items: baseline; }
 .foe-mini.targeted { outline: 2px solid var(--gold, #d4a94f); }
 .foe-mini.down { opacity: 0.45; cursor: default; }
+/* group fights: one small card per player */
+.party-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; margin-top: 8px; }
+.ally-mini { padding: 8px 10px; margin: 0; display: grid; gap: 4px; }
+.ally-mini .row { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.ally-mini.targeted { outline: 2px solid var(--gold, #d4a94f); }
+.ally-mini.down { opacity: 0.45; }
 .fxrow { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .pill.fx.bad { background: #5a2a2a; color: #f2c4c4; }
 .pill.fx.good { background: #24443a; color: #bfeee0; }
