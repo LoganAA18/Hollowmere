@@ -113,6 +113,8 @@
       case 'map.travel': startTravel(m); break;
       case 'gather': S.gather = { game: m.game, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
       case 'gather.done': onGatherDone(m); break;
+      case 'brew': S.gather = { game: { ...m.game, brew: true }, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
+      case 'brew.done': if (S.gather) S.gather.result = m; for (const line of m.log || []) toast(line); render(); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
     }
@@ -445,7 +447,7 @@
     if (!g || g.sent || S.sheet !== 'gather') return;
     const f = gatherFill(g), el = document.getElementById('tapbar-fill');
     if (el) el.style.width = `${f * 100}%`;
-    if (f >= 1) { g.sent = true; send({ t: 'gather.finish', tap: g.tap }); return; }
+    if (f >= 1) { g.sent = true; send({ t: g.game.brew ? 'brew.finish' : 'gather.finish', tap: g.tap }); return; }
     requestAnimationFrame(runGather);
   }
   function onGatherDone(m) {
@@ -458,6 +460,7 @@
   function gatherSheet(close) {
     const g = S.gather;
     if (!g) return h('p', null, '…');
+    if (g.game.brew) return brewSheet(g, close);
     const zone = S.content.zones.find(z => z.id === g.game.zone), K = GATHER_KIND[g.game.kind];
     const r = g.result;
     if (!r) return h('div', null, h('h3', null, `${K.doing} in ${zone.name}`), (GATHER_GAMES[g.game.style] || GATHER_GAMES.tapbar).view(g));
@@ -472,6 +475,42 @@
       h('div', { class: 'btnrow', style: 'margin-top:12px' },
         h('button', { class: 'btn', onclick: () => { S.gather = null; close(); } }, 'Done'),
         h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again`)));
+  }
+
+  // ---------- brewing ----------
+  const recipeById = id => S.content.jobs.recipes.find(r => r.id === id);
+  const haveAll = r => Object.entries(r.needs).every(([id, n]) => (S.me.inventory[id] || 0) >= n);
+  const atCauldron = () => !!(S.me.pos && S.content.jobs.stations.includes(S.me.pos.map));
+  function cauldronSheet() {
+    const m = S.me, list = S.content.jobs.recipes;
+    return h('div', null,
+      h('h3', null, 'Cauldron'),
+      atCauldron() ? h('p', { class: 'muted small' }, 'Pick a recipe. Tap the bright mark while it brews for one extra.') : h('p', { class: 'muted small' }, 'You need to be in a town to use a cauldron.'),
+      h('div', { class: 'list' }, list.map(r => {
+        const locked = m.job.level < r.level, ok = !locked && haveAll(r);
+        return h('div', { class: 'item' },
+          h('div', { class: 'meta' }, h('b', null, `${item(r.makes).name} ×${r.yield}`),
+            h('span', { class: 'muted small', style: 'display:block' }, locked ? `Needs Brewing level ${r.level}` : Object.entries(r.needs).map(([id, n]) => `${item(id).name} ${m.inventory[id] || 0}/${n}`).join(' · ')),
+            h('span', { class: 'muted small', style: 'display:block' }, item(r.makes).desc)),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (ok ? ' primary' : ''), disabled: !ok || !atCauldron(), onclick: () => send({ t: 'brew.start', recipe: r.id }) }, 'Brew')));
+      })));
+  }
+  function brewSheet(g, close) {
+    const r = recipeById(g.game.recipe), res = g.result;
+    if (!res) return h('div', null, h('h3', null, `Brewing ${item(r.makes).name}`), (GATHER_GAMES[g.game.style] || GATHER_GAMES.tapbar).view(g));
+    return h('div', null,
+      h('h3', null, `Brewing ${item(r.makes).name}`),
+      h('p', null, res.hit ? h('b', { class: 'gold' }, 'Right on the mark! ') : null, res.kept ? `You made ${res.qty} × ${item(res.item).name}.` : 'Your bag is full, so the brew was lost.'),
+      h('p', { class: 'muted small' }, `+${res.xp} Brewing XP`),
+      bar('xp', S.me.job.xp, S.me.job.xpNext, `Brewing level ${S.me.job.level}`),
+      h('div', { class: 'btnrow', style: 'margin-top:12px' },
+        h('button', { class: 'btn', onclick: () => { S.gather = null; S.sheet = 'cauldron'; render(); } }, 'Back to recipes'),
+        h('button', { class: 'btn primary', disabled: !haveAll(r), onclick: () => send({ t: 'brew.start', recipe: r.id }) }, 'Brew again')));
+  }
+  function elixirLine() {
+    const e = S.me.elixir;
+    if (!e) return null;
+    return h('p', { class: 'small', style: 'margin-top:8px' }, h('b', { class: 'gold' }, item(e.id).name), e.fights > 0 ? ` · ${e.fights} fights left` : ' · wears off at your next fight');
   }
 
   function battleView() {
@@ -554,6 +593,7 @@
       bar('xp', m.xp, m.xpNext, 'XP to next level'),
       growthCards(),
       jobSection(),
+      S.me.job ? null : elixirLine(),
       h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
       statAllocator(),
       h('div', { class: 'section-title' }, 'Skills'),
@@ -636,7 +676,9 @@
           h('p', { class: 'muted small' }, `${j.name} level ${j.level} of ${J.max}${j.raceBonus ? ` · +${J.raceBonusPct}% job XP from your race` : ''}`),
           j.xpNext ? bar('xp', j.xp, j.xpNext, `${j.name} XP to next level`) : h('p', { class: 'small gold' }, 'Mastered.'),
           next ? h('p', { class: 'muted small' }, `Next title: ${next[1]} at level ${next[0]}.`) : null,
-          h('p', { class: 'muted small' }, J.list.find(x => x.id === j.id).makes)));
+          h('p', { class: 'muted small' }, J.list.find(x => x.id === j.id).makes),
+          j.id === 'brewing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'cauldron'; render(); } }, 'Open the cauldron') : null),
+        elixirLine());
     }
     if (m.level < J.level) return h('div', null,
       h('div', { class: 'section-title' }, 'Job'),
@@ -694,12 +736,12 @@
       h('h2', null, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
         const it = item(id);
-        const canUse = it.type === 'consumable' && !it.tame;
+        const canUse = it.type === 'consumable' && !it.tame && !it.treat;
         const canEquip = EQUIP_SLOTS.includes(it.type);
         return h('div', { class: 'item' },
           h('div', { class: 'meta' }, itemName(id, n > 1 ? ` ×${n}` : ''), h('span', { class: 'muted small' }, it.desc)),
           h('div', { class: 'actions' },
-            canUse ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.use', item: id }) }, 'Use') : null,
+            canUse ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.use', item: id }) }, it.elixir ? 'Drink' : 'Use') : null,
             canEquip ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.equip', item: id }) }, 'Equip') : null,
             h('button', { class: 'btn sm', onclick: () => { S.sheet = { listItem: id }; render(); } }, 'Sell')));
       })) : h('p', { class: 'muted' }, 'Empty.'));
@@ -870,6 +912,7 @@
     else if (S.sheet === 'breed') body = breedSheet(close);
     else if (S.sheet.job) body = jobSheet(S.sheet.job, close);
     else if (S.sheet === 'gather') body = gatherSheet(close);
+    else if (S.sheet === 'cauldron') body = cauldronSheet();
     else if (S.sheet.trade) body = tradeSheet(S.sheet.trade, close);
     else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
@@ -900,7 +943,7 @@
   }
 
   function battleItemsSheet(close) {
-    const list = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable');
+    const list = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat && !item(id).elixir);
     return h('div', null, h('h2', null, 'Use an item'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
       h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc)),
       h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => { act({ type: 'item', item: id, target: S.target }); close(); } }, 'Use'))))));
@@ -932,6 +975,7 @@
       h('p', { class: 'small' }, `HP ${p.hp}/${p.maxHp}` + (p.xpNext ? ` · XP ${p.xp}/${p.xpNext}` : ` · Max level (${p.maxLevel})`)),
       h('p', { class: 'small' }, `Bond ${p.bond || 1}/10` + (p.bondNext ? ` · ${p.bondPts || 0}/${p.bondNext} to next` : ' · as strong as it gets')),
       p.bondNext ? h('button', { class: 'btn sm', disabled: !(S.me.inventory.beasttreat > 0), onclick: () => send({ t: 'pet.feed', uid }) }, `Feed a Beast Treat (${S.me.inventory.beasttreat || 0})`) : null,
+      S.me.inventory.feast > 0 ? h('button', { class: 'btn sm', style: 'margin-left:6px', onclick: () => send({ t: 'pet.feed', uid, item: 'feast' }) }, `Feed a Companion Feast (${S.me.inventory.feast})`) : null,
       h('p', { class: 'muted small' }, 'Bond 3: second move · Bond 5: +5% stats · Bond 7: third move · Bond 10: Together combo in fights'),
       h('div', { class: 'stats' }, ['str', 'agi', 'int', 'vit', 'spi', 'luk'].map(k => h('div', { class: 'stat' }, h('b', null, String(ps[k] ?? '-')), h('span', null, k.toUpperCase())))),
       h('p', { class: 'muted small' }, `Attack ${ps.atk} · Spell ${ps.matk} · Defense ${ps.def} · Speed ${ps.spd}`),

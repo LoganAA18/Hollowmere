@@ -8,6 +8,7 @@ const Combat = require('./combat');
 const Gear = require('./gear');
 const Jobs = require('./jobs');
 const Gather = require('./gather');
+const Brew = require('./brew');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -127,7 +128,7 @@ class World {
       effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
-      jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone } },
+      jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone }, recipes: Brew.recipeList(), stations: Brew.BREW.stations },
     };
   }
 
@@ -279,7 +280,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept']);
 
 function int(v, min, max, label) {
@@ -429,10 +430,12 @@ const HANDLERS = {
     const it = ITEMS[item];
     if (!it || it.type !== 'consumable' || it.tame) throw new C.GameError("You can't use that right now.");
     if (p.battle && !p.battle.over) throw new C.GameError('Use items from the fight screen.');
+    if (it.treat) throw new C.GameError('Feed it to a companion from the Hero page.');
     const s = C.stats(p.ch);
     C.removeItem(p.ch, item, 1);
     if (it.heal) p.ch.hp = Math.min(s.hp, p.ch.hp + it.heal);
     if (it.mana) p.ch.mp = Math.min(s.mp, p.ch.mp + it.mana);
+    if (it.elixir) p.send({ t: 'toast', message: Brew.drinkElixir(p.ch, item, it) });
   },
   'inv.equip'(p, { item }) { C.equip(p.ch, item); },
   'inv.unequip'(p, { slot }) { C.unequip(p.ch, slot); },
@@ -478,8 +481,8 @@ const HANDLERS = {
     if (pet.quality === 'mythic' || pet.quality === 'legendary') this.systemChat(`${p.ch.name} hatched a ${q} ${pet.nickname}!`);
   },
   'stable.buy'(p) { const cost = C.buyStableSlot(p.ch); p.send({ t: 'toast', message: `The stablehand builds another stall for ${cost} gold.` }); },
-  'pet.feed'(p, { uid }) {
-    const log = C.feedPet(p.ch, uid);
+  'pet.feed'(p, { uid, item }) {
+    const log = C.feedPet(p.ch, uid, item || 'beasttreat');
     p.send({ t: 'toast', message: log.join(' ') });
   },
   'pet.stance'(p, { uid, stance }) {
@@ -532,6 +535,29 @@ const HANDLERS = {
     }
     if (res.finds.length) this.systemChat(`${p.ch.name} found ${res.finds.join(' and ')} while ${g.kind === 'mining' ? 'mining' : 'fishing'} in ${ZONES[g.zone].name}!`);
     p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, hit, got, lost, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log, finds: res.finds, ambush });
+  },
+
+  // ---- brewing ----
+  'brew.start'(p, { recipe }) {
+    try { p.brewing = Brew.start(p.ch, recipe, this.now(), this.rng); }
+    catch (e) { if (e instanceof Brew.BrewError) throw new C.GameError(e.message); throw e; }
+    const g = p.brewing;
+    p.send({ t: 'brew', game: { recipe: g.recipe, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'brew.finish'(p, { tap }) {
+    const g = p.brewing;
+    if (!g) throw new C.GameError('Start brewing first.');
+    const now = this.now();
+    if (now - g.startedAt < g.durationMs - Brew.BREW.earlyMs) throw new C.GameError('Not done yet.');
+    p.brewing = null;
+    const hit = Gather.hitMark(g, tap, now);
+    let res;
+    try { res = Brew.finish(p.ch, g, hit, C.removeItem); }
+    catch (e) { if (e instanceof Brew.BrewError) throw new C.GameError(e.message); throw e; }
+    const got = C.addItem(p.ch, res.item, res.qty);
+    const log = C.gainJobXp(p.ch, res.xp);
+    p.send({ t: 'brew.done', recipe: g.recipe, hit, item: res.item, qty: res.qty, kept: got, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
   },
 
   'fight.leave'(p) {

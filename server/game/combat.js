@@ -58,6 +58,7 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
     foes = list.map((m, i) => foeUnit({ ...m, zone: zoneId }, 'f' + i));
   }
   if (ch.hp <= 0) throw new C.GameError('You are too hurt to fight. Rest in town first.');
+  if (!units) require('./brew').tickElixir(ch); // an elixir lasts a number of fights
   nameFoes(foes);
   const allies = [{ key: 'p:' + ch.name, kind: 'player', name: ch.name, effects: [], resolve: 0, combo: 0, charge: 0 }];
   const pet = activePet(ch);
@@ -606,6 +607,7 @@ function act(ch, b, action, rng = Math.random) {
       const it = ITEMS[action.item];
       if (!it || it.type !== 'consumable') throw new C.GameError("You can't use that here.");
       if (it.treat) throw new C.GameError('Feed treats to your companion outside a fight.');
+      if (it.elixir) throw new C.GameError('Drink elixirs before a fight, from your bag.');
       C.removeItem(ch, action.item, 1);
       const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`You drink a ${it.name} and recover ${ch.hp - before} HP.`); }

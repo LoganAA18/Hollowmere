@@ -114,11 +114,13 @@ function stats(ch) {
     out.def = out.armor + 0.5 * e.vit + gear.def;
     out.mdef = out.ward + 0.6 * e.spi + gear.mdef;
   }
+  const ex = require('./brew').elixirMods(ch, ITEMS); // a brewed elixir (brew.js)
+  if (ex) for (const k of ['atk', 'matk', 'def', 'mdef', 'spd']) if (ex[k]) out[k] *= 1 + ex[k];
   for (const k of ['hp', 'mp', 'atk', 'matk', 'def', 'mdef', 'spd']) out[k] = Math.max(1, Math.floor(out[k]));
   // chances are 0..1
   out.dodge = Math.min(R.maxDodge, Math.min(R.statDodgeMax, R.dodgePerAgi * e.agi + R.dodgePerLuk * e.luk) + gear.dodge + (passive.dodge || 0));
   out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk + gear.crit + (passive.crit || 0));
-  out.dropMult = 1 + 0.004 * e.luk;
+  out.dropMult = 1 + 0.004 * e.luk + (ex && ex.dropMult ? ex.dropMult : 0);
   out.tameBonus = 0.001 * e.luk + (passive.tame || 0);
   return out;
 }
@@ -311,13 +313,20 @@ function bondUnlockText(pet) {
   if (pet.bond === b.comboAt) return ' You can now fight Together in battle.';
   return '';
 }
-function feedPet(ch, uid) {
+function feedPet(ch, uid, item = 'beasttreat') {
   const pet = [...ch.pets, ...(ch.stable || [])].find(x => x.uid === uid);
   if (!pet) throw new GameError('No such companion.');
-  if ((pet.bond || 1) >= BD().max) throw new GameError(`${pet.nickname}'s bond is already as strong as it gets.`);
-  if (!(ch.inventory.beasttreat > 0)) throw new GameError('You have no Beast Treats.');
-  removeItem(ch, 'beasttreat', 1);
-  return [`${pet.nickname} gobbles the treat happily.`, ...addBond(ch, pet, BD().treat)];
+  const it = ITEMS[item];
+  if (!it || !it.treat) throw new GameError("Companions won't eat that.");
+  const full = (pet.bond || 1) >= BD().max;
+  if (full && !it.petXp) throw new GameError(`${pet.nickname}'s bond is already as strong as it gets.`);
+  if (!(ch.inventory[item] > 0)) throw new GameError(`You have no ${it.name}.`);
+  removeItem(ch, item, 1);
+  // a Beast Treat gives the standard bond step; brewed feasts give their own amount and XP
+  const log = [`${pet.nickname} gobbles the ${item === 'beasttreat' ? 'treat' : it.name} happily.`];
+  if (!full) log.push(...addBond(ch, pet, item === 'beasttreat' ? BD().treat : it.treat));
+  if (it.petXp) log.push(...petGainXp(ch, pet, it.petXp));
+  return log;
 }
 const moveList = pet => (D.MONSTERS[pet.id] && D.MONSTERS[pet.id].moves) || [];
 

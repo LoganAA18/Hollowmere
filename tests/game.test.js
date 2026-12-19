@@ -1273,3 +1273,85 @@ test('gathering: every zone can be mined, fish only where there is water, items 
   for (let t = 0; t < 10; t++) for (const id of [Gather.oreId(t), Gather.gemId(t), Gather.fishId(t)]) assert.ok(D.ITEMS[id], id);
   assert.ok(D.SHOP.includes('pickaxe') && D.SHOP.includes('rod'));
 });
+
+// ---------- jobs, step J3: brewing ----------
+const Brew = require('../server/game/brew');
+
+test('brewing: only Brewers brew, in a town, with the right level and ingredients', () => {
+  const s = gatherSetup('smithing');
+  s.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.match(s.last('error').message, /Only Brewers/);
+  const b = gatherSetup('brewing');
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.match(b.last('error').message, /missing ingredients/);
+  b.p.ch.inventory.fish_t0 = 5; b.p.ch.inventory.reed = 5;
+  b.send({ t: 'brew.start', recipe: 'brinetonic' });
+  assert.match(b.last('error').message, /Brewing level 10/);
+  const pos = b.p.ch.pos; b.p.ch.pos = { map: 'somewhere_wild', x: 0, y: 0 };
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.match(b.last('error').message, /cauldron/);
+  b.p.ch.pos = pos;
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  assert.equal(b.last('brew').game.recipe, 'tonic');
+});
+
+test('brewing: a brew uses ingredients, makes potions, gives XP; the mark adds one', () => {
+  const b = gatherSetup('brewing', 'fae'); // Fae: +10% Brewing XP
+  b.p.ch.inventory = { fish_t0: 2, reed: 2 };
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  b.clock.t += 2500;
+  b.send({ t: 'brew.finish', tap: null });
+  assert.equal(b.p.ch.inventory.tonic, 2);
+  assert.equal(b.p.ch.inventory.fish_t0, 1);
+  assert.equal(b.p.ch.job.xp, Math.round(Brew.BREW.xp(1) * 1.1));
+  b.send({ t: 'brew.start', recipe: 'tonic' });
+  const g = b.last('brew').game;
+  b.clock.t += 2500;
+  b.send({ t: 'brew.finish', tap: (g.mark[0] + g.mark[1]) / 2 });
+  assert.equal(b.last('brew.done').hit, true);
+  assert.equal(b.p.ch.inventory.tonic, 5);
+  assert.equal(b.p.ch.inventory.fish_t0, undefined);
+});
+
+test('brewing: every recipe uses real items and makes a real item', () => {
+  const D = require('../server/game/data');
+  for (const [id, r] of Object.entries(Brew.RECIPES)) {
+    assert.ok(D.ITEMS[r.makes], `${id} makes ${r.makes}`);
+    for (const need of Object.keys(r.needs)) assert.ok(D.ITEMS[need], `${id} needs ${need}`);
+  }
+});
+
+test('brewing: an elixir boosts stats for 10 fights, one at a time, and not in a fight', () => {
+  const b = gatherSetup('brewing', 'human', { rng: () => 0.99 });
+  const ch = b.p.ch;
+  const before = C.stats(ch).atk;
+  ch.inventory.elixir_might = 2; ch.inventory.elixir_guard = 1;
+  b.send({ t: 'inv.use', item: 'elixir_might' });
+  assert.deepEqual(ch.elixir, { id: 'elixir_might', fights: 10 });
+  assert.ok(C.stats(ch).atk > before);
+  for (let i = 0; i < 10; i++) { Combat.startBattle(ch, 'mossbarrow', () => 0.99); }
+  assert.equal(ch.elixir.fights, 0);
+  assert.ok(C.stats(ch).atk > before, 'still on during the 10th fight');
+  Combat.startBattle(ch, 'mossbarrow', () => 0.99);
+  assert.equal(ch.elixir, null);
+  assert.equal(C.stats(ch).atk, before);
+  b.send({ t: 'inv.use', item: 'elixir_might' });
+  b.send({ t: 'inv.use', item: 'elixir_guard' });
+  assert.equal(ch.elixir.id, 'elixir_guard');
+  const bt = Combat.startBattle(ch, 'mossbarrow', () => 0.99);
+  ch.inventory.elixir_might = 1;
+  assert.throws(() => Combat.act(ch, bt, { type: 'item', item: 'elixir_might' }, () => 0.5), /before a fight/);
+});
+
+test('brewing: a Companion Feast gives bond and companion XP', () => {
+  const ch = C.createCharacter('Feeder', 'human'); levelTo(ch, 10); // companions can't outlevel you
+  const pet = C.makePet(ch, 'sludgepup', 1, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  ch.inventory.feast = 1;
+  const xpBefore = pet.xp || 0, levelBefore = pet.level;
+  C.feedPet(ch, 'p1', 'feast');
+  assert.ok((pet.bondPts || 0) > 0 || (pet.bond || 1) > 1);
+  assert.ok(pet.level > levelBefore || pet.xp > xpBefore);
+  assert.equal(ch.inventory.feast, undefined);
+  assert.throws(() => C.feedPet(ch, 'p1', 'tonic'), /won't eat/);
+});

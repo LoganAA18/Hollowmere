@@ -147,6 +147,7 @@ const SK = require('./skills-data');
 const B = require('./bestiary');
 const G = require('./gear');
 const GA = require('./gather');
+const BR = require('./brew');
 
 // ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
@@ -297,6 +298,8 @@ const ITEMS = {
   ...G.oneOfOneItems(),
   // gathering: tools, ores, gems and fish (gather.js)
   ...GA.ITEMS,
+  // brewing: potions, elixirs, companion feasts (brew.js)
+  ...BR.ITEMS,
 };
 
 // Monsters. tameRate is the base chance at 0% HP; it scales down as HP rises.
