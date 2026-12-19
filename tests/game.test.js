@@ -1493,8 +1493,8 @@ test('jobs: job XP levels up, titles at 25/50/75/100, capped at 100', () => {
 test('jobs: race bonus gives +10% job XP only in that race\'s job', () => {
   const dwarf = C.createCharacter('Durgin', 'dwarf'); levelTo(dwarf, 5); C.chooseJob(dwarf, 'smithing');
   const dwarf2 = C.createCharacter('Durgan', 'dwarf'); levelTo(dwarf2, 5); C.chooseJob(dwarf2, 'fishing');
-  C.gainJobXp(dwarf, 40); C.gainJobXp(dwarf2, 40);
-  assert.equal(dwarf.job.xp, 44);
+  C.gainJobXp(dwarf, 300); C.gainJobXp(dwarf2, 40);
+  assert.equal(dwarf.job.xp, Math.round(300 * 1.1 * Jobs.JOBS.smithing.xpMult), 'race bonus, then the Smithing pace');
   assert.equal(dwarf2.job.xp, 40);
   assert.equal(C.selfView(dwarf).job.raceBonus, true);
   for (const race of Object.keys(require('../server/game/data').RACES)) assert.ok(Jobs.JOBS[Jobs.RACE_JOB_BONUS[race]], `${race} has a job bonus`);
@@ -1669,7 +1669,7 @@ test('brewing: a brew uses ingredients, makes potions, gives XP; the mark adds o
   b.send({ t: 'brew.finish', tap: null });
   assert.equal(b.p.ch.inventory.tonic, 2);
   assert.equal(b.p.ch.inventory.fish_t0, 1);
-  assert.equal(b.p.ch.job.xp, Math.round(Brew.BREW.xp(1) * 1.1));
+  assert.equal(b.p.ch.job.xp, Math.round(Brew.BREW.xp(1) * 1.1 * Jobs.JOBS.brewing.xpMult));
   b.send({ t: 'brew.start', recipe: 'tonic' });
   const g = b.last('brew').game;
   b.clock.t += 2500;
@@ -2313,4 +2313,15 @@ test('shops: each shop has its own stock, and you buy only where you stand', () 
   assert.equal(ch.inventory.g1_blade_common, 1);
   a.do({ t: 'shop.buy', item: 'tonic', qty: 1, shop: 'weapons' });
   assert.match(a.last('error').message, /doesn't sell that/);
+});
+
+test('crafting pace: Smithing and Brewing take about 300 busy hours to level 100', () => {
+  const G = require('../server/game/gear'), SM = require('../server/game/smith'), BR = require('../server/game/brew');
+  const tierAt = L => { let t = 0; G.TIER_LEVEL.forEach((lv, i) => { if (L >= lv) t = i; }); return t; };
+  const recLv = L => Math.max(...Object.values(BR.RECIPES).filter(r => r.level <= L && !r.hidden).map(r => r.level));
+  const hours = (xp, mult) => { let t = 0; for (let L = 1; L < 100; L++) t += Jobs.jobXpForLevel(L) / (xp(L) * mult * 400); return t; };
+  const smith = hours(L => SM.SMITH.xp(tierAt(L)), Jobs.JOBS.smithing.xpMult);
+  const brew = hours(L => BR.BREW.xp(recLv(L)), Jobs.JOBS.brewing.xpMult);
+  assert.ok(smith > 250 && smith < 350, `Smithing ${smith}`);
+  assert.ok(brew > 250 && brew < 350, `Brewing ${brew}`);
 });

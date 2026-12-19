@@ -18,10 +18,13 @@ const JOBS = {
   fishing:  { name: 'Fishing',  noun: 'Fisher',  type: 'gathering', exclusive: false,
     blurb: 'Fish the fen pools, the coast, the docks, the oasis and the frozen lakes.',
     makes: 'Fish for brewing and companion feed, shells, sunken trinkets.' },
-  smithing: { name: 'Smithing', noun: 'Smith',   type: 'crafting', exclusive: false,
+  // xpMult (Logan 12-19: crafting should be a marathon too): crafting XP per action is scaled
+  // so a Smith or Brewer who keeps crafting reaches level 100 in about 300 hours (it was about
+  // 37 and 27 hours). Getting materials makes it longer in practice.
+  smithing: { name: 'Smithing', noun: 'Smith',   type: 'crafting', exclusive: false, xpMult: 0.12,
     blurb: 'Forge every kind of gear, set gems, and one day try a Masterwork.',
     makes: 'Weapons, armor and charms of every kind, tools, gem upgrades.' },
-  brewing:  { name: 'Brewing',  noun: 'Brewer',  type: 'crafting', exclusive: false,
+  brewing:  { name: 'Brewing',  noun: 'Brewer',  type: 'crafting', exclusive: false, xpMult: 0.09,
     blurb: 'Brew at the cauldron: potions, elixirs and treats for companions.',
     makes: 'Tonics, draughts, buff elixirs, lures, beast treats, companion feasts.' },
   breeder:  { name: 'Breeder',  noun: 'Breeder', type: 'companion', exclusive: true,
@@ -49,6 +52,8 @@ const rankFor = level => JOB_TITLES.filter(([lv]) => level >= lv).pop()[1];
 const jobTitle = job => (job && JOBS[job.id] ? `${rankFor(job.level)} ${JOBS[job.id].noun}` : null);
 const hasJob = (ch, id) => !!(ch.job && ch.job.id === id);
 const xpBonus = ch => (ch.job && RACE_JOB_BONUS[ch.race] === ch.job.id ? RACE_BONUS : 0);
+// Everything a job XP gain is multiplied by: the race bonus and the job's own pace.
+const xpFactor = ch => (1 + xpBonus(ch)) * ((ch.job && JOBS[ch.job.id] && JOBS[ch.job.id].xpMult) || 1);
 
 class JobError extends Error {}
 
@@ -89,7 +94,7 @@ function gainJobXp(ch, base, settle = false) {
   if (!ch.job || !(base > 0 || settle)) return log;
   const job = ch.job;
   if (job.level >= MAX_JOB_LEVEL) return log;
-  const amount = Math.round((base || 0) * (1 + xpBonus(ch)));
+  const amount = Math.round((base || 0) * xpFactor(ch));
   job.xp += amount;
   while (job.level < MAX_JOB_LEVEL && job.xp >= jobXpForLevel(job.level)) {
     if (job.level >= trainCap(job)) { job.xp = jobXpForLevel(job.level); break; } // full bar: train to go on
@@ -137,4 +142,4 @@ function content() {
 }
 
 module.exports = { train, trainCap, trainFee, needsTraining, TRAIN_EVERY, JOBS, JOB_LEVEL, MAX_JOB_LEVEL, JOB_TITLES, RACE_JOB_BONUS, RACE_BONUS, JobError,
-  jobXpForLevel, jobTitle, hasJob, xpBonus, chooseJob, gainJobXp, fixJob, jobView, content };
+  jobXpForLevel, jobTitle, hasJob, xpBonus, xpFactor, chooseJob, gainJobXp, fixJob, jobView, content };
