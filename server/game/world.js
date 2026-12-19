@@ -19,6 +19,7 @@ const Energy = require('./energy');
 // job actions that charge a station or trainer fee (the clan Workshop takes 10% off)
 const FEE_ACTIONS = new Set(['forge.start', 'forge.finish', 'brew.start', 'brew.finish', 'job.train']);
 const Party = require('./party');
+const { Staff } = require('./admin');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -76,7 +77,7 @@ function withEnergy(world, p, action, fn) {
 }
 
 class World {
-  constructor(store, { rng = Math.random, now = Date.now, maps = new Maps() } = {}) {
+  constructor(store, { rng = Math.random, now = Date.now, maps = new Maps(), staff: staffOpts } = {}) {
     this.store = store;
     this.maxChars = MAX_CHARS;
     // One of One items: only one copy ever, recorded in the database
@@ -94,6 +95,7 @@ class World {
     this.invites = new Map(); // 'toUserId:fromUserId' -> { from, to, until }
     this.nextPartyId = 1;
     this.groupBattles = new Set(); // group fights still running (for the turn timer)
+    this.staff = new Staff(this, staffOpts); // roles, moderation and the dev kit (admin.js)
   }
 
   // ---- connection lifecycle ----
@@ -110,6 +112,7 @@ class World {
       if (o.userId !== userId) this.disconnect(o.userId, o.send); // another character on this account
     }
     const p = { userId, accountId, send, ch: null, clanId: null, battle: null, lastChat: 0, pub: null, stepTokens: STEP_BURST, stepAt: 0 };
+    p.role = this.staff.roleOf(accountId);
     if (row) { p.ch = C.load(row.data); p.clanId = row.clan_id; this.ensurePos(p); }
     this.online.set(userId, p);
     this.sendState(p);
@@ -150,6 +153,7 @@ class World {
       clan: p.clanId ? this.clans.info(p) : null,
       battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       party: p.ch ? this.partyView(p) : null,
+      staff: this.staff.view(p),
       content: p.ch ? null : this.creationContent(),
       defs: p.ch ? defsFor([...Object.keys(p.ch.inventory || {}), ...Object.values(p.ch.equipment || {}).filter(Boolean)]) : {},
     });
@@ -492,6 +496,9 @@ const HANDLERS = {
   'chat.send'(p, { channel, text }) {
     text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX);
     if (!text) return false;
+    // staff commands: "/ban Bram 1d spamming" (admin.js); never posted to chat
+    if (text.startsWith('/') && p.role && p.role !== 'player') { this.staff.run(p, text); return; }
+    this.staff.assertCanChat(p);
     const t = this.now();
     if (t - p.lastChat < CHAT_COOLDOWN_MS) throw new C.GameError('Slow down a little.');
     p.lastChat = t;
@@ -501,11 +508,18 @@ const HANDLERS = {
       if (!p.clanId) throw new C.GameError("You're not in a clan.");
       ch = `clan:${p.clanId}`;
     }
-    this.store.q.insertChat.run(t, ch, p.ch.name, text);
-    const msg = { t: 'chat', channel: ch, message: { ts: t, name: p.ch.name, text } };
+    const badge = this.staff.badge(p);
+    this.store.q.insertChat.run(t, ch, p.ch.name, text, badge);
+    const msg = { t: 'chat', channel: ch, message: { ts: t, name: p.ch.name, text, badge } };
     if (ch === 'global') this.broadcast(msg);
     else this.broadcast(msg, o => o.clanId === p.clanId);
     return false;
+  },
+
+  // ---- staff tools (admin.js): the Staff tab sends the same commands as chat ----
+  'staff.cmd'(p, { text }) {
+    if (!p.role || p.role === 'player') throw new C.GameError('Unknown command.');
+    this.staff.run(p, String(text || '').slice(0, 300));
   },
 
   // ---- pubs ----
@@ -1373,13 +1387,13 @@ World.prototype.chatHistory = function (channel) {
 };
 World.prototype.systemChat = function (text) {
   const t = this.now();
-  this.store.q.insertChat.run(t, 'global', '*', text);
+  this.store.q.insertChat.run(t, 'global', '*', text, null);
   this.broadcast({ t: 'chat', channel: 'global', message: { ts: t, name: '*', text } });
 };
 World.prototype.clanSystem = function (clanId, text) {
   const t = this.now();
   const ch = `clan:${clanId}`;
-  this.store.q.insertChat.run(t, ch, '*', text);
+  this.store.q.insertChat.run(t, ch, '*', text, null);
   this.broadcast({ t: 'chat', channel: ch, message: { ts: t, name: '*', text } }, o => o.clanId === clanId);
   for (const o of this.online.values()) if (o.clanId === clanId) this.sendState(o);
 };

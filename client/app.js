@@ -43,6 +43,7 @@
     spend: {}, // stat points picked on the Hero page but not confirmed yet
     sheet: null, target: null,
     map: { id: null, obj: null, loading: null, pending: null, place: null },
+    staff: null, staffLog: [], staffDraft: '', staffForm: { name: '', reason: '', monster: '', level: '', item: '', qty: '1', map: '' }, // staff tools (admin.js)
   };
   function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
   function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
@@ -89,6 +90,7 @@
         const wasBattle = S.battle, wasMe = S.me;
         if (m.me) S.creating = false;
         S.me = m.me; S.clan = m.clan; S.battle = m.battle; S.party = m.party || null; S.creation = m.content || S.creation;
+        S.staff = m.staff || null; if (!S.staff && S.socialTab === 'staff') S.socialTab = 'chat';
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
         if (!wasMe && S.me) window.scrollTo(0, 0);
@@ -121,6 +123,14 @@
       case 'orders': S.orders = m.orders; render(); break;
       case 'tradePeek': S.peek = m; render(); break;
       case 'clans': S.clans = m.clans; S.clanCharters = m.charters || []; render(); break;
+      case 'staff.out': {
+        const lines = m.lines.length ? m.lines : [{ text: 'Done.' }];
+        S.staffLog.push({ cmd: m.cmd, lines }); if (S.staffLog.length > 60) S.staffLog.shift();
+        if (S.tab === 'social' && S.socialTab === 'staff') render();
+        else { const e = lines.find(l => l.error); toast(e ? e.error : lines[0].text, !!e); }
+        break;
+      }
+      case 'staff.warning': S.sheet = { warning: m }; render(); break;
       case 'map.state': onMapState(m); break;
       case 'map.moved': if (MV && S.map.obj) MV.upsertPlayer(m.player); break;
       case 'map.left': if (MV) MV.removePlayer(m.name); break;
@@ -1003,16 +1013,17 @@
   // ---------- social: chat, players, market, clan ----------
   function socialView() {
     const sub = (id, label, onOpen) => h('button', { 'aria-pressed': S.socialTab === id, onclick: () => { S.socialTab = id; onOpen && onOpen(); render(); } }, label);
-    const body = { chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView }[S.socialTab]();
+    const body = { chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView, staff: staffView }[S.socialTab]();
     return h('div', null,
       h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online ${S.online.length}`), sub('party', S.party ? `Party ${S.party.members.length}` : 'Party'),
-        sub('market', 'Trading post', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' }))),
+        sub('market', 'Trading post', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' })),
+        S.staff ? sub('staff', 'Staff') : null),
       body);
   }
 
   function chatLine(msg) {
     if (msg.name === '*') return h('p', { class: 'sys' }, msg.text);
-    return h('p', null, h('b', null, msg.name), ' ', msg.text);
+    return h('p', null, msg.badge ? h('span', { class: 'badge', title: 'Hollowmere staff' }, msg.badge) : null, h('b', null, msg.name), ' ', msg.text);
   }
   function appendChat(msg, boxId = 'msgs') {
     const box = document.getElementById(boxId); if (!box) return;
@@ -1042,6 +1053,76 @@
       p.name.toLowerCase() === S.me.name.toLowerCase() ? null : h('div', { class: 'actions' },
         canInvite(p.name) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'party.invite', name: p.name }) }, 'Invite') : null,
         h('button', { class: 'btn sm', onclick: () => { S.peek = null; send({ t: 'trade.peek', name: p.name }); S.sheet = { trade: p.name }; render(); } }, 'Trade')))));
+  }
+
+  // ---------- staff tools (moderators, admins, owner) ----------
+  // Every button here sends the same command staff can type in chat, e.g. "/ban Bram 1d spam".
+  function staffView() {
+    const F = S.staffForm, st = S.staff;
+    const cmd = text => { send({ t: 'staff.cmd', text }); };
+    const field = (key, attrs) => h('input', { value: F[key], oninput: e => { F[key] = e.target.value; }, ...attrs });
+    const need = (...keys) => keys.every(k => String(F[k]).trim());
+    const run = (text, ...keys) => () => { if (!need(...keys)) return toast('Fill in the boxes first.', true); cmd(text()); };
+    const btn = (label, fn, extra) => h('button', { class: 'btn sm' + (extra ? ' ' + extra : ''), type: 'button', onclick: fn }, label);
+    const who = () => F.name.trim(), why = () => F.reason.trim();
+    const admin = st.role === 'admin' || st.role === 'owner';
+    const box = h('input', { id: 'staffbox', maxlength: 300, placeholder: 'Type a command, e.g. /help', value: S.staffDraft, oninput: e => { S.staffDraft = e.target.value; } });
+    const out = h('div', { class: 'msgs staff-out', id: 'staffout' }, S.staffLog.length ? S.staffLog.map(e => h('div', null,
+      h('p', { class: 'muted small' }, '/' + e.cmd), e.lines.map(l => h('p', { class: l.error ? 'err' : null }, l.error || l.text)))) : h('p', { class: 'muted' }, 'Results show here. Type /help for every command.'));
+    setTimeout(() => { const o = document.getElementById('staffout'); if (o) o.scrollTop = o.scrollHeight; });
+    const monsters = Object.entries(S.content.monsters || {}).sort((a, b) => a[1].level - b[1].level);
+    const items = Object.entries(S.content.items || {}).filter(([, it]) => !it.unique);
+    return h('div', null,
+      h('p', { class: 'muted small' }, `You are ${st.role === 'mod' ? 'a' : st.role === 'admin' ? 'an' : 'the'} ${st.name}. Everything you do here is written to the staff log.`),
+      h('div', { class: 'card staff-card' },
+        h('h3', null, 'Console'), out,
+        h('form', { class: 'row', style: 'gap:6px;margin-top:6px', onsubmit: e => { e.preventDefault(); const t = S.staffDraft.trim(); if (!t) return; cmd(t.startsWith('/') ? t : '/' + t); S.staffDraft = ''; box.value = ''; } },
+          box, h('button', { class: 'btn primary', type: 'submit' }, 'Run'))),
+      h('div', { class: 'card staff-card' },
+        h('h3', null, 'Moderation'),
+        h('div', { class: 'field' }, h('label', null, 'Player'), field('name', { placeholder: 'Character name', list: 'staff-online' })),
+        h('datalist', { id: 'staff-online' }, S.online.map(o => h('option', { value: o.name }))),
+        h('div', { class: 'field' }, h('label', null, 'Reason (the player sees it)'), field('reason', { placeholder: 'e.g. spamming chat', maxlength: 200 })),
+        h('div', { class: 'btnrow' },
+          btn('Look up', run(() => `/who ${who()}`, 'name')),
+          btn('Warn', run(() => `/warn ${who()} ${why()}`, 'name', 'reason')),
+          btn('Mute 30m', run(() => `/mute ${who()} 30m ${why()}`, 'name')),
+          btn('Unmute', run(() => `/unmute ${who()}`, 'name')),
+          btn('Kick', run(() => `/kick ${who()} ${why()}`, 'name')),
+          btn('Ban 1 day', run(() => `/ban ${who()} 1d ${why()}`, 'name', 'reason'), 'danger'),
+          btn('Ban 7 days', run(() => `/ban ${who()} 7d ${why()}`, 'name', 'reason'), 'danger'),
+          admin ? btn('Ban for good', run(() => `/ban ${who()} perm ${why()}`, 'name', 'reason'), 'danger') : null,
+          btn('Unban', run(() => `/unban ${who()}`, 'name')),
+          btn('Clear their chat', run(() => `/clearchat ${who()}`, 'name')),
+          btn('Staff log', () => cmd(who() ? `/log ${who()}` : '/log'))),
+        admin ? h('div', { class: 'btnrow', style: 'margin-top:6px' },
+          btn('Go to them', run(() => `/goto ${who()}`, 'name')),
+          btn('Bring them here', run(() => `/summon ${who()}`, 'name')),
+          btn('End their fight', run(() => `/endfight ${who()}`, 'name')),
+          btn('Make mod', run(() => `/setrole ${who()} mod`, 'name')),
+          st.role === 'owner' ? btn('Make admin', run(() => `/setrole ${who()} admin`, 'name')) : null,
+          btn('Make player', run(() => `/setrole ${who()} player`, 'name'))) : null),
+      st.devKit ? h('div', { class: 'card staff-card' },
+        h('h3', null, 'Dev kit'),
+        h('p', { class: 'muted small' }, 'Leave Player empty to use these on yourself.'),
+        h('div', { class: 'field' }, h('label', null, 'Monster'), h('select', { onchange: e => { F.monster = e.target.value; } },
+          h('option', { value: '' }, 'Pick a monster'), monsters.map(([id, m]) => h('option', { value: id, selected: F.monster === id }, `${m.name} (Lv ${m.level})`)))),
+        h('div', { class: 'row', style: 'gap:6px' }, field('level', { placeholder: 'Level (optional)', inputmode: 'numeric', style: 'max-width:140px' }),
+          btn('Fight it', run(() => `/spawn ${F.monster} ${F.level}`.trim(), 'monster')),
+          btn('Give as companion', run(() => `/pet ${who() || 'me'} ${F.monster} ${F.level || 1}`, 'monster'))),
+        h('div', { class: 'field' }, h('label', null, 'Item'), field('item', { placeholder: 'Start typing an item', list: 'staff-items' })),
+        h('datalist', { id: 'staff-items' }, items.map(([id, it]) => h('option', { value: id }, it.name))),
+        h('div', { class: 'row', style: 'gap:6px' }, field('qty', { placeholder: 'Amount', inputmode: 'numeric', style: 'max-width:140px' }),
+          btn('Give item', run(() => `/give ${who() || 'me'} ${F.item.trim()} ${F.qty || 1}`, 'item')),
+          btn('Give that much gold', run(() => `/gold ${who() || 'me'} ${F.qty}`, 'qty')),
+          btn('Give that much XP', run(() => `/xp ${who() || 'me'} ${F.qty}`, 'qty')),
+          btn('Set level', run(() => `/level ${who() || 'me'} ${F.qty}`, 'qty')),
+          btn('Stat points', run(() => `/points ${who() || 'me'} ${F.qty}`, 'qty'))),
+        h('div', { class: 'btnrow', style: 'margin-top:6px' }, btn('Full heal + energy', () => cmd(`/heal ${who() || 'me'}`))),
+        h('div', { class: 'field' }, h('label', null, 'Teleport'), h('div', { class: 'row', style: 'gap:6px' },
+          h('select', { onchange: e => { F.map = e.target.value; } }, h('option', { value: '' }, 'Pick a map'), (st.maps || []).map(id => h('option', { value: id, selected: F.map === id }, id.replace(/_/g, ' ')))),
+          btn('Go', run(() => `/tp ${F.map}`, 'map')))),
+        admin ? h('div', { class: 'btnrow', style: 'margin-top:6px' }, btn('Announce (uses Reason box)', run(() => `/say ${why()}`, 'reason'))) : null) : null);
   }
 
   // ---------- party ----------
@@ -1574,6 +1655,7 @@
     else if (S.sheet.trade) body = tradeSheet(S.sheet.trade, close);
     else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
+    else if (S.sheet.warning) body = h('div', null, h('p', { class: 'muted small' }, `A message from ${S.sheet.warning.from} of the Hollowmere staff`), h('h2', null, 'Warning'), h('p', null, S.sheet.warning.text));
     else if (S.sheet.partyInvite) body = partyInviteSheet(S.sheet.partyInvite, close);
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },

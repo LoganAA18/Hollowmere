@@ -59,6 +59,8 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     if (route === 'login') {
       const u = store.q.userByName.get(username);
       if (!u || !DB.checkPassword(password, u.salt, u.hash)) return json(res, 401, { error: 'Wrong username or password.' });
+      const ban = world.staff.banOf(u.id);
+      if (ban) return json(res, 403, { error: world.staff.banText(ban) });
       return json(res, 200, issue(u.id));
     }
     if (route === 'logout') {
@@ -100,6 +102,8 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     const row = token && store.q.sessionUser.get(DB.hashToken(token));
     if (!row) { ws.send(JSON.stringify({ t: 'auth.failed' })); return ws.close(); }
     const accountId = row.user_id;
+    const ban = world.staff.banOf(accountId);
+    if (ban) { ws.send(JSON.stringify({ t: 'kicked', reason: world.staff.banText(ban) })); return ws.close(); }
     const send = msg => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
     // An account holds up to 3 characters. Until one is picked, the socket sits in the
     // character select ("lobby"); then every message goes to the world as that character.
