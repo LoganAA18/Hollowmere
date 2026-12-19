@@ -313,7 +313,7 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
 }]));
 
 // The town NPC trader. Prices come from ITEMS; selling pays 40%.
-const SHOP = ['tonic', 'ether', 'lure', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding', 'pickaxe', 'rod'];
+const SHOP = ['tonic', 'ether', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding', 'pickaxe', 'rod'];
 const SELL_RATE = 0.4;
 
 const TOWN = {

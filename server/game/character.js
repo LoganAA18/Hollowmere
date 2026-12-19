@@ -382,6 +382,8 @@ function petGainXp(ch, pet, amount) {
     pet.xp -= petXpForLevel(pet.level);
     pet.level += 1;
     log.push(`${pet.nickname} reached level ${pet.level}!`);
+    const BR = require('./breeder');
+    if (BR.isBreeder(ch)) log.push(...gainJobXp(ch, BR.BREEDER.xp.petLevelUp(pet.level)));
   }
   if (pet.level >= max) pet.xp = 0;
   return log;

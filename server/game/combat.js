@@ -893,6 +893,13 @@ function win(ch, b, rng) {
     b.log.push(...C.petGainXp(ch, pet, Math.round(xp * D.TAME.petXpShare)));
     const tough = b.defeated.some(f => f.rank === 'elite' || f.boss);
     b.log.push(...C.addBond(ch, pet, tough ? D.TAME.bond.toughWin : D.TAME.bond.win));
+    // Breeders earn job XP for raising companions in the field
+    const BR = require('./breeder');
+    if (BR.isBreeder(ch)) {
+      const care = BR.BREEDER.xp.fightWin(pet.level || 1) * (tough ? BR.BREEDER.xp.toughMult : 1);
+      const jl = C.gainJobXp(ch, care);
+      b.log.push(`+${care} Breeder XP for raising ${pet.nickname}.`, ...jl);
+    }
   }
   b.loot = loot;
 }

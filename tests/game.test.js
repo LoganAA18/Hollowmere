@@ -1461,3 +1461,20 @@ test('Breeder orders: hire a Breeder to breed or hatch; the baby goes to the own
   b.do({ t: 'stable.hatch', eid: 'old' });
   assert.equal(olen.pets.length + olen.stable.length, 4);
 });
+
+test('Breeder XP from caring: fights won with a companion, its level-ups, feeding; no lure in the shop', () => {
+  const BR = require('../server/game/breeder');
+  assert.ok(!D.SHOP.includes('lure'), 'Bait Lure is out of the shop (Logan)');
+  const ch = C.createCharacter('Carer', 'elf'); levelTo(ch, 20);
+  ch.job = { id: 'breeder', level: 1, xp: 0 };
+  const pet = C.makePet(ch, 'sludgepup', 9, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  const before = ch.job.level * 1e6 + ch.job.xp;
+  C.petGainXp(ch, pet, C.petXpForLevel(pet.level)); // one companion level
+  assert.ok(ch.job.level * 1e6 + ch.job.xp > before, 'companion level-up pays');
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  let guard = 0;
+  while (!b.over && guard++ < 60) Combat.act(ch, b, { type: 'attack' }, () => 0.3);
+  assert.ok(b.log.some(l => /Breeder XP for raising/.test(l)));
+  assert.equal(BR.BREEDER.xp.fightWin(30), 15);
+});

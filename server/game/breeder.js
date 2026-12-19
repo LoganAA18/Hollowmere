@@ -18,12 +18,18 @@ const BREEDER = {
     strongBondStart: 5,
   },
   // Breeder XP. Laying an egg and hatching both pay, more for rarer parents and for a
-  // species you have never hatched before. Feeding treats to companions gives a little.
+  // species you have never hatched before. Caring for companions also pays: feeding them,
+// winning fights with one out, and each level they gain.
   xp: {
     breed: q => 30 + 15 * q,      // q = better parent's quality index (Common 0 ... Mythic 5)
     hatch: q => 40 + 20 * q,      // q = baby's quality index
     firstSpecies: 2,              // x2 hatch XP for a species you have not hatched before
-    feed: { beasttreat: 8, feast: 30 },
+    feed: { beasttreat: 15, feast: 50 },
+    // caring for companions (Logan, 12-19): every fight won with a companion out pays Breeder XP
+    fightWin: petLevel => 5 + Math.floor(petLevel / 3),
+    toughMult: 3,                 // elite and boss fights
+    petLevelUp: newLevel => 5 * newLevel, // when a Breeder's companion gains a level
+
   },
 };
 
