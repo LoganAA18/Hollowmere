@@ -26,8 +26,15 @@ const RULES = {
   logSize: 30,
 };
 
-const RANKS = ['recruit', 'member', 'officer', 'leader'];
-const RANK_NAMES = { recruit: 'Recruit', member: 'Member', officer: 'Officer', leader: 'Leader' };
+// General and Treasurer are officer-level posts (one of each per clan).
+// Treasurer: with the Leader, the only ones who spend the treasury. General: leads sieges (later).
+const RANK_LEVEL = { recruit: 0, member: 1, officer: 2, general: 2, treasurer: 2, leader: 3 };
+const RANKS = Object.keys(RANK_LEVEL);
+const RANK_NAMES = { recruit: 'Recruit', member: 'Member', officer: 'Officer', general: 'General', treasurer: 'Treasurer', leader: 'Leader' };
+const ONE_PER_CLAN = ['general', 'treasurer'];
+const ARMORY_LOAN_MAX = 3; // pieces a member can have on loan at once
+const GEAR_SLOTS = ['weapon', 'armor', 'charm'];
+const lvl = r => RANK_LEVEL[r] ?? 0;
 
 // Castle tiers. Tier n opens n+1 wing slots and lets each wing reach level n.
 const TIERS = [
@@ -87,14 +94,14 @@ function newState(now) {
   return {
     xp: 0, level: 1, tier: 1, wings: {},
     treasury: { gold: 0, mats: {} },
-    vault: {},
+    vault: {}, armory: {}, loans: {},
     open: true, motd: '', invites: {}, log: [],
     week, upkeepWeek: week, paused: false,
     goal: { target: goalTarget(1), progress: 0, done: false },
   };
 }
 
-function rankAtLeast(rank, min) { return RANKS.indexOf(rank) >= RANKS.indexOf(min); }
+function rankAtLeast(rank, min) { return lvl(rank) >= lvl(min); }
 function cleanName(s) { return String(s || '').trim(); }
 
 class Clans {
@@ -153,6 +160,7 @@ class Clans {
     return {
       foundLevel: RULES.foundLevel, foundFee: RULES.foundFee, signersNeeded: RULES.signersNeeded,
       cooldownDays: RULES.rejoinCooldownMs / DAY, trialDays: RULES.trialMs / DAY,
+      ranks: RANK_NAMES, loanMax: ARMORY_LOAN_MAX,
       tiers: TIERS.slice(1), wings: WINGS, maxLevel: RULES.maxLevel, vaultBase: VAULT_BASE, vaultDaily: VAULT_DAILY,
       shop: Object.entries(CLAN_ITEMS).map(([id, it]) => ({ id, merit: it.merit, store: it.store })),
     };
@@ -230,7 +238,7 @@ class Clans {
       const away = !leader || (!this.onlineByUser(leader.user_id) && this.now() - leader.updated > RULES.leaderAwayMs);
       if (away && members.length) {
         const active = members.filter(m => m !== leader && (this.onlineByUser(m.user_id) || this.now() - m.updated <= RULES.leaderAwayMs));
-        const pick = [...active].sort((a, b) => RANKS.indexOf(b.rank) - RANKS.indexOf(a.rank) || b.merit - a.merit)[0];
+        const pick = [...active].sort((a, b) => lvl(b.rank) - lvl(a.rank) || b.merit - a.merit)[0];
         if (pick) {
           if (leader) this.q.setRank.run('officer', leader.user_id);
           this.q.setRank.run('leader', pick.user_id);
@@ -282,7 +290,7 @@ class Clans {
       donatedWeek: m.week === this.week() ? m.donated_week : 0,
       winsWeek: m.week === this.week() ? m.wins_week : 0,
       online: !!this.onlineByUser(m.user_id),
-    })).sort((a, b) => RANKS.indexOf(b.rank) - RANKS.indexOf(a.rank) || a.name.localeCompare(b.name));
+    })).sort((a, b) => lvl(b.rank) - lvl(a.rank) || a.name.localeCompare(b.name));
     const next = st.tier < MAX_TIER ? { tier: st.tier + 1, ...TIERS[st.tier + 1] } : null;
     return {
       id: clan.id, name: clan.name, tag: clan.tag, leader: clan.leader,
@@ -294,7 +302,9 @@ class Clans {
       wingCosts: Object.fromEntries(Object.keys(WINGS).map(id => [id, (st.wings[id] || 0) < st.tier ? wingCost((st.wings[id] || 0) + 1) : null])),
       treasury: st.treasury, paused: st.paused,
       vault: st.vault || {}, vaultCap: vaultCap(st), vaultDaily: rankAtLeast(me.rank, 'officer') ? null : Math.max(0, VAULT_DAILY - takenToday(me, this.now())),
-      atCastle: p.ch.restSpot === 'clan_castle', upkeep: upkeep(st),
+      atCastle: p.ch.restSpot === 'clan_castle',
+      armory: st.armory || {}, loans: Object.entries(st.loans || {}).map(([uid, l]) => ({ name: l.name, items: l.items, mine: Number(uid) === p.userId })),
+      myLoans: p.ch.clanLoans || {}, loanMax: ARMORY_LOAN_MAX, upkeep: upkeep(st),
       upkeepDue: (st.upkeepWeek + 1) * WEEK,
       goal: st.goal, log: st.log.slice(0, 15),
       invites: Object.keys(st.invites),
@@ -342,6 +352,7 @@ class Clans {
 
   // Remove a member (leave or kick) and start their cooldown.
   remove(userId, clanId) {
+    this.returnAllLoans(userId, clanId, 'left the clan');
     const p = this.onlineByUser(userId);
     const until = this.now() + RULES.rejoinCooldownMs;
     const homeless = ch => { if (ch.restSpot === 'clan_castle') ch.restSpot = D.DEFAULT_REST_SPOT; };
@@ -364,7 +375,7 @@ class Clans {
     const clan = this.world.store.q.clanById.get(clanId);
     const leaderLeft = clan && !rest.some(m => m.name === clan.leader);
     if (leaderLeft) {
-      const pick = [...rest].sort((a, b) => RANKS.indexOf(b.rank) - RANKS.indexOf(a.rank) || b.merit - a.merit)[0];
+      const pick = [...rest].sort((a, b) => lvl(b.rank) - lvl(a.rank) || b.merit - a.merit)[0];
       this.q.setRank.run('leader', pick.user_id);
       this.world.store.q.setClanLeader.run(pick.name, clanId);
       this.world.clanSystem(clanId, `${pick.name} now leads the clan.`);
@@ -404,6 +415,83 @@ class Clans {
     const row = this.q.charUserByName.get(cleanName(name));
     if (!row || row.clan_id !== p.clanId) throw new C.GameError("That player isn't in your clan.");
     return { row, m: this.memberRow(row.user_id, p.clanId) };
+  }
+
+  refresh(clanId, except) { for (const o of this.world.online.values()) if (o.clanId === clanId && o !== except) this.world.sendState(o); }
+
+  // ---- armory ----
+  // Gear on loan can be used but not sold, traded, listed or stored. Throws if `qty` of `id` isn't free.
+  static assertFree(ch, id, qty) {
+    const loaned = (ch.clanLoans || {})[id] || 0;
+    if (!loaned) return;
+    const worn = Object.values(ch.equipment || {}).filter(x => x === id).length;
+    const freeInBag = (ch.inventory[id] || 0) - Math.max(0, loaned - worn);
+    if (freeInBag < qty) throw new C.GameError(`${ITEMS[id] ? ITEMS[id].name : 'That'} is on loan from your clan armory.`);
+  }
+
+  // Take one loaned piece back from a character (bag first, then what they wear).
+  pullBack(ch, id) {
+    if ((ch.inventory[id] || 0) > 0) C.removeItem(ch, id, 1);
+    else {
+      const slot = Object.keys(ch.equipment || {}).find(k => ch.equipment[k] === id);
+      if (!slot) return false;
+      ch.equipment[slot] = null;
+      C.clampVitals(ch);
+    }
+    ch.clanLoans[id] -= 1;
+    if (!ch.clanLoans[id]) delete ch.clanLoans[id];
+    return true;
+  }
+
+  // Run fn(ch) on a character online or offline and save it.
+  editChar(userId, fn) {
+    const p = this.onlineByUser(userId);
+    if (p) { const r = fn(p.ch); this.world.save(p); this.world.sendState(p); return r; }
+    const row = this.world.store.q.charByUser.get(userId);
+    if (!row) return null;
+    const ch = C.load(row.data);
+    const r = fn(ch);
+    this.world.store.q.saveChar.run(JSON.stringify(ch), row.clan_id ?? null, this.now(), userId);
+    return r;
+  }
+
+  recall(st, userId, id, why) {
+    const loan = st.loans[userId];
+    if (!loan || !loan.items[id]) return false;
+    const ok = this.editChar(userId, ch => this.pullBack(ch, id));
+    loan.items[id] -= 1;
+    if (!loan.items[id]) delete loan.items[id];
+    if (!Object.keys(loan.items).length) delete st.loans[userId];
+    if (ok) st.armory[id] = (st.armory[id] || 0) + 1;
+    this.log(st, `${ITEMS[id].name} returned to the armory from ${loan.name}${why ? ` (${why})` : ''}${ok ? '' : ', but it was missing'}.`);
+    return true;
+  }
+
+  returnAllLoans(userId, clanId, why) {
+    const st = this.load(clanId);
+    st.armory = st.armory || {}; st.loans = st.loans || {};
+    const loan = st.loans[userId];
+    if (!loan) return;
+    for (const [id, n] of Object.entries(loan.items)) for (let i = 0; i < n; i++) this.recall(st, userId, id, why);
+    this.store(clanId, st);
+  }
+
+  lend(st, userId, name, id) {
+    const loan = st.loans[userId] || { name, items: {} };
+    const count = Object.values(loan.items).reduce((a, n) => a + n, 0);
+    if (count >= ARMORY_LOAN_MAX) throw new C.GameError(`${name} already has ${ARMORY_LOAN_MAX} pieces on loan.`);
+    if (!(st.armory[id] > 0)) throw new C.GameError("The armory doesn't have that.");
+    const ok = this.editChar(userId, ch => {
+      if (!C.addItem(ch, id, 1)) return false;
+      ch.clanLoans = ch.clanLoans || {};
+      ch.clanLoans[id] = (ch.clanLoans[id] || 0) + 1;
+      return true;
+    });
+    if (!ok) throw new C.GameError(`${name}'s bag is full.`);
+    st.armory[id] -= 1;
+    if (!st.armory[id]) delete st.armory[id];
+    loan.items[id] = (loan.items[id] || 0) + 1;
+    st.loans[userId] = loan;
   }
 
   // ---- battle hooks ----
@@ -557,7 +645,7 @@ const HANDLERS = {
     const me = K.requireMember(p, 'officer');
     const { row, m } = K.target(p, name);
     if (row.user_id === p.userId) throw new C.GameError('Use Leave instead.');
-    if (RANKS.indexOf(m.rank) >= RANKS.indexOf(me.rank)) throw new C.GameError('You can only remove members ranked below you.');
+    if (lvl(m.rank) >= lvl(me.rank)) throw new C.GameError('You can only remove members ranked below you.');
     const st = K.load(p.clanId);
     K.log(st, `${p.ch.name} removed ${row.name}.`);
     K.store(p.clanId, st);
@@ -570,16 +658,20 @@ const HANDLERS = {
   'clan.rank'(p, { name, rank }) {
     const K = this.clans;
     const me = K.requireMember(p, 'officer');
-    if (!['recruit', 'member', 'officer'].includes(rank)) throw new C.GameError('Unknown rank.');
+    if (!RANKS.includes(rank) || rank === 'leader') throw new C.GameError('Unknown rank.');
     const { row, m } = K.target(p, name);
     if (row.user_id === p.userId) throw new C.GameError("You can't change your own rank.");
-    if (me.rank === 'officer' && (rank === 'officer' || rankAtLeast(m.rank, 'officer'))) throw new C.GameError('Only the leader can appoint or demote officers.');
     if (m.rank === 'leader') throw new C.GameError('Hand over leadership instead.');
-    K.q.setRank.run(rank, row.user_id);
+    if (me.rank !== 'leader' && (lvl(rank) >= 2 || lvl(m.rank) >= 2)) throw new C.GameError('Only the leader can appoint or demote Officers, the General and the Treasurer.');
     const st = K.load(p.clanId);
+    if (ONE_PER_CLAN.includes(rank)) {
+      const holder = K.q.members.all(p.clanId).find(x => x.rank === rank && x.user_id !== row.user_id);
+      if (holder) { K.q.setRank.run('officer', holder.user_id); K.log(st, `${holder.name} steps down as ${RANK_NAMES[rank]} and is now an Officer.`); }
+    }
+    K.q.setRank.run(rank, row.user_id);
     K.log(st, `${p.ch.name} made ${row.name} ${RANK_NAMES[rank]}.`);
     K.store(p.clanId, st);
-    this.clanSystem(p.clanId, `${row.name} is now ${RANK_NAMES[rank] === 'Officer' ? 'an' : 'a'} ${RANK_NAMES[rank]}.`);
+    this.clanSystem(p.clanId, `${row.name} is now ${ONE_PER_CLAN.includes(rank) ? 'the' : rank === 'officer' ? 'an' : 'a'} ${RANK_NAMES[rank]}.`);
   },
 
   'clan.lead'(p, { name }) {
@@ -640,7 +732,8 @@ const HANDLERS = {
 
   'clan.build'(p, { target }) {
     const K = this.clans;
-    K.requireMember(p, 'officer');
+    const me = K.requireMember(p, 'officer');
+    if (me.rank !== 'leader' && me.rank !== 'treasurer') throw new C.GameError('Only the Leader and the Treasurer can spend the treasury.');
     const st = K.load(p.clanId);
     const pay = (gold, mats) => {
       if (st.treasury.gold < gold) throw new C.GameError(`The treasury needs ${gold} gold.`);
@@ -695,6 +788,7 @@ const HANDLERS = {
     if (!Number.isInteger(n) || n < 1 || n > 9999) throw new C.GameError('Amount must be a whole number.');
     const st = K.load(p.clanId);
     st.vault = st.vault || {};
+    Clans.assertFree(p.ch, item, n);
     if (!st.vault[item] && Object.keys(st.vault).length >= vaultCap(st)) throw new C.GameError('The clan vault is full. Build or raise the Vault wing.');
     C.removeItem(p.ch, item, n);
     st.vault[item] = (st.vault[item] || 0) + n;
@@ -726,6 +820,78 @@ const HANDLERS = {
     for (const o of this.online.values()) if (o.clanId === p.clanId && o !== p) this.sendState(o);
   },
 
+  // ---- armory: members give gear, the clan lends it out, officials can recall it ----
+  'clan.armory.give'(p, { item }) {
+    const K = this.clans;
+    const m = K.requireMember(p);
+    const it = ITEMS[item];
+    if (!it || !GEAR_SLOTS.includes(it.type)) throw new C.GameError('Only weapons, armor and charms go in the armory.');
+    if (it.clanBound) throw new C.GameError('Clan shop items stay with you.');
+    if (it.unique) throw new C.GameError("A One of One can't be given to the armory.");
+    Clans.assertFree(p.ch, item, 1);
+    C.removeItem(p.ch, item, 1);
+    const st = K.load(p.clanId);
+    st.armory = st.armory || {};
+    st.armory[item] = (st.armory[item] || 0) + 1;
+    const merit = Math.floor((it.price || 0) / 10);
+    m.merit += merit; m.donated += it.price || 0; m.donated_week += it.price || 0;
+    K.saveMember(m);
+    K.log(st, `${p.ch.name} gave ${it.name} to the armory.`);
+    K.store(p.clanId, st);
+    K.refresh(p.clanId, p);
+    p.send({ t: 'toast', message: `Gave ${it.name} to the armory.${merit ? ` +${merit} Merit.` : ''}` });
+  },
+
+  'clan.armory.borrow'(p, { item }) {
+    const K = this.clans;
+    K.requireMember(p, 'member');
+    const st = K.load(p.clanId);
+    st.armory = st.armory || {}; st.loans = st.loans || {};
+    K.lend(st, p.userId, p.ch.name, item);
+    K.log(st, `${p.ch.name} borrowed ${ITEMS[item].name}.`);
+    K.store(p.clanId, st);
+    K.refresh(p.clanId, p);
+    p.send({ t: 'toast', message: `Borrowed ${ITEMS[item].name}. It goes back to the armory if you leave the clan.` });
+  },
+
+  'clan.armory.lend'(p, { item, name }) {
+    const K = this.clans;
+    K.requireMember(p, 'officer');
+    const { row } = K.target(p, name);
+    const st = K.load(p.clanId);
+    st.armory = st.armory || {}; st.loans = st.loans || {};
+    K.lend(st, row.user_id, row.name, item);
+    K.log(st, `${p.ch.name} lent ${ITEMS[item].name} to ${row.name}.`);
+    K.store(p.clanId, st);
+    K.refresh(p.clanId, p);
+    this.notify(row.name, `${p.ch.name} lent you ${ITEMS[item].name} from the clan armory.`);
+  },
+
+  'clan.armory.return'(p, { item }) {
+    const K = this.clans;
+    K.requireMember(p);
+    const st = K.load(p.clanId);
+    st.armory = st.armory || {}; st.loans = st.loans || {};
+    if (!K.recall(st, p.userId, item, 'returned')) throw new C.GameError("You don't have that on loan.");
+    K.store(p.clanId, st);
+    K.refresh(p.clanId, p);
+  },
+
+  'clan.armory.recall'(p, { name, item }) {
+    const K = this.clans;
+    K.requireMember(p, 'officer');
+    const { row } = K.target(p, name);
+    const st = K.load(p.clanId);
+    st.armory = st.armory || {}; st.loans = st.loans || {};
+    const ids = item ? [item] : Object.keys((st.loans[row.user_id] || {}).items || {});
+    let n = 0;
+    for (const id of ids) while (st.loans[row.user_id] && st.loans[row.user_id].items[id] && K.recall(st, row.user_id, id, `recalled by ${p.ch.name}`)) { n++; if (item) break; }
+    if (!n) throw new C.GameError(`${row.name} has nothing on loan${item ? ' of that kind' : ''}.`);
+    K.store(p.clanId, st);
+    K.refresh(p.clanId, p);
+    this.notify(row.name, `${p.ch.name} recalled clan gear to the armory.`);
+  },
+
   'clan.shop.buy'(p, { item }) {
     const K = this.clans;
     const m = K.requireMember(p);
@@ -741,4 +907,4 @@ const HANDLERS = {
   },
 };
 
-module.exports = { Clans, HANDLERS, RULES, TIERS, WINGS, CLAN_ITEMS, WEEK, DAY, VAULT_BASE, VAULT_DAILY, xpForClanLevel };
+module.exports = { Clans, HANDLERS, RULES, RANKS, RANK_NAMES, ARMORY_LOAN_MAX, TIERS, WINGS, CLAN_ITEMS, WEEK, DAY, VAULT_BASE, VAULT_DAILY, xpForClanLevel };

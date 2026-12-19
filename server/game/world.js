@@ -33,7 +33,10 @@ function checkSide(ch, side, who) {
     if (!pet) throw new C.GameError(`${who} no longer ${who === 'You' ? 'have' : 'has'} one of those companions.`);
     if (pet.bound) throw new C.GameError(`${pet.nickname} can't be traded.`);
   }
-  for (const [id, q] of Object.entries(side.items)) if ((ch.inventory[id] || 0) < q) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough ${ITEMS[id].name}.`);
+  for (const [id, q] of Object.entries(side.items)) {
+    if ((ch.inventory[id] || 0) < q) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough ${ITEMS[id].name}.`);
+    Clans.Clans.assertFree(ch, id, q);
+  }
   if (ch.gold < side.gold) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough gold.`);
 }
 function bagFits(ch, items) {
@@ -272,7 +275,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take']);
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take', 'clan.armory.give', 'clan.armory.borrow', 'clan.armory.return']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -404,6 +407,7 @@ const HANDLERS = {
     qty = int(qty ?? 1, 1, 999, 'Amount');
     if (!ITEMS[item]) throw new C.GameError('Unknown item.');
     if (ITEMS[item].unique) throw new C.GameError("A One of One can't be sold to the trader. Trade it to another player instead.");
+    Clans.Clans.assertFree(p.ch, item, qty);
     C.removeItem(p.ch, item, qty);
     const gold = Math.max(1, Math.floor(ITEMS[item].price * SELL_RATE)) * qty;
     p.ch.gold += gold;
@@ -509,6 +513,7 @@ const HANDLERS = {
     if (!ITEMS[item]) throw new C.GameError('Unknown item.');
     if (ITEMS[item].clanBound) throw new C.GameError("Clan items can't be sold to other players.");
     qty = int(qty, 1, 999, 'Amount');
+    Clans.Clans.assertFree(p.ch, item, qty);
     price = int(price, 1, 1_000_000, 'Price');
     const maxListings = MAX_LISTINGS + this.clans.bonuses(p).listings;
     if (this.store.q.listingsBySeller.get(p.ch.name).n >= maxListings) throw new C.GameError(`You can have ${maxListings} listings at once.`);

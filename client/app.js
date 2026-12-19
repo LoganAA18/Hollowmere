@@ -718,8 +718,9 @@
   }
 
   // ---------- clans ----------
-  const RANK = { recruit: 'Recruit', member: 'Member', officer: 'Officer', leader: 'Leader' };
-  const rankAtLeast = (r, min) => ['recruit', 'member', 'officer', 'leader'].indexOf(r) >= ['recruit', 'member', 'officer', 'leader'].indexOf(min);
+  const RANK = { recruit: 'Recruit', member: 'Member', officer: 'Officer', general: 'General', treasurer: 'Treasurer', leader: 'Leader' };
+  const RANK_LVL = { recruit: 0, member: 1, officer: 2, general: 2, treasurer: 2, leader: 3 };
+  const rankAtLeast = (r, min) => (RANK_LVL[r] || 0) >= (RANK_LVL[min] || 0);
   const pct = n => `${Math.round(n * 100)}%`;
   const matList = mats => Object.entries(mats || {}).map(([id, n]) => `${n} ${item(id).name}`).join(', ');
   const when = ts => { const d = Math.max(0, ts - Date.now()); const hrs = Math.round(d / 3600000); return hrs >= 48 ? `${Math.round(hrs / 24)} days` : `${hrs} hours`; };
@@ -773,7 +774,7 @@
         h('p', { class: 'muted small' }, `Level ${K.level} clan · ${K.tierName} · ${K.memberCount}/${K.memberCap} members · You: ${RANK[K.me.rank]} · ${K.me.merit} Merit`),
         K.xpNext ? bar('xp', K.xp, K.xpNext, 'Clan XP') : h('p', { class: 'small gold' }, 'Max clan level'),
         K.motd ? h('p', { style: 'margin-top:10px' }, '“', K.motd, '”') : null),
-      h('div', { class: 'seg' }, sub('hall', 'Hall'), sub('members', 'Members'), sub('castle', 'Castle'), sub('vault', 'Vault'), sub('shop', 'Shop')),
+      h('div', { class: 'seg' }, sub('hall', 'Hall'), sub('members', 'Members'), sub('castle', 'Castle'), sub('vault', 'Storage'), sub('shop', 'Shop')),
       body);
   }
 
@@ -848,14 +849,17 @@
     return h('div', null, h('h2', null, name), h('p', { class: 'muted small' }, RANK[m.rank]),
       m.rank === 'recruit' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('member') }, 'Promote to Member') : null,
       leader && m.rank !== 'officer' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('officer') }, 'Make Officer') : null,
-      leader && m.rank === 'officer' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('member') }, 'Demote to Member') : null,
+      leader && m.rank !== 'general' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('general') }, 'Make General (leads sieges)') : null,
+      leader && m.rank !== 'treasurer' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('treasurer') }, 'Make Treasurer (spends the treasury)') : null,
+      leader && rankAtLeast(m.rank, 'officer') ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('member') }, 'Demote to Member') : null,
+      rankAtLeast(K.me.rank, 'officer') && (K.loans || []).some(l => l.name === name) ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { send({ t: 'clan.armory.recall', name }); close(); } }, 'Recall their armory gear') : null,
       leader ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { if (confirm(`Hand leadership of ${K.name} to ${name}?`)) { send({ t: 'clan.lead', name }); close(); } } }, 'Hand over leadership') : null,
       h('button', { class: 'btn danger block', style: 'margin-top:8px', onclick: () => { if (confirm(`Remove ${name} from the clan?`)) { send({ t: 'clan.kick', name }); close(); } } }, 'Remove from clan'));
   }
 
   function clanCastle() {
     const K = S.clan, R = S.content.clan;
-    const officer = rankAtLeast(K.me.rank, 'officer');
+    const officer = K.me.rank === 'leader' || K.me.rank === 'treasurer';
     const goldIn = h('input', { type: 'number', min: 1, placeholder: 'Gold', inputmode: 'numeric' });
     const mats = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'material');
     const built = Object.keys(K.wings).length;
@@ -888,7 +892,7 @@
               : h('span', { class: 'muted small', style: 'display:block' }, 'At the castle\'s limit')),
           officer && cost && !locked ? h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.build', target: id }) }, lvl ? 'Raise' : 'Build')) : null);
       })),
-      officer ? null : h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Officers and the leader spend the treasury on upgrades.'));
+      officer ? null : h('p', { class: 'muted small', style: 'margin-top:10px' }, 'The Leader and the Treasurer spend the treasury on upgrades.'));
   }
 
   function clanVault() {
@@ -913,7 +917,36 @@
         h('div', { class: 'actions' },
           h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.vault.put', item: id, qty: 1 }) }, 'Store 1'),
           n > 1 ? h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.vault.put', item: id, qty: n }) }, 'Store all') : null))))
-        : h('p', { class: 'muted' }, 'Your bag is empty.'));
+        : h('p', { class: 'muted' }, 'Your bag is empty.'),
+      clanArmory());
+  }
+
+  function clanArmory() {
+    const K = S.clan;
+    const official = rankAtLeast(K.me.rank, 'officer');
+    const armory = Object.entries(K.armory || {});
+    const myLoans = Object.entries(K.myLoans || {});
+    const gear = Object.entries(S.me.inventory).filter(([id]) => ['weapon', 'armor', 'charm'].includes(item(id).type) && !item(id).clanBound && !item(id).unique && !(K.myLoans || {})[id]);
+    const lendTo = h('select', null, K.roster.map(m => h('option', { value: m.name }, m.name)));
+    return h('div', null,
+      h('div', { class: 'section-title' }, 'Armory'),
+      h('p', { class: 'muted small' }, `Give gear to the clan and borrow it back when you need it (up to ${K.loanMax} pieces at once). Borrowed gear can be worn but not sold or traded, and it returns to the armory if you leave. Officers can recall it at any time.`),
+      official && armory.length ? h('div', { style: 'margin-bottom:8px' }, h('label', { style: 'margin-top:0' }, 'Lend to'), lendTo) : null,
+      armory.length ? h('div', { class: 'list' }, armory.map(([id, n]) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc || '')),
+        h('div', { class: 'actions' },
+          K.me.rank !== 'recruit' ? h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.armory.borrow', item: id }) }, 'Borrow') : null,
+          official ? h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.armory.lend', item: id, name: lendTo.value }) }, 'Lend') : null))))
+        : h('p', { class: 'muted' }, 'The armory is empty.'),
+      myLoans.length ? [h('div', { class: 'section-title' }, 'On loan to you'), h('div', { class: 'list' }, myLoans.map(([id, n]) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'clan.armory.return', item: id }) }, 'Return')))))] : null,
+      official && (K.loans || []).length ? [h('div', { class: 'section-title' }, 'Gear out on loan'), h('div', { class: 'list' }, K.loans.map(l => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, l.name), h('span', { class: 'muted small' }, Object.entries(l.items).map(([id, n]) => `${item(id).name}${n > 1 ? ` ×${n}` : ''}`).join(', '))),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm danger', onclick: () => send({ t: 'clan.armory.recall', name: l.name }) }, 'Recall all')))))] : null,
+      gear.length ? [h('div', { class: 'section-title' }, 'Give from your bag'), h('div', { class: 'list' }, gear.map(([id, n]) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${item(id).name}${n > 1 ? ` ×${n}` : ''}`), h('span', { class: 'muted small' }, item(id).desc || '')),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => { if (confirm(`Give ${item(id).name} to the clan armory? It will belong to the clan.`)) send({ t: 'clan.armory.give', item: id }); } }, 'Give')))))] : null);
   }
 
   function clanShop() {

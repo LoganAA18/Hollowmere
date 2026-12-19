@@ -1303,3 +1303,56 @@ test('clans: castle rest point, shared vault with a daily limit, and the Worksho
   assert.equal(bon.listings, 1);
   assert.ok(world);
 });
+
+test('clans: General and Treasurer ranks; only Leader and Treasurer spend the treasury', () => {
+  const { found } = clanSetup();
+  const { a, b, c, d } = found();
+  a.do({ t: 'clan.rank', name: 'Bren', rank: 'treasurer' });
+  a.do({ t: 'clan.rank', name: 'Cass', rank: 'general' });
+  a.do({ t: 'clan.rank', name: 'Dorn', rank: 'officer' });
+  assert.equal(b.last('state').clan.me.rank, 'treasurer');
+  d.p.ch.gold = 5000; d.p.ch.inventory.hide = 20;
+  d.do({ t: 'clan.donate', gold: 1000 });
+  d.do({ t: 'clan.donate', item: 'hide', qty: 20 });
+  d.do({ t: 'clan.build', target: 'training' });
+  assert.match(d.err(), /Leader and the Treasurer/);
+  b.do({ t: 'clan.build', target: 'training' });
+  assert.equal(b.last('state').clan.wings.training, 1);
+  // only one Treasurer: appointing Dorn moves Bren back to Officer
+  a.do({ t: 'clan.rank', name: 'Dorn', rank: 'treasurer' });
+  assert.equal(b.last('state').clan.roster.find(m => m.name === 'Bren').rank, 'officer');
+  c.do({ t: 'clan.rank', name: 'Dorn', rank: 'member' });
+  assert.match(c.err(), /Only the leader/);
+});
+
+test('clans: armory lends gear that can be recalled and cannot be sold', () => {
+  const { found, world } = clanSetup();
+  const { a, b, c, d } = found();
+  const gear = Object.keys(require('../server/game/data').ITEMS).find(id => { const it = require('../server/game/data').ITEMS[id]; return it.type === 'weapon' && !it.clanBound && !it.unique && !(it.level > 1); });
+  b.p.ch.inventory[gear] = 1;
+  b.do({ t: 'clan.armory.give', item: gear });
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  c.do({ t: 'clan.armory.borrow', item: gear });
+  assert.equal(c.p.ch.inventory[gear], 1);
+  c.do({ t: 'shop.sell', item: gear, qty: 1 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'market.list', item: gear, qty: 1, price: 5 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'clan.vault.put', item: gear, qty: 1 });
+  assert.match(c.err(), /on loan/);
+  c.do({ t: 'inv.equip', item: gear });
+  assert.equal(c.p.ch.equipment.weapon, gear);
+  // a member can't recall; the leader can, even while it's worn
+  d.do({ t: 'clan.armory.recall', name: 'Cass' });
+  assert.match(d.err(), /Officer/);
+  a.do({ t: 'clan.armory.recall', name: 'Cass' });
+  assert.equal(c.p.ch.equipment.weapon, null);
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  // lend to someone, then they leave: it comes back
+  a.do({ t: 'clan.armory.lend', item: gear, name: 'Dorn' });
+  assert.equal(d.p.ch.inventory[gear], 1);
+  d.do({ t: 'clan.leave' });
+  assert.ok(!d.p.ch.inventory[gear]);
+  assert.equal(a.last('state').clan.armory[gear], 1);
+  assert.ok(world);
+});
