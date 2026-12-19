@@ -806,7 +806,7 @@
       h('div', { class: 'section-title' }, 'Clan log'),
       K.log.length ? h('div', { class: 'log', style: 'max-height:220px' }, K.log.map(l => h('p', null, l.text))) : h('p', { class: 'muted' }, 'Nothing yet.'),
       h('button', { class: 'btn danger block', style: 'margin-top:12px', onclick: () => {
-        if (confirm(`Leave ${K.name}? You'll lose your Merit and must wait ${S.content.clan.cooldownHours} hours to join another clan.`)) send({ t: 'clan.leave' });
+        if (confirm(`Leave ${K.name}? You'll lose your Merit and must wait ${S.content.clan.cooldownDays} days to join another clan.`)) send({ t: 'clan.leave' });
       } }, 'Leave clan'));
   }
 

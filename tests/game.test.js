@@ -407,8 +407,11 @@ test('clans: one clan per character, rejoin cooldown, invites and private chat',
   e.do({ t: 'clan.leave' });
   a.do({ t: 'clan.settings', open: true });
   e.do({ t: 'clan.join', id: clan.id });
-  assert.match(e.err(), /48 hours/);
-  tick(49 * 3600 * 1000);
+  assert.match(e.err(), /14 days/);
+  tick(13 * 24 * 3600 * 1000);
+  e.do({ t: 'clan.join', id: clan.id });
+  assert.match(e.err(), /24 hours/);
+  tick(24 * 3600 * 1000 + 1);
   e.do({ t: 'clan.join', id: clan.id });
   assert.equal(e.last('state').clan.name, 'Reed Wardens');
   tick(3 * 24 * 3600 * 1000);

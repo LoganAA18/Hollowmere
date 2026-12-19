@@ -19,7 +19,7 @@ const RULES = {
   foundLevel: Number(process.env.HOLLOWMERE_CLAN_FOUND_LEVEL) || 50,
   foundFee: 1000,
   signersNeeded: 3,
-  rejoinCooldownMs: 48 * 60 * 60 * 1000,
+  rejoinCooldownMs: 14 * DAY,     // Logan: 14-day ban before joining another clan
   trialMs: 3 * DAY,            // perks switch on after this long in the clan
   leaderAwayMs: 14 * DAY,      // inactive leader hands over after this long
   maxLevel: 10,
@@ -152,7 +152,7 @@ class Clans {
   rules() {
     return {
       foundLevel: RULES.foundLevel, foundFee: RULES.foundFee, signersNeeded: RULES.signersNeeded,
-      cooldownHours: RULES.rejoinCooldownMs / 3600000, trialDays: RULES.trialMs / DAY,
+      cooldownDays: RULES.rejoinCooldownMs / DAY, trialDays: RULES.trialMs / DAY,
       tiers: TIERS.slice(1), wings: WINGS, maxLevel: RULES.maxLevel, vaultBase: VAULT_BASE, vaultDaily: VAULT_DAILY,
       shop: Object.entries(CLAN_ITEMS).map(([id, it]) => ({ id, merit: it.merit, store: it.store })),
     };
@@ -320,8 +320,9 @@ class Clans {
   checkFree(ch, clanId, who = 'You') {
     if (clanId) throw new C.GameError(who === 'You' ? 'Leave your clan first. A character can only be in one clan.' : `${who} is already in a clan.`);
     if (ch.clanCooldownUntil && ch.clanCooldownUntil > this.now()) {
-      const hours = Math.ceil((ch.clanCooldownUntil - this.now()) / 3600000);
-      throw new C.GameError(who === 'You' ? `You left a clan recently. You can join another in ${hours} hour${hours === 1 ? '' : 's'}.`
+      const ms = ch.clanCooldownUntil - this.now();
+      const left = ms > 2 * DAY ? `${Math.ceil(ms / DAY)} days` : `${Math.ceil(ms / 3600000)} hours`;
+      throw new C.GameError(who === 'You' ? `You left a clan recently. You can join another in ${left}.`
         : `${who} left a clan recently and can't join yet.`);
     }
   }
