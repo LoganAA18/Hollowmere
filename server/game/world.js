@@ -486,7 +486,7 @@ const HANDLERS = {
       // party members on this map who are free (and have the energy) jump in with you
       const crew = this.fightCrew(p);
       const b = crew.length > 1
-        ? Combat.startGroupEncounter(crew.map(o => o.ch), ev.monster, ev.level, ev.zone, this.rng)
+        ? Combat.startGroupEncounter(crew.map(o => o.ch), ev.monster, ev.level, ev.zone, this.rng, { ai: true })
         : Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
       if (b) { for (const o of crew) Energy.spend(o.ch, 'fight', t); this.joinBattle(crew, b); for (const o of crew) this.clans.onBattleStart(o); if (b.group) this.syncBattle(b, p); return; }
     }
@@ -725,7 +725,7 @@ const HANDLERS = {
   // zone's level) join the same fight.
   'fight.start'(p, { zone }) {
     const crew = this.fightCrew(p, zone);
-    const b = withEnergy(this, p, 'fight', () => crew.length > 1 ? Combat.startGroupBattle(crew.map(o => o.ch), zone, this.rng) : Combat.startBattle(p.ch, zone, this.rng));
+    const b = withEnergy(this, p, 'fight', () => crew.length > 1 ? Combat.startGroupBattle(crew.map(o => o.ch), zone, this.rng, { ai: true }) : Combat.startBattle(p.ch, zone, this.rng));
     for (const o of crew) if (o !== p) Energy.spend(o.ch, 'fight', this.now());
     for (const o of crew) { o.ch.zone = zone; this.pubs.leave(o); }
     this.joinBattle(crew, b);
