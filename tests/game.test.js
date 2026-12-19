@@ -1591,18 +1591,18 @@ test('job trainers: XP stops at every 10 levels until you pay the trainer', () =
   assert.equal(ch.job.level, 10, 'stops at 10');
   assert.equal(ch.job.xp, Jobs.jobXpForLevel(10), 'bar is full');
   assert.equal(C.selfView(ch).job.needsTraining, true);
-  assert.equal(C.selfView(ch).job.trainFee, 400);
+  assert.equal(C.selfView(ch).job.trainFee, 2000);
   ch.gold = 100;
-  assert.throws(() => Jobs.train(ch), /400 gold/);
+  assert.throws(() => Jobs.train(ch), /2000 gold/);
   ch.gold = 5000;
   const { fee } = Jobs.train(ch);
-  assert.equal(fee, 400); assert.equal(ch.gold, 4600);
+  assert.equal(fee, 2000); assert.equal(ch.gold, 3000);
   assert.equal(ch.job.level, 11, 'the full bar spends right away');
   C.gainJobXp(ch, 1e9);
   assert.equal(ch.job.level, 20);
-  assert.equal(Jobs.trainFee(ch.job), 900);
+  assert.equal(Jobs.trainFee(ch.job), 4500);
   ch.job.trained = 8; ch.job.level = 90;
-  assert.equal(Jobs.trainFee(ch.job), 10000, '10,000 to go past 90');
+  assert.equal(Jobs.trainFee(ch.job), 50000, '50,000 to go past 90');
   // old saves keep the levels they already have
   assert.equal(Jobs.trainCap({ id: 'mining', level: 52, xp: 0 }), 60);
 });
@@ -1643,7 +1643,7 @@ test('J6: gold sinks: high-tier station fees and gem setting fees', () => {
   const g = SM.startForge(ch, 'blade_t5', 0, () => 0.5);
   const r = SM.finishForge(ch, g, false, C.removeItem, () => 0.5);
   assert.equal(ch.gold, 1000 - r.fee);
-  assert.equal(SM.SMITH.setFee(1, 0), 25); assert.equal(SM.SMITH.setFee(10, 9), 7000);
+  assert.equal(SM.SMITH.setFee(1, 0), 125); assert.equal(SM.SMITH.setFee(10, 9), 35000);
   const brewR = BR.RECIPES.elixir_fortune;
   assert.ok(BR.recipeList().find(x => x.id === 'elixir_fortune').fee > 0 && brewR.level >= 50);
 });
@@ -1684,14 +1684,14 @@ test('J6 over the network: read a scroll from the bag, train with the job traine
   const a = mk('reader');
   a.do({ t: 'char.create', name: 'Quill', race: 'fae' });
   const ch = world.online.get(a.id).ch;
-  levelTo(ch, 5); C.chooseJob(ch, 'brewing'); ch.gold = 1000;
+  levelTo(ch, 5); C.chooseJob(ch, 'brewing'); ch.gold = 2400;
   ch.inventory.scroll_elixir_hoard = 1;
   a.do({ t: 'inv.use', item: 'scroll_elixir_hoard' });
   assert.deepEqual(ch.recipes, ['elixir_hoard']);
   assert.equal(ch.inventory.scroll_elixir_hoard, undefined);
   C.gainJobXp(ch, 1e7);
   a.do({ t: 'job.train' });
-  assert.equal(ch.gold, 600);
+  assert.equal(ch.gold, 400);
   assert.ok(ch.job.level > 10);
   assert.deepEqual(world.staticContent().discovered, []);
   store.q.discover.run('elixir_hoard', 'Quill', 1);
@@ -1820,7 +1820,7 @@ test('J8 Masterwork: Legendary/Mythic/One of One forging, weekly tries, scroll k
   const ch = C.createCharacter('Grand', 'dwarf'); ch.pos = { map: 'reedhaven', x: 1, y: 1 };
   ch.job = { id: 'smithing', level: 70, xp: 0, trained: 9 };
   const kit = () => Object.assign(ch.inventory, { scroll_mwl_blade: 1, fragment: 40, emberking_trophy: 1, bogpearl: 1, tidepearl: 1, gem_t2_f: 1 });
-  kit(); ch.gold = 5000;
+  kit(); ch.gold = 60000;
   assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 0), /level 75/);
   ch.job.level = 75;
   assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', null, 0), /trophy/);
@@ -1832,7 +1832,7 @@ test('J8 Masterwork: Legendary/Mythic/One of One forging, weekly tries, scroll k
   // a fail spends everything but the scroll
   const fail = MW.attempt(ch, 'scroll_mwl_blade', 'emberking', 0, C.removeItem, () => 0.99);
   assert.equal(fail.ok, false); assert.equal(fail.near, 'far');
-  assert.equal(ch.inventory.scroll_mwl_blade, 1); assert.ok(!ch.inventory.fragment); assert.equal(ch.gold, 3000);
+  assert.equal(ch.inventory.scroll_mwl_blade, 1); assert.ok(!ch.inventory.fragment); assert.equal(ch.gold, 35000);
   kit(); ch.inventory.scroll_mwl_blade = 1;
   assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 3 * 86400e3), /next Legendary try is in 4 days/);
   const ok = MW.attempt(ch, 'scroll_mwl_blade', 'emberking', 8 * 86400e3, C.removeItem, () => 0.1);
@@ -1840,12 +1840,12 @@ test('J8 Masterwork: Legendary/Mythic/One of One forging, weekly tries, scroll k
   assert.ok(!ch.inventory.scroll_mwl_blade, 'scroll used up on success');
   assert.equal(D.ITEMS[ok.item].rarity, 'legendary');
   // Mythic needs Smith 100, 100 Mythic Fragments, 3 trophies, 5 relics
-  ch.job.level = 100; ch.gold = 20000;
+  ch.job.level = 100; ch.gold = 200000;
   Object.assign(ch.inventory, { scroll_mwm_ring: 1, fragment_m: 100, mudjaw_trophy: 3, bogpearl: 5, gem_t0_x: 1 });
   const m = MW.attempt(ch, 'scroll_mwm_ring', 'mudjaw', 0, C.removeItem, () => 0.05);
   assert.equal(m.item, 'g0_ring_mythic~Grand');
   // One of One: only while nobody owns it
-  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 30000;
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 300000;
   assert.throws(() => MW.plan(ch, 'scroll_oo_tuskbreaker', null, 0, null, () => false), /already owns/);
   const oo = MW.attempt(ch, 'scroll_oo_tuskbreaker', null, 0, C.removeItem, () => 0.01, null, () => true);
   assert.equal(oo.ok, true); assert.equal(oo.item, 'oo_tuskbreaker'); assert.ok(oo.oneOfOne);
@@ -1873,7 +1873,7 @@ test('J8: salvage, boss drops, restoring a broken One of One (also by order)', (
   grand.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
   const broken = 'oo_tuskbreaker~~~B';
   assert.ok(D.ITEMS[broken].broken);
-  Object.assign(ownr.inventory, { [broken]: 1, mudjaw_shard: 10, mudjaw_trophy: 1 }); ownr.gold = 16000;
+  Object.assign(ownr.inventory, { [broken]: 1, mudjaw_shard: 10, mudjaw_trophy: 1 }); ownr.gold = 151000;
   a.do({ t: 'order.post', kind: 'restore', item: broken, fee: 500 });
   assert.equal(ownr.gold, 500);
   s.do({ t: 'order.list' });
@@ -1891,14 +1891,14 @@ test('J8 world: Masterwork forge handler announces and awards a One of One once'
   const ch = world.online.get(s.id).ch;
   ch.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
   world.rng = () => 0.01;
-  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 30000;
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 300000;
   s.do({ t: 'masterwork.forge', scroll: 'scroll_oo_tuskbreaker' });
   const done = s.last('masterwork.done');
   assert.ok(done && done.ok, JSON.stringify(s.last('error')));
   assert.equal(ch.inventory.oo_tuskbreaker, 1);
   // nobody can forge a second copy
   ch.masterwork = {};
-  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 30000;
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 300000;
   s.do({ t: 'masterwork.forge', scroll: 'scroll_oo_tuskbreaker' });
   assert.match(s.last('error').message, /already owns/);
   // Legendary goes to the bag with the maker's name

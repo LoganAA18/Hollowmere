@@ -13,9 +13,9 @@ const BREW = {
   stations: ['reedhaven', 'port_varrow'], // town maps with a cauldron
   xp: level => 12 + 3 * level,            // job XP per brew, by recipe level
   stationFeeFrom: 50,                     // recipes of this level and up pay a cauldron fee (step J6)
-  stationFeeRate: 0.02,                   // of the brew's NPC price, per brew
+  stationFeePerLevel: 5,                  // economy pass (J9): 5 gold per recipe level, per brew
 };
-const stationFee = r => (r.level >= BREW.stationFeeFrom ? Math.max(1, Math.round(((require('./data').ITEMS[r.makes] || {}).price || 0) * r.yield * BREW.stationFeeRate)) : 0);
+const stationFee = r => (r.level >= BREW.stationFeeFrom ? Math.round(BREW.stationFeePerLevel * r.level) : 0);
 
 // New brewed items. Marsh Tonic, Glow Draught, Bait Lure, Beast Treat and the Unwinding
 // Draught already exist in data.js; brewers can make them too.

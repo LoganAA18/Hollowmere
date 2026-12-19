@@ -38,8 +38,11 @@ const SMITH = {
   setXp: step => 15 + 5 * step,
   // gold sinks (step J6, drafts): station fee for tiers 6-10, gem setting fee per try
   stationFeeFromTier: 5,          // tier index 5 = tier 6
-  stationFeeRate: 0.02,           // of the item's NPC price
-  setFee: (plus, tier) => Math.round(25 * plus * plus * (1 + 0.2 * tier)), // keep in step with content().setFee
+  // Economy pass (J9): a flat 5 gold per recipe level (250 at tier 6 ... 450 at tier 10),
+  // about a minute of fighting income. The first draft (2% of NPC price) came to 5 gold.
+  stationFeePerLevel: 5,
+  // about 5 hours of top-level income to take tier 10 gear from +0 to +10 (one try per step)
+  setFee: (plus, tier) => Math.round(125 * plus * plus * (1 + 0.2 * tier)), // keep in step with content().setFee
   // forged rarity table from the jobs doc (Common, Uncommon, Rare, Notable)
   rarityTable: { base: [55, 33, 10, 2], skilled: [40, 38, 17, 5], catalyst: [25, 40, 25, 10], grandmaster: [0, 55, 33, 12] },
   catalystLevel: 75,
@@ -210,8 +213,7 @@ function rollRarity(ch, r, rng, catalyst) {
 }
 function stationFee(r) {
   if (r.tier < SMITH.stationFeeFromTier) return 0;
-  const price = r.makes ? ITEMS[r.makes].price : G.ITEMS[G.gearId(r.tier, r.kind, 'common')].price;
-  return Math.max(1, Math.round(price * SMITH.stationFeeRate));
+  return Math.round(SMITH.stationFeePerLevel * r.level);
 }
 function finishForge(ch, session, hit, removeItem, rng = Math.random) {
   const r = RECIPES[session.recipe];
@@ -319,7 +321,7 @@ function mendCrack(ch, itemId, table, addItem, removeItem) {
 function content() {
   return {
     recipes: Object.entries(RECIPES).map(([id, r]) => ({ id, level: r.level, tier: r.tier, kind: r.kind || null, makes: r.makes || G.gearId(r.tier, r.kind, 'common'), needs: r.needs, hidden: !!r.hidden, fee: stationFee(r) })),
-    relics: RELICS, catalystLevel: SMITH.catalystLevel, lensBonus: LENS_BONUS, setFee: { base: 25, perTier: 0.2 },
+    relics: RELICS, catalystLevel: SMITH.catalystLevel, lensBonus: LENS_BONUS, setFee: { base: 125, perTier: 0.2 },
     stations: SMITH.stations, refineLevel: SMITH.refineLevel, setLevel: SMITH.setLevel,
     grades: GRADES.map(g => ({ name: g.name, zone: g.zone || null })), setOdds: SET_ODDS, maxCracks: MAX_CRACKS, shardsToFuse: SHARDS_TO_FUSE,
   };

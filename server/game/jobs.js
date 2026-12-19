@@ -67,7 +67,9 @@ const TRAIN_EVERY = 10;
 // A job saved before trainers (no `trained`) counts the levels it already reached as trained.
 const trainedOf = job => (Number.isInteger(job.trained) ? job.trained : Math.max(0, Math.floor(job.level / TRAIN_EVERY) - (job.level % TRAIN_EVERY === 0 ? 1 : 0)));
 const trainCap = job => Math.min(MAX_JOB_LEVEL, TRAIN_EVERY * (trainedOf(job) + 1));
-const trainFee = job => 100 * (trainedOf(job) + 2) ** 2;
+// Economy pass (J9): about 0.3 to 1.7 hours of fighting income at the level you'd pay it
+// (2,000 gold past job level 10 ... 50,000 past 90). Was 100 * (k+1)^2 in the first draft.
+const trainFee = job => 500 * (trainedOf(job) + 2) ** 2;
 const needsTraining = job => !!job && job.level >= trainCap(job) && job.level < MAX_JOB_LEVEL;
 function train(ch) {
   const job = ch.job;

@@ -16,7 +16,8 @@
 // Boss shards drop only from their own boss.
 // A broken One of One (gem setting) is restored by a Smith 100: 15,000 gold, 10 of its boss's
 // shards and its trophy. It always works and comes back at +0 with no cracks.
-// All gold amounts are drafts for the economy pass.
+// Gold: the economy pass (J9) raised the first drafts (2,000 / 10,000 / 25,000, restore 15,000)
+// to about 1 / 3 / 8 hours of top-level fighting income (restore 5 hours).
 
 const G = require('./gear');
 const B = require('./bestiary');
@@ -25,14 +26,14 @@ const SM = require('./smith');
 const DAY = 24 * 3600e3;
 const MW = {
   ranks: {
-    legendary: { name: 'Legendary', level: 75, frag: 'fragment', frags: 40, trophies: 1, relics: 2, gold: 2000, chance: 0.5, every: 7 * DAY, xp: 2000 },
-    mythic: { name: 'Mythic', level: 100, frag: 'fragment_m', frags: 100, trophies: 3, relics: 5, gold: 10000, chance: 0.2, every: 7 * DAY, xp: 6000 },
-    oneofone: { name: 'One of One', level: 100, shards: 25, trophies: 1, relics: 0, gold: 25000, chance: 0.05, every: 30 * DAY, xp: 15000 },
+    legendary: { name: 'Legendary', level: 75, frag: 'fragment', frags: 40, trophies: 1, relics: 2, gold: 25000, chance: 0.5, every: 7 * DAY, xp: 2000 },
+    mythic: { name: 'Mythic', level: 100, frag: 'fragment_m', frags: 100, trophies: 3, relics: 5, gold: 100000, chance: 0.2, every: 7 * DAY, xp: 6000 },
+    oneofone: { name: 'One of One', level: 100, shards: 25, trophies: 1, relics: 0, gold: 250000, chance: 0.05, every: 30 * DAY, xp: 15000 },
   },
   gemGrade: 3, // Flawless or better
   // scroll drops per boss kill (Legendary and Mythic scrolls name a random gear kind)
   drops: { legendary: 0.05, mythic: 0.01, oneofone: 0.002 },
-  restore: { level: 100, gold: 15000, shards: 10, trophies: 1, xp: 3000 },
+  restore: { level: 100, gold: 150000, shards: 10, trophies: 1, xp: 3000 },
   salvage: { notable: ['fragment', 3], legendary: ['fragment_m', 4], mythic: ['fragment_m', 12] },
 };
 
