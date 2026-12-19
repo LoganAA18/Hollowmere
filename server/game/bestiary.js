@@ -23,8 +23,11 @@ const RANKS = {
   boss:   { hp: KINDS.boss.hp, str: KINDS.boss.str, def: KINDS.boss.def, agi: KINDS.boss.agi, xp: 8, gold: 8 },
 };
 const ELITE_CHANCE = 0.01;   // chance the first foe of a fight is an elite (Logan 2026-12-18: super rare, 1 in 100)
-// several foes at once are each weaker, so a group is about as dangerous as 1.5 to 2 normal foes
-const GROUP = { 1: { hp: 1, str: 1 }, 2: { hp: 0.7, str: 0.85 }, 3: { hp: 0.55, str: 0.72 }, 4: { hp: 0.45, str: 0.65 } };
+// several foes at once are each a bit weaker, but a pack is clearly more dangerous than one foe
+// (Logan 2026-12-19: tougher packs, was 0.7/0.85, 0.55/0.72, 0.45/0.65)
+const GROUP = { 1: { hp: 1, str: 1 }, 2: { hp: 0.85, str: 0.95 }, 3: { hp: 0.7, str: 0.85 }, 4: { hp: 0.6, str: 0.8 } };
+// XP per pack monster stays at the old split, so tougher packs don't speed up the ~300-hour climb to Lv 100
+const PACK_XP = { 1: 1, 2: 0.7, 3: 0.55, 4: 0.45 };
 
 // ---------- monster moves ----------
 // Each turn a monster tries its moves in order; the first one that is ready (cooldown),
@@ -242,7 +245,7 @@ function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
     agi: Math.round(CURVE.agi(level) * role.agi * r.agi),
     magic: !!role.magic,
     moves: d.moves,
-    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank, boss: rank === 'boss' ? id : null } } : null,
+    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * PACK_XP[Math.min(4, groupN)]), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank, boss: rank === 'boss' ? id : null } } : null,
   };
 }
 

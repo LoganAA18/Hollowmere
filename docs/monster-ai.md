@@ -51,20 +51,34 @@ Taunting Roar), so a tank can pull the pack off the healer.
   focuses one of them (e.g. Dune Sea 10% → 31%, Frostfang 13% → 51%), and party wins drop late
   (Frostfang 94% → 81%, Ashfall 60% → 45%). Real players can answer with taunts, heals and revives.
 
+## Tougher packs (Logan chose 2026-12-19)
+
+Each monster in a pack used to be made much weaker (pack of 4: 45% HP, 65% hit), so smarter packs
+barely mattered. Logan chose tougher packs: `GROUP` in `bestiary.js` is now 2: 85%/95%, 3: 70%/85%,
+4: 60%/80% (HP/hit per monster). XP per pack monster stays at the old split (`PACK_XP`), so the
+~300-hour climb to Lv 100 doesn't speed up (fights take a little longer instead).
+
 ## Mock fights: plain stats, no gear (`node tools/balance/mock.js`, report in `monster-ai-mock.md`)
 
-A Human of each class with no weapon, armor or charm, solo against packs of 1-4 mock monsters at their
-level (one per role, with that role's usual moves; the monsters' gear assumption taken out).
+A Human of each class with no weapon, armor or charm, solo against packs of 1-4 mock monsters at
+their level (one per role, usual moves, the monsters' gear assumption taken out). Old logic → new brain:
 
-- Solo packs are still easy (93-100% wins), because a pack's monsters are each made much weaker
-  (`GROUP` in `bestiary.js`: in a pack of 4, each has 45% HP and 65% hit). The smarter pack adds
-  1-3 points of HP lost and longer fights, but the stat split decides most of it.
-- With a tougher split (pack of 4 at 60% HP / 80% hit, not in the game) packs bite: 4-packs at
-  Lv 100 drop to 66% wins with the new brain (74% with the old logic), and the brain matters more.
+- Lv 5, pack of 4: 74% → 64% wins. Lv 100, pack of 4: 74% → 66%. Packs heal/shield 2x as often.
+- Single monsters are unchanged (stats decide).
+
+## Zone fights with tougher packs (`N=8 node tools/balance/ai.js`, report in `monster-ai-report.md`)
+
+Both columns now use the tougher packs, so compare with the older report in git history for the
+pack change itself. Solo: Sunken Spire Lv 8 about 67% wins, Ashfall 81-88%, other zones 90-100%.
+Party of 3 (simple bot play, no heals/taunts): Frostfang 78% → 33% and Ashfall 26% → 17% wins with
+the new brain. Real parties with heals, revives and taunts will do better, but late party zones
+are now very hard.
 
 ## Open questions for Logan
 
 - Is focus fire in parties too much (75% of attacks on one player)? Tunable in `AI.focus`.
+- Late zones (Frostfang, Ashfall) for parties may now be too hard; party monster count or the
+  extra-encounter-per-player rule are the levers.
 - Next step idea: show each monster's intent (attack / special / defend) before its turn.
 - Found while testing (not changed): Arcanists are weak at Lv 4-8 (54% wins at Sunken Spire Lv 8),
   some classes can't beat some bosses even at the zone's top level, and Ashfall party fights are
