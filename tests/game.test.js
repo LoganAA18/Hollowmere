@@ -1085,3 +1085,75 @@ test('trading: direct offer swaps companions, items and gold when accepted', () 
   b.do({ t: 'trade.list' });
   assert.equal(b.last('trades').trades.length, 0);
 });
+
+// ---- pubs: local chat inside an inn or pub ----
+function atDoor(world, a, mapId, name) {
+  const map = world.maps.get(mapId);
+  const r = map.objectTiles(map.objects('place').find(o => o.name === name));
+  world.online.get(a.id).ch.pos = { map: mapId, x: r.x, y: r.y };
+  a.do({ t: 'map.use' });
+}
+
+test('walking into an inn puts you in its pub; only people inside hear pub chat', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn'), c = mk2('Cato');
+  atDoor(world, a, 'reedhaven', 'The Lantern Inn');
+  const st = a.last('pub.state');
+  assert.equal(st.pub.name, 'The Lantern Inn');
+  assert.deepEqual(st.people.map(x => x.name), ['Ashe']);
+  atDoor(world, b, 'reedhaven', 'The Lantern Inn');
+  assert.deepEqual(b.last('pub.state').people.map(x => x.name), ['Ashe', 'Bryn']);
+  assert.equal(a.last('pub.people').notice, 'Bryn walks in.');
+
+  a.do({ t: 'chat.send', channel: 'pub', text: 'Anyone seen the bog warden?' });
+  assert.equal(b.last('pub.chat').message.text, 'Anyone seen the bog warden?');
+  assert.equal(a.last('pub.chat').message.name, 'Ashe');
+  assert.ok(!c.inbox.some(m => m.t === 'pub.chat'), 'someone outside hears nothing');
+  assert.ok(!c.inbox.some(m => m.t === 'chat' && m.message.text.includes('bog warden')), 'not sent to global chat');
+
+  // someone who walks in later sees what was said recently
+  atDoor(world, c, 'reedhaven', 'The Lantern Inn');
+  assert.equal(c.last('pub.state').messages.at(-1).text, 'Anyone seen the bog warden?');
+});
+
+test('pub chat is separate per pub, and leaving, walking off or signing out takes you out', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn');
+  atDoor(world, a, 'port_varrow', 'The Gilded Anchor');
+  atDoor(world, b, 'port_varrow', 'The Salt Lantern');
+  a.do({ t: 'chat.send', channel: 'pub', text: 'Hello Anchor' });
+  assert.ok(!b.inbox.some(m => m.t === 'pub.chat'), 'a different pub hears nothing');
+
+  // b walks over to the Anchor: leaves the Salt Lantern, joins the Anchor
+  atDoor(world, b, 'port_varrow', 'The Gilded Anchor');
+  assert.deepEqual(b.last('pub.state').people.map(x => x.name), ['Ashe', 'Bryn']);
+  assert.equal(world.pubs.rooms.size, 1, 'empty pubs are tidied away');
+
+  b.do({ t: 'pub.leave' });
+  assert.equal(b.last('pub.left').t, 'pub.left');
+  assert.equal(a.last('pub.people').notice, 'Bryn heads out.');
+  b.do({ t: 'chat.send', channel: 'pub', text: 'still here?' });
+  assert.equal(b.last('error').message, "You're not in a pub.");
+
+  atDoor(world, b, 'port_varrow', 'The Gilded Anchor');
+  const { x, y } = world.online.get(b.id).ch.pos;
+  b.do({ t: 'map.step', x, y: y + 1 });
+  assert.equal(world.online.get(b.id).pub, null, 'walking off leaves the pub');
+  assert.equal(a.last('pub.people').people.length, 1);
+
+  world.disconnect(a.id, world.online.get(a.id).send);
+  assert.equal(world.pubs.rooms.size, 0);
+});
+
+test('players from different clans talk in the same pub and see each other\'s tags', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn');
+  world.online.get(a.id).ch.gold = 1000; world.online.get(b.id).ch.gold = 1000;
+  a.do({ t: 'clan.create', name: 'Reed Wolves', tag: 'RW' });
+  b.do({ t: 'clan.create', name: 'Iron Tide', tag: 'IT' });
+  atDoor(world, a, 'reedhaven', 'The Lantern Inn');
+  atDoor(world, b, 'reedhaven', 'The Lantern Inn');
+  assert.deepEqual(b.last('pub.state').people.map(x => `${x.name} [${x.clan}]`), ['Ashe [RW]', 'Bryn [IT]']);
+  b.do({ t: 'chat.send', channel: 'pub', text: 'Truce for a drink?' });
+  assert.equal(a.last('pub.chat').message.text, 'Truce for a drink?');
+});

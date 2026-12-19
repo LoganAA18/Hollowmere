@@ -166,3 +166,9 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .curtain-name { font: 600 28px Georgia, serif; color: var(--gold, #d4a94f); letter-spacing: .04em; transform: translateY(6px); transition: transform .6s ease; }
 .curtain.on .curtain-name { transform: none; }
 .curtain-sub { margin-top: 6px; font-size: 13px; color: #9a958a; }
+
+/* pubs: local chat inside an inn or pub */
+.pub-people { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.pub-people .chip { display: inline-flex; align-items: center; gap: 4px; }
+.pub-people .chip.me { outline: 1px solid var(--gold); }
+.chat.pub-chat { height: 42dvh; min-height: 200px; }
