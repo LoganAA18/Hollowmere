@@ -72,7 +72,7 @@ const CLAN_ITEMS = {
 Object.assign(ITEMS, CLAN_ITEMS);
 
 function xpForClanLevel(level) { return Math.round(1000 * Math.pow(level, 1.6)); }
-function memberCap(st) { return 18 + 2 * st.level + 3 * (st.wings.barracks || 0); }
+function memberCap(st) { return Math.min(50, 18 + 2 * st.level + 3 * (st.wings.barracks || 0)); } // hard cap 50 (Logan)
 function upkeep(st) {
   const wings = Object.values(st.wings).reduce((a, n) => a + n, 0);
   return 100 * (st.tier - 1) * (st.tier - 1) + 25 * wings;
