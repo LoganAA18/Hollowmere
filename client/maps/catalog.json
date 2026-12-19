@@ -3,5 +3,5 @@
   "monsters": ["sludgepup", "reedskulk", "mirebeetle", "gnarlboar", "wispling", "bogwarden"],
   "rareNpcs": ["wandering_merchant", "wandering_bard", "lost_cat", "masked_stranger"],
   "sprites": ["human", "elf", "dwarf", "orc", "dragonoid", "fae", "revenant", "automaton"],
-  "actions": ["townhall", "castle", "clanhall", "inn", "market", "shop", "smithy", "house", "exit"]
+  "actions": ["townhall", "castle", "clanhall", "inn", "pub", "market", "shop", "smithy", "house", "exit"]
 }

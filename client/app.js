@@ -37,6 +37,7 @@
     online: [], chat: { global: [], clan: [] }, unread: false,
     market: [], clans: [], trades: [], peek: null,
     tab: 'town', socialTab: 'chat', chatChannel: 'global', chatDraft: '',
+    pub: null, pubDraft: '', // the pub you are sitting in: { id, name, people, messages }
     createPick: { race: null, name: '' },
     spend: {}, // stat points picked on the Hero page but not confirmed yet
     sheet: null, target: null,
@@ -110,6 +111,20 @@
       case 'map.pos': if (MV) MV.correct(m.x, m.y); updatePlaceBar(); break;
       case 'map.event': S.sheet = { visitor: m }; render(); break;
       case 'map.use': enterPlace(m); break;
+      case 'pub.state': S.pub = { id: m.pub.id, name: m.pub.name, people: m.people, messages: m.messages }; if (S.sheet === 'pub') render(); break;
+      case 'pub.people':
+        if (!S.pub) break;
+        S.pub.people = m.people;
+        if (m.notice) S.pub.messages.push({ name: '*', text: m.notice });
+        if (S.sheet === 'pub') render();
+        break;
+      case 'pub.chat':
+        if (!S.pub) break;
+        S.pub.messages.push(m.message);
+        if (S.pub.messages.length > 200) S.pub.messages.shift();
+        if (S.sheet === 'pub') appendChat(m.message, 'pubmsgs');
+        break;
+      case 'pub.left': S.pub = null; if (S.sheet === 'pub') { S.sheet = null; render(); } break;
       case 'map.travel': startTravel(m); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
@@ -152,7 +167,8 @@
   // ---------- render ----------
   const app = document.getElementById('app');
   function render() {
-    const focusedChat = document.activeElement && document.activeElement.id === 'chatbox';
+    const focusedId = document.activeElement && document.activeElement.id;
+    const focusedChat = focusedId === 'chatbox';
     app.replaceChildren();
     if (!S.token) return app.append(authScreen());
     if (!S.connected && !S.me) return app.append(h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'muted' }, 'Connecting...')));
@@ -168,6 +184,10 @@
     if (S.tab === 'social' && S.socialTab === 'chat') {
       const msgs = document.getElementById('msgs'); if (msgs) msgs.scrollTop = msgs.scrollHeight;
       if (focusedChat) { const box = document.getElementById('chatbox'); box && box.focus(); }
+    }
+    if (S.sheet === 'pub') {
+      const msgs = document.getElementById('pubmsgs'); if (msgs) msgs.scrollTop = msgs.scrollHeight;
+      if (focusedId === 'pubbox') { const box = document.getElementById('pubbox'); box && box.focus(); }
     }
     if (S.tab === 'explore' && S.battle) { const log = document.getElementById('blog'); if (log) log.scrollTop = log.scrollHeight; }
   }
@@ -345,7 +365,8 @@
   // The server confirmed we are standing at a door: open what it leads to.
   function openPlace(m) {
     switch (m.action) {
-      case 'inn': S.sheet = 'inn'; break;
+      case 'inn': S.innName = m.name; S.sheet = 'inn'; break;
+      case 'pub': S.sheet = 'pub'; break;
       case 'shop': S.shopName = m.name; S.sheet = 'shop'; break;
       case 'market': S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); break;
       case 'clanhall': S.tab = 'social'; S.socialTab = 'clan'; send({ t: 'clan.list' }); break;
@@ -363,7 +384,7 @@
       mapEl,
       h('div', { class: 'section-title' }, 'Quick menu'),
       h('div', { class: 'list' },
-        place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.sheet = 'inn'; render(); } }, 'Rest')),
+        place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.innName = null; S.sheet = 'inn'; render(); } }, 'Rest')),
         place("Odd Marten's Stall", 'Supplies, simple gear, and he buys anything.',
           h('button', { class: 'btn sm', onclick: () => { S.shopName = null; S.sheet = 'shop'; render(); } }, 'Trade')),
         place('Market Board', 'Buy from and sell to other players.',
@@ -600,8 +621,8 @@
     if (msg.name === '*') return h('p', { class: 'sys' }, msg.text);
     return h('p', null, h('b', null, msg.name), ' ', msg.text);
   }
-  function appendChat(msg) {
-    const box = document.getElementById('msgs'); if (!box) return;
+  function appendChat(msg, boxId = 'msgs') {
+    const box = document.getElementById(boxId); if (!box) return;
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
     box.append(chatLine(msg));
     if (atBottom) box.scrollTop = box.scrollHeight;
@@ -963,13 +984,14 @@
 
   // ---------- bottom sheets ----------
   function sheetEl() {
-    const close = () => { S.sheet = null; render(); };
+    const close = () => { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } S.sheet = null; render(); };
     let body;
     if (S.sheet === 'shop') body = shopSheet();
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
     else if (S.sheet === 'skills') body = skillsSheet(close);
     else if (S.sheet.listItem) body = sellSheet(S.sheet.listItem, close);
     else if (S.sheet === 'inn') body = innSheet(close);
+    else if (S.sheet === 'pub') body = pubSheet();
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
     else if (S.sheet.clanMember) body = clanMemberSheet(S.sheet.clanMember, close);
     else if (S.sheet === 'breed') body = breedSheet(close);
@@ -978,14 +1000,33 @@
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
-      h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, 'Close')));
+      h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
   }
 
   function innSheet() {
     const m = S.me, cost = 2 * m.level;
-    return h('div', null, h('h2', null, 'The Lantern Inn'),
+    return h('div', null, h('h2', null, S.innName || 'The Lantern Inn'),
       h('p', { class: 'muted' }, m.hp <= 0 ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
       h('button', { class: 'btn primary block', onclick: () => send({ t: 'town.rest' }) }, 'Rest'));
+  }
+  // A pub: everyone inside can talk to each other, whatever clan they're in.
+  // Only people in this building hear it.
+  function pubSheet() {
+    const m = S.me, pub = S.pub;
+    if (!pub) return h('div', null, h('h2', null, 'Finding a seat...'));
+    const input = h('input', { id: 'pubbox', maxlength: 200, placeholder: 'Say something to the room', value: S.pubDraft,
+      oninput: e => { S.pubDraft = e.target.value; }, enterkeyhint: 'send' });
+    const others = pub.people.length - 1;
+    return h('div', { class: 'pub' },
+      h('h2', null, pub.name),
+      h('p', { class: 'muted small' }, others > 0 ? `${others} other ${others === 1 ? 'person is' : 'people are'} here. Everyone in the room hears you.` : "It's quiet. Anyone who walks in will hear you."),
+      h('div', { class: 'pub-people' }, pub.people.map(p => h('span', { class: 'chip' + (p.name === m.name ? ' me' : '') },
+        `${p.name}`, p.clan ? h('span', { class: 'muted' }, ` [${p.clan}]`) : null, h('span', { class: 'muted small' }, ` Lv ${p.level}`)))),
+      h('div', { class: 'chat pub-chat' },
+        h('div', { class: 'msgs', id: 'pubmsgs' }, pub.messages.length ? pub.messages.map(chatLine) : h('p', { class: 'muted' }, 'No one has said anything yet.')),
+        h('form', { onsubmit: e => { e.preventDefault(); const text = S.pubDraft.trim(); if (!text) return;
+          send({ t: 'chat.send', channel: 'pub', text }); S.pubDraft = ''; input.value = ''; } },
+          input, h('button', { class: 'btn primary', type: 'submit' }, 'Say'))));
   }
   function visitorSheet(v) {
     const gift = v.gift ? `You received ${v.gift[1]} × ${item(v.gift[0]).name}.` : null;

@@ -1356,3 +1356,94 @@ test('clans: armory lends gear that can be recalled and cannot be sold', () => {
   assert.equal(a.last('state').clan.armory[gear], 1);
   assert.ok(world);
 });
+
+// ---- pubs: local chat inside an inn or pub ----
+function atDoor(world, a, mapId, name) {
+  const map = world.maps.get(mapId);
+  const r = map.objectTiles(map.objects('place').find(o => o.name === name));
+  world.online.get(a.id).ch.pos = { map: mapId, x: r.x, y: r.y };
+  a.do({ t: 'map.use' });
+}
+
+test('every village and city has exactly one pub; inns are only for resting', () => {
+  const { Maps } = require('../server/game/maps');
+  const maps = new Maps();
+  for (const id of ['reedhaven', 'port_varrow', 'port_varrow_tiles']) {
+    const pubs = maps.get(id).objects('place').filter(o => o.properties.some(p => p.name === 'action' && p.value === 'pub'));
+    assert.equal(pubs.length, 1, id);
+  }
+  const { world, mk } = walker('Ashe');
+  const a = mk();
+  atDoor(world, a, 'reedhaven', 'The Lantern Inn');
+  assert.equal(a.last('map.use').action, 'inn');
+  assert.equal(a.last('pub.state'), undefined, 'the inn has no chat');
+  assert.equal(world.online.get(a.id).pub, null);
+});
+
+test('walking into a pub puts you in its room; only people inside hear pub chat', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn'), c = mk2('Cato');
+  atDoor(world, a, 'reedhaven', 'The Mudlark');
+  const st = a.last('pub.state');
+  assert.equal(st.pub.name, 'The Mudlark');
+  assert.deepEqual(st.people.map(x => x.name), ['Ashe']);
+  atDoor(world, b, 'reedhaven', 'The Mudlark');
+  assert.deepEqual(b.last('pub.state').people.map(x => x.name), ['Ashe', 'Bryn']);
+  assert.equal(a.last('pub.people').notice, 'Bryn walks in.');
+
+  a.do({ t: 'chat.send', channel: 'pub', text: 'Anyone seen the bog warden?' });
+  assert.equal(b.last('pub.chat').message.text, 'Anyone seen the bog warden?');
+  assert.equal(a.last('pub.chat').message.name, 'Ashe');
+  assert.ok(!c.inbox.some(m => m.t === 'pub.chat'), 'someone outside hears nothing');
+  assert.ok(!c.inbox.some(m => m.t === 'chat' && m.message.text.includes('bog warden')), 'not sent to global chat');
+
+  // someone who walks in later sees what was said recently
+  atDoor(world, c, 'reedhaven', 'The Mudlark');
+  assert.equal(c.last('pub.state').messages.at(-1).text, 'Anyone seen the bog warden?');
+});
+
+test('pub chat is separate per pub, and leaving, walking off or signing out takes you out', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn');
+  atDoor(world, a, 'port_varrow', 'The Salt Lantern');
+  atDoor(world, b, 'reedhaven', 'The Mudlark');
+  a.do({ t: 'chat.send', channel: 'pub', text: 'Hello Varrow' });
+  assert.ok(!b.inbox.some(m => m.t === 'pub.chat'), 'the pub in another town hears nothing');
+
+  // b goes to Port Varrow's pub: leaves the Mudlark, joins the Salt Lantern
+  atDoor(world, b, 'port_varrow', 'The Salt Lantern');
+  assert.deepEqual(b.last('pub.state').people.map(x => x.name), ['Ashe', 'Bryn']);
+  assert.equal(world.pubs.rooms.size, 1, 'empty pubs are tidied away');
+
+  b.do({ t: 'pub.leave' });
+  assert.equal(b.last('pub.left').t, 'pub.left');
+  assert.equal(a.last('pub.people').notice, 'Bryn heads out.');
+  b.do({ t: 'chat.send', channel: 'pub', text: 'still here?' });
+  assert.equal(b.last('error').message, "You're not in a pub.");
+
+  atDoor(world, b, 'port_varrow', 'The Salt Lantern');
+  const { x, y } = world.online.get(b.id).ch.pos;
+  b.do({ t: 'map.step', x, y: y + 1 });
+  assert.equal(world.online.get(b.id).pub, null, 'walking off leaves the pub');
+  assert.equal(a.last('pub.people').people.length, 1);
+
+  world.disconnect(a.id, world.online.get(a.id).send);
+  assert.equal(world.pubs.rooms.size, 0);
+});
+
+test('players from different clans talk in the same pub and see each other\'s tags', () => {
+  const { world, mk, mk2 } = walker('Ashe');
+  const a = mk(), b = mk2('Bryn');
+  // Clans v2 founds clans by charter; put each player straight into their own clan here.
+  const mkClan = (pl, name, tag) => {
+    const clanId = Number(world.store.q.insertClan.run(name, tag, pl.id === a.id ? 'Ashe' : 'Bryn', 0).lastInsertRowid);
+    world.clans.join(pl.id, world.online.get(pl.id).ch.name, clanId, 'leader', 0);
+  };
+  mkClan(a, 'Reed Wolves', 'RW');
+  mkClan(b, 'Iron Tide', 'IT');
+  atDoor(world, a, 'reedhaven', 'The Mudlark');
+  atDoor(world, b, 'reedhaven', 'The Mudlark');
+  assert.deepEqual(b.last('pub.state').people.map(x => `${x.name} [${x.clan}]`), ['Ashe [RW]', 'Bryn [IT]']);
+  b.do({ t: 'chat.send', channel: 'pub', text: 'Truce for a drink?' });
+  assert.equal(a.last('pub.chat').message.text, 'Truce for a drink?');
+});

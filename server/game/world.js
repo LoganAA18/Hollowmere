@@ -7,6 +7,7 @@ const C = require('./character');
 const Combat = require('./combat');
 const Clans = require('./clans');
 const Gear = require('./gear');
+const { Pubs } = require('./pubs');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -63,16 +64,17 @@ class World {
     this.maps = maps;
     this.rng = rng;
     this.now = now;
-    this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat }
+    this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat, pub }
     this.clans = new Clans.Clans(this);
+    this.pubs = new Pubs(this);
   }
 
   // ---- connection lifecycle ----
   connect(userId, send) {
     const old = this.online.get(userId);
-    if (old) { old.send({ t: 'kicked', reason: 'You signed in somewhere else.' }); old.close && old.close(); }
+    if (old) { this.pubs.leave(old, true); old.send({ t: 'kicked', reason: 'You signed in somewhere else.' }); old.close && old.close(); }
     const row = this.store.q.charByUser.get(userId);
-    const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0, stepTokens: STEP_BURST, stepAt: 0 };
+    const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0, pub: null, stepTokens: STEP_BURST, stepAt: 0 };
     if (row) { p.ch = C.load(row.data); p.clanId = row.clan_id; this.ensurePos(p); }
     this.online.set(userId, p);
     this.sendState(p);
@@ -84,6 +86,7 @@ class World {
     const p = this.online.get(userId);
     if (!p || p.send !== send) return;
     if (p.battle) p.battle = null; // walking away from a fight just ends it
+    this.pubs.leave(p, true);
     this.save(p);
     this.online.delete(userId);
     if (p.ch) { this.broadcastOnline(); this.mapBroadcast(p, { t: 'map.left', name: p.ch.name }); }
@@ -212,6 +215,7 @@ class World {
     const to = this.maps.get(target);
     if (!to) throw new C.GameError("That road isn't open yet.");
     const from = p.ch.pos.map;
+    this.pubs.leave(p);
     this.mapBroadcast(p, { t: 'map.left', name: p.ch.name });
     const at = arrivalPoint(to, from);
     p.ch.pos = { map: target, x: at.x, y: at.y };
@@ -316,6 +320,7 @@ const HANDLERS = {
   // disagrees it sends map.pos and the client snaps back.
   'map.step'(p, { x, y }) {
     const map = this.ensurePos(p), pos = p.ch.pos;
+    if (p.pub) this.pubs.leave(p); // walking off means you left the pub
     const t = this.now();
     p.stepTokens = Math.min(STEP_BURST, p.stepTokens + (t - p.stepAt) / STEP_MS); p.stepAt = t;
     const reject = () => { p.send({ t: 'map.pos', x: pos.x, y: pos.y }); return false; };
@@ -343,6 +348,7 @@ const HANDLERS = {
     if (!place) throw new C.GameError('There is nothing here to use.');
     const extra = mapProps(place.obj);
     if (place.action === 'exit' && extra.target) return this.travel(p, extra.target, place.name);
+    if (this.pubs.isPub(place.action)) this.pubs.enter(p, p.ch.pos.map, place);
     p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop: extra.shop || null, hall: extra.hall || null });
     return false;
   },
@@ -354,6 +360,7 @@ const HANDLERS = {
     const t = this.now();
     if (t - p.lastChat < CHAT_COOLDOWN_MS) throw new C.GameError('Slow down a little.');
     p.lastChat = t;
+    if (channel === 'pub') { this.pubs.say(p, text, t); return false; }
     let ch = 'global';
     if (channel === 'clan') {
       if (!p.clanId) throw new C.GameError("You're not in a clan.");
@@ -365,6 +372,9 @@ const HANDLERS = {
     else this.broadcast(msg, o => o.clanId === p.clanId);
     return false;
   },
+
+  // ---- pubs ----
+  'pub.leave'(p) { this.pubs.leave(p); return false; },
 
   // ---- town ----
   'town.rest'(p) {
@@ -482,6 +492,7 @@ const HANDLERS = {
   // ---- combat ----
   'fight.start'(p, { zone }) {
     p.battle = Combat.startBattle(p.ch, zone, this.rng);
+    this.pubs.leave(p);
     p.ch.zone = zone;
     this.clans.onBattleStart(p);
   },

@@ -111,7 +111,7 @@ building('Town Hall', 10, 9, 'Town Hall', 'townhall');
 building('Clan Hall', 32, 10, 'Clan Hall', 'clanhall');
 building('Inn', 3, 15, 'The Lantern Inn', 'inn');
 building('Smithy', 38, 16, 'Smithy', 'smithy');
-building('House (red roof)', 3, 24, 'Home', 'house');
+building('House (red roof)', 3, 24, 'The Mudlark', 'pub');
 building('House (blue roof)', 13, 24);
 building('House (green roof)', 17, 24);
 building('Cottage (brown roof)', 3, 31);

@@ -99,7 +99,7 @@ def build_objects():
     # crafters' row
     for name, x, act, extra in [('Ironbloom Weapons', 4, 'shop', {'shop': 'weapons'}), ('Stoutplate Armory', 8, 'shop', {'shop': 'armor'}),
                                 ('The Copper Alembic', 13, 'shop', {'shop': 'alchemy'}), ('Loom & Needle', 18, 'shop', {'shop': 'tailor'}),
-                                ('The Salt Lantern', 22, 'inn', {}), ('Glimmer Jewels', 27, 'shop', {'shop': 'jeweler'})]:
+                                ('The Salt Lantern', 22, 'pub', {}), ('Glimmer Jewels', 27, 'shop', {'shop': 'jeweler'})]:
         door(name, x, 24, act, f'Browse {name}' if act == 'shop' else None, **extra)
     # shops + auction house
     for name, x, act, extra in [('Fletcher Quill', 56, 'shop', {'shop': 'bows'}), ('Tanner Hobb', 60, 'shop', {'shop': 'leather'}),
