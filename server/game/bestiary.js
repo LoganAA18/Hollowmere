@@ -24,6 +24,8 @@ const RANKS = {
 };
 const ELITE_CHANCE = 0.01;   // chance the first foe of a fight is an elite (Logan 2026-12-18: super rare, 1 in 100)
 // several foes at once are each weaker, so a group is about as dangerous as 1.5 to 2 normal foes
+// how likely a monster above your level is, by how many levels above (0 = your level or below)
+const ABOVE_WEIGHT = [1, 0.6, 0.3];
 const GROUP = { 1: { hp: 1, str: 1 }, 2: { hp: 0.7, str: 0.85 }, 3: { hp: 0.55, str: 0.72 }, 4: { hp: 0.45, str: 0.65 } };
 
 // ---------- monster moves ----------
@@ -252,7 +254,10 @@ function encounter(zoneId, playerLevel, rng, opts = {}) {
   const z = ZONE_DEFS[zoneId];
   const pick = list => { const t = list.reduce((a, [, w]) => a + w, 0); let x = rng() * t; for (const [id, w] of list) { x -= w; if (x < 0) return id; } return list[list.length - 1][0]; };
   const hi = Math.max(z.levels[0], Math.min(z.levels[1], playerLevel + 2));
-  const lvl = () => z.levels[0] + Math.floor(rng() * (hi - z.levels[0] + 1));
+  // levels above yours are rarer (fair fights, see monster-ai.js): +1 at 60%, +2 at 30% of the usual weight
+  const lvls = [];
+  for (let L = z.levels[0]; L <= hi; L++) lvls.push([L, ABOVE_WEIGHT[Math.max(0, L - playerLevel)] ?? 0.3]);
+  const lvl = () => pick(lvls);
   if (opts.boss || (opts.boss !== false && rng() < z.bossChance)) return [monsterAt(z.boss, z.levels[1], 'boss', 1, zoneId)];
   const n = Math.min(4, pick(z.groupSize));
   const out = [];
@@ -293,4 +298,4 @@ function monsterTable() {
   return out;
 }
 
-module.exports = { ROLES, RANKS, GROUP, ELITE_CHANCE, MOVES, MONSTER_DEFS, ZONE_DEFS, LOOT_ITEMS, XP_AT, GOLD_AT, dropsFor, monsterAt, encounter, helper, monsterTable };
+module.exports = { ROLES, RANKS, GROUP, ELITE_CHANCE, ABOVE_WEIGHT, MOVES, MONSTER_DEFS, ZONE_DEFS, LOOT_ITEMS, XP_AT, GOLD_AT, dropsFor, monsterAt, encounter, helper, monsterTable };

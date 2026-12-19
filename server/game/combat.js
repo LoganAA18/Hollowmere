@@ -13,6 +13,8 @@ const { MONSTERS, ZONES, CLASSES, ITEMS, DEFEAT, REST_SPOTS, SKILLS, EFFECTS, ST
 const C = require('./character');
 const B = require('./bestiary');
 const G = require('./gear');
+const MAI = require('./monster-ai');
+const { AI } = MAI;
 
 const MAX_FOES = 4;
 // Group battle tuning (see docs/group-battles.md).
@@ -243,6 +245,11 @@ function addEffect(ch, b, target, eff, source) {
     b.log.push(`${Your(target)} plating shrugs off ${EFFECTS[eff.id].name.toLowerCase()}.`);
     return false;
   }
+  // steady: no stun-lock (see monster-ai.js)
+  if (AI.enabled && target.kind === 'player' && (eff.id === 'stun' || eff.id === 'freeze') && (target.steadyUntil || 0) >= b.round) {
+    b.log.push(`${label(target)} ${verb(target, 'hold', 'holds')} steady.`);
+    return false;
+  }
   let turns = eff.turns;
   if (target.kind === 'player' && EFFECTS[eff.id].bad) turns -= kit(ch).twist.shorterBad || 0;
   if (turns <= 0) return false;
@@ -298,6 +305,7 @@ function tickEffects(ch, b, u) {
   for (const e of u.effects) e.turns -= 1;
   const ending = u.effects.filter(e => e.turns <= 0).map(e => e.id);
   u.effects = u.effects.filter(e => e.turns > 0);
+  if (u.kind === 'player' && (ending.includes('stun') || ending.includes('freeze'))) u.steadyUntil = b.round + AI.steadyRounds;
   if (ending.includes('overclock')) { addEffect(ch, b, u, { id: 'slow', turns: 2 }); b.log.push(`${Your(u)} gears overheat: slowed.`); }
   return canAct && alive(ch, u);
 }
@@ -358,7 +366,17 @@ function strike(ch, b, attacker, target, opts, rng) {
 
   const g = target.effects.find(e => e.id === 'guard');
   if (g) { dmg = Math.max(1, Math.floor(dmg / 2)); target.effects = target.effects.filter(e => e !== g); }
+  // the referee (monster-ai.js): no single monster turn, and no stretch between your turns, takes too much
+  const ft = attacker.kind === 'foe' && target.kind === 'player' && b.foeTurn && b.foeTurn.key === attacker.key ? b.foeTurn : null;
+  if (attacker.kind === 'foe' && target.kind === 'player' && AI.enabled) {
+    dmg = MAI.capHit(dmg, { maxHp: C.stats(tc).hp, rank: MAI.rankOf(attacker), top: MAI.topRank(b.foes),
+      turnDealt: ft ? ft.dealt[target.key] || 0 : 0, windowTaken: target.window || 0 });
+  }
   hurt(ch, b, target, dmg);
+  if (attacker.kind === 'foe' && target.kind === 'player') {
+    target.window = (target.window || 0) + dmg;
+    if (ft) ft.dealt[target.key] = (ft.dealt[target.key] || 0) + dmg;
+  }
   b.log.push(`${crit ? 'Critical! ' : ''}${label(attacker)} ${verb(attacker, 'hit', 'hits')} ${whom(target)} for ${dmg}${g ? ' (guarded)' : ''}.`);
   // monsters remember who hurt them (group fights: they often turn on that player)
   if (target.kind === 'foe' && attacker.kind !== 'foe') target.aggro = ownerUnit(b, attacker).key;
@@ -434,9 +452,22 @@ function advance(ch, b, rng) {
     const canAct = tickEffects(ch, b, u);
     if (checkEnd(ch, b, rng)) return b;
     if (!canAct) continue;
-    if (u.kind === 'player') { b.turn = u.key; b.turnNo = (b.turnNo || 0) + 1; return b; }
+    if (u.kind === 'player') {
+      // what the monsters took from this player since their last turn (balance tools read lastWindow)
+      u.lastWindow = u.window || 0; u.window = 0;
+      b.turn = u.key; b.turnNo = (b.turnNo || 0) + 1; return b;
+    }
     if (u.kind === 'pet' || u.kind === 'spirit') allyTurn(ch, b, u, rng);
-    else foeTurn(ch, b, u, rng);
+    else {
+      b.foeTurn = { key: u.key, dealt: {} };
+      foeTurn(ch, b, u, rng);
+      for (const [k, d] of Object.entries(b.foeTurn.dealt)) {
+        const pu = unitByKey(b, k);
+        if (pu) pu.bigTurn = Math.max(pu.bigTurn || 0, d / C.stats(own(ch, pu)).hp);
+      }
+      b.foeTurn = null;
+      u.hpAtTurn = u.hp;
+    }
     if (checkEnd(ch, b, rng)) return b;
   }
   return b;
@@ -558,13 +589,20 @@ function foeTurn(ch, b, foe, rng) {
   if (wind) {
     foe.effects = foe.effects.filter(e => e !== wind);
     b.log.push(`The ${foe.name} brings down its ${wind.move}!`);
-    strike(ch, b, foe, pickPlayer(ch, b, foe, rng), { power: wind.power }, rng);
+    // fair aim: it lands on the player it warned (if they're still standing)
+    const warned = AI.enabled && wind.at && players(b).find(u => u.key === wind.at && alive(ch, u));
+    strike(ch, b, foe, warned || pickPlayer(ch, b, foe, rng), { power: wind.power }, rng);
     return;
   }
+  if (AI.enabled) return smartFoeTurn(ch, b, foe, rng);
   const player = pickPlayer(ch, b, foe, rng);
   for (const id of foe.moves || []) if (tryMove(ch, b, foe, id, rng, player)) return;
+  foeAttack(ch, b, foe, player, rng);
+}
+
+// A basic attack. It sometimes goes at the companion (more often if it's a tank or on Protect).
+function foeAttack(ch, b, foe, player, rng) {
   const magic = foe.st.magic && rng() < 0.5;
-  // basic attacks sometimes go at the companion (more often if it's a tank)
   const pet = petOf(b, player);
   let target = player;
   if (pet && alive(ch, pet)) {
@@ -578,27 +616,93 @@ function foeTurn(ch, b, foe, rng) {
   if (dmg > 0 && foe.st.inflicts && target === player) tryInflict(ch, b, player, foe.st.inflicts, unitStats(ch, foe), rng);
 }
 
+const roleOf = foe => (B.MONSTER_DEFS[foe.id] || MONSTERS[foe.id] || {}).role || null;
+const POWERED = ['empower', 'fury', 'focus', 'surecrit', 'overclock'];
+
+// The monster brain (monster-ai.js): look at the fight, score every option, pick one.
+function smartFoeTurn(ch, b, foe, rng) {
+  const role = roleOf(foe);
+  if (foe.rank === 'normal' && !foe.boss && !foe.hesitated && rng() < AI.hesitate(foe.level || 1)) {
+    foe.hesitated = true; // never two turns in a row
+    b.log.push(MAI.hesitateLine(foe.name, role));
+    return;
+  }
+  foe.hesitated = false;
+  const live = players(b).filter(u => alive(ch, u));
+  const frac = u => getHp(ch, u) / unitStats(ch, u).maxHp;
+  const smarts = MAI.smartsOf(foe);
+  const hexMove = (foe.moves || []).map(id => B.MOVES[id]).find(mv => mv && mv.kind === 'hex');
+  let player;
+  const taunted = foe.taunt && foe.taunt.until >= b.round && live.find(u => u.key === foe.taunt.key);
+  if (taunted) player = taunted;
+  else if (live.length > 1) player = MAI.pickTarget(foe, live, { role, aggroKey: foe.aggro, frac, has: hasEffect, hexId: hexMove && hexMove.effect.id, smarts }, rng);
+  else player = live[0] || players(b)[0];
+
+  // the pack rule: only so many offensive specials per round from the whole pack
+  if (b.packRound !== b.round) { b.packRound = b.round; b.packUsed = 0; }
+  const packFull = !foe.boss && b.packUsed >= AI.packSpecials(players(b).filter(inFight).length);
+  const before = foe.hpAtTurn ?? foe.maxHp;
+  const ctx = {
+    foe, target: player, frac, has: hasEffect, allies: liveFoes(b), playerSide: b.allies.filter(u => alive(ch, u)),
+    hitHard: (before - foe.hp) / foe.maxHp > 0.2, powered: POWERED.some(id => hasEffect(player, id)),
+    steady: (player.steadyUntil || 0) >= b.round,
+  };
+  // the mood: who is winning? (both sides' average HP share)
+  const share = list => list.reduce((a, u) => a + Math.max(0, frac(u)), 0) / Math.max(1, list.length);
+  const { ease, push } = MAI.mood(share(players(b).filter(inFight)), share(b.foes), foe.boss);
+  const sharp = Math.max(0.1, Math.min(0.97, smarts - ease * 0.5 + push));
+  const plain = foe.rank === 'normal' && !foe.boss;
+  const sore = AI.dots.some(id => hasEffect(player, id));
+  const options = [{ id: null, mv: null, value: 1 }];
+  for (const id of foe.moves || []) {
+    const mv = B.MOVES[id];
+    if (!moveReady(ch, b, foe, id, player)) continue;
+    if (packFull && AI.offensive.includes(mv.kind)) continue;
+    if (mv.kind === 'call' && !foe.boss && (ease > 0 || frac(player) < AI.callBelow)) continue;
+    if (mv.kind === 'hex' && plain && sore && AI.dots.includes(mv.effect.id)) continue; // one sore at a time
+    // a move isn't always at hand; the mood makes them more or less likely
+    if (mv.kind !== 'enrage' && rng() >= (mv.chance ?? 1) * (1 - ease) * (1 + push)) continue;
+    options.push({ id, mv, value: MAI.score({ ...ctx, mv }) });
+  }
+  const pick = MAI.choose(options, sharp, rng);
+  if (pick.id && doMove(ch, b, foe, pick.id, rng, player)) {
+    if (!foe.boss && AI.offensive.includes(pick.mv.kind)) b.packUsed += 1;
+    return;
+  }
+  foeAttack(ch, b, foe, player, rng);
+}
+
 // Monster moves (see bestiary.js MOVES). Returns true if the monster used its turn.
 function tryMove(ch, b, foe, id, rng, player = pickPlayer(ch, b, foe, rng)) {
+  if (!moveReady(ch, b, foe, id, player)) return false;
+  const mv = B.MOVES[id];
+  if (mv.kind !== 'enrage' && rng() >= (mv.chance ?? 1)) return false;
+  return doMove(ch, b, foe, id, rng, player);
+}
+
+// Is this move off cooldown, and would it do anything right now?
+function moveReady(ch, b, foe, id, player) {
   const mv = B.MOVES[id];
   if (!mv || (foe.cds[id] || 0) > b.round) return false;
   const hurt = u => u.hp / u.maxHp;
   const once = () => foe.once.includes(id);
-  let ok;
   switch (mv.kind) {
-    case 'heal': ok = hurt(foe) < 0.5; break;
-    case 'mend': ok = liveFoes(b).some(f => hurt(f) < 0.6); break;
-    case 'shield': ok = !mv.effects.every(e => hasEffect(foe, e.id)); break;
-    case 'enrage': ok = !once() && hurt(foe) < mv.below; break;
+    case 'heal': return hurt(foe) < 0.5;
+    case 'mend': return liveFoes(b).some(f => hurt(f) < 0.6);
+    case 'shield': return !mv.effects.every(e => hasEffect(foe, e.id));
+    case 'enrage': return !once() && hurt(foe) < mv.below;
     // at most one call per fight (two for a boss), and helpers can't call more help
-    case 'call': ok = !once() && b.round >= 2 && liveFoes(b).length < (b.maxFoes || MAX_FOES) && !!foe.zone && (b.calls || 0) < (foe.boss ? 2 : 1); break;
-    case 'hex': ok = !hasEffect(player, mv.effect.id); break;
-    case 'rally': ok = liveFoes(b).some(f => !mv.effects.every(e => hasEffect(f, e.id))); break;
-    default: ok = true;
+    case 'call': return !once() && b.round >= 2 && liveFoes(b).length < (b.maxFoes || MAX_FOES) && !!foe.zone && (b.calls || 0) < (foe.boss ? 2 : 1);
+    case 'hex': return !hasEffect(player, mv.effect.id);
+    case 'rally': return liveFoes(b).some(f => !mv.effects.every(e => hasEffect(f, e.id)));
+    default: return true;
   }
-  if (!ok) return false;
-  if (mv.kind !== 'enrage' && rng() >= (mv.chance ?? 1)) return false;
+}
+
+function doMove(ch, b, foe, id, rng, player) {
+  const mv = B.MOVES[id];
   if (mv.cd) foe.cds[id] = b.round + mv.cd + 1;
+  const hurt = u => u.hp / u.maxHp;
   const who = `The ${foe.name}`;
   switch (mv.kind) {
     case 'heal': {
@@ -630,8 +734,8 @@ function tryMove(ch, b, foe, id, rng, player = pickPlayer(ch, b, foe, rng)) {
       b.log.push(`${who} calls for help! A ${u.name} answers.`); break;
     }
     case 'slam':
-      foe.effects.push({ id: 'windup', turns: 2, power: mv.power, move: mv.name });
-      b.log.push(`${who} winds up a ${mv.name}! Brace yourself.`); break;
+      foe.effects.push({ id: 'windup', turns: 2, power: mv.power, move: mv.name, at: player.key });
+      b.log.push(b.group ? `${who} winds up a ${mv.name} at ${player.name}! Brace!` : `${who} winds up a ${mv.name}! Brace yourself.`); break;
     case 'flurry': {
       b.log.push(`${who} uses ${mv.name}!`);
       for (let i = 0; i < mv.hits && getHp(ch, player) > 0; i++) strike(ch, b, foe, player, { power: mv.power }, rng);
