@@ -50,6 +50,9 @@ const TAME = {
   petHpMult: 0.8,            // companion HP = player HP formula x this
   koRecover: 0.5,            // a knocked-out companion is back at this share of HP after the fight
   targetChance: { tank: 0.5, default: 0.25 }, // chance a monster's basic attack goes at your companion
+  protectDraw: 0.25,         // Protect stance: this much more often the monster goes for your companion instead of you
+  stances: ['attack', 'follow', 'protect'],
+  movesAtStart: 1,           // wild moves a new companion knows (bond adds more in step 5)
   // How each role spreads its stat points (shares add up to 1).
   roleSpread: {
     tank:       { str: 0.20, agi: 0.10, int: 0.05, vit: 0.35, spi: 0.20, luk: 0.10 },

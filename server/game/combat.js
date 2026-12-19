@@ -278,6 +278,7 @@ function strike(ch, b, attacker, target, opts, rng) {
   }
   if (attacker.kind === 'pet' && hasEffect(me(b), 'bond')) heal(ch, b, Math.round(dmg * 0.3), 'Wild Bond');
   if (target.kind === 'player') {
+    if (attacker.kind === 'foe') b.lastHitBy = attacker.key;
     target.resolve = Math.min(MAX_RESOLVE, target.resolve + 1);
     const sn = target.effects.find(e => e.id === 'snare');
     if (sn && attacker.kind === 'foe' && attacker.hp > 0) {
@@ -346,8 +347,95 @@ function advance(ch, b, rng) {
 function allyTurn(ch, b, u, rng) {
   const targets = liveFoes(b);
   if (!targets.length) return;
-  const magic = u.kind === 'pet' && unitStats(ch, u).magic;
-  strike(ch, b, u, targets[Math.floor(rng() * targets.length)], magic ? { magic: true } : {}, rng);
+  if (u.kind === 'pet') return petTurn(ch, b, u, rng);
+  strike(ch, b, u, targets[Math.floor(rng() * targets.length)], {}, rng);
+}
+
+// ---------- companion turns (taming step 3) ----------
+// Stance: attack = goes for the weakest foe to finish it; follow = hits what you last hit;
+// protect = stays by you, hits whatever last hit you, draws more attacks, and puts its shields on you.
+// A companion never attacks a monster you are trying to tame.
+function petTurn(ch, b, u, rng) {
+  const pet = ch.pets.find(x => x.uid === u.uid);
+  const stance = (pet && pet.stance) || 'follow';
+  const foes = liveFoes(b);
+  const pool = foes.filter(f => !f.quality); // quality is rolled on your first tame try
+  const pickFrom = list => {
+    if (stance === 'attack') return list.reduce((a, f) => (f.hp < a.hp ? f : a));
+    if (stance === 'protect') return list.find(f => f.key === b.lastHitBy) || list[0];
+    return list.find(f => f.key === b.lastTarget) || list[0];
+  };
+  const target = pool.length ? pickFrom(pool) : null;
+  for (const id of C.petMoves(pet)) if (petTryMove(ch, b, u, id, target, stance, rng)) return;
+  if (!target) { b.log.push(`${u.name} circles the ${foes[0].name}, holding back.`); return; }
+  const magic = unitStats(ch, u).magic;
+  strike(ch, b, u, target, magic ? { magic: true } : {}, rng);
+}
+
+function petTryMove(ch, b, u, id, target, stance, rng) {
+  const mv = B.MOVES[id];
+  u.cds = u.cds || {}; u.once = u.once || [];
+  if (!mv || (u.cds[id] || 0) > b.round) return false;
+  const player = me(b);
+  const frac = x => getHp(ch, x) / unitStats(ch, x).maxHp;
+  let ok;
+  switch (mv.kind) {
+    case 'heal': ok = frac(u) < 0.5; break;
+    case 'mend': ok = frac(player) < 0.6; break;
+    case 'shield': { const who = stance === 'protect' ? player : u; ok = !mv.effects.every(e => hasEffect(who, e.id)); break; }
+    case 'enrage': ok = !u.once.includes(id) && frac(u) < mv.below; break;
+    case 'rally': ok = !mv.effects.every(e => hasEffect(player, e.id)); break;
+    case 'call': ok = !!target && liveFoes(b).filter(f => !f.quality).length > 1; break; // swarm: worth it vs groups
+    case 'hex': ok = !!target && !hasEffect(target, mv.effect.id); break;
+    default: ok = !!target;
+  }
+  if (!ok) return false;
+  if (mv.kind !== 'enrage' && rng() >= (mv.chance ?? 1)) return false;
+  if (mv.cd) u.cds[id] = b.round + mv.cd + 1;
+  const who = u.name;
+  const magic = !!mv.magic || unitStats(ch, u).magic;
+  switch (mv.kind) {
+    case 'heal': {
+      const max = unitStats(ch, u).maxHp, before = u.hp;
+      setHp(ch, u, u.hp + Math.round(max * mv.pct));
+      b.log.push(`${who} uses ${mv.name} and recovers ${u.hp - before} HP.`); break;
+    }
+    case 'mend': b.log.push(`${who} uses ${mv.name}.`); heal(ch, b, Math.round(C.stats(ch).hp * mv.pct * 0.6), who); break;
+    case 'shield': case 'enrage': {
+      const to = mv.kind === 'shield' && stance === 'protect' ? player : u;
+      for (const e of mv.effects) addEffect(ch, b, to, e);
+      if (mv.kind === 'enrage') u.once.push(id);
+      b.log.push(mv.kind === 'enrage' ? `${who} flies into a rage!` : `${who} uses ${mv.name}${to === player ? ' on you' : ''}.`); break;
+    }
+    case 'rally':
+      for (const e of mv.effects) addEffect(ch, b, player, e);
+      b.log.push(`${who} lets out a ${mv.name}! You feel inspired.`); break;
+    case 'call': // a swarm companion calls its kin to nip at every foe
+      b.log.push(`${who} calls its kin! They swarm the foes.`);
+      for (const f of liveFoes(b).filter(f => !f.quality)) strike(ch, b, u, f, { power: 0.4 }, rng);
+      break;
+    case 'slam':
+      b.log.push(`${who} uses ${mv.name}!`);
+      strike(ch, b, u, target, { power: mv.power * 0.8 }, rng); break;
+    case 'flurry':
+      b.log.push(`${who} uses ${mv.name}!`);
+      for (let i = 0; i < mv.hits && target.hp > 0; i++) strike(ch, b, u, target, { power: mv.power }, rng);
+      break;
+    case 'hex': {
+      b.log.push(`${who} uses ${mv.name}!`);
+      const d = strike(ch, b, u, target, { power: mv.power, magic }, rng);
+      if (d > 0 && target.hp > 0) tryInflict(ch, b, target, { ...mv.effect, chance: 1 }, unitStats(ch, u), rng);
+      break;
+    }
+    case 'drain': {
+      b.log.push(`${who} uses ${mv.name}!`);
+      const d = strike(ch, b, u, target, { power: mv.power, magic }, rng);
+      if (d > 0) setHp(ch, u, u.hp + Math.round(d * mv.heal));
+      break;
+    }
+    default: return false;
+  }
+  return true;
 }
 
 function foeTurn(ch, b, foe, rng) {
@@ -367,7 +455,8 @@ function foeTurn(ch, b, foe, rng) {
   let target = player;
   if (pet) {
     const role = MONSTERS[pet.id] && MONSTERS[pet.id].role;
-    const tc = D.TAME.targetChance[role] ?? D.TAME.targetChance.default;
+    const owned = ch.pets.find(x => x.uid === pet.uid);
+    const tc = (D.TAME.targetChance[role] ?? D.TAME.targetChance.default) + (owned && owned.stance === 'protect' ? D.TAME.protectDraw : 0);
     if (rng() < tc) target = pet;
   }
   const dmg = strike(ch, b, foe, target, { magic }, rng);
@@ -487,7 +576,9 @@ function act(ch, b, action, rng = Math.random) {
   if (b.turn !== self.key) throw new C.GameError("It's not your turn.");
   const pick = () => {
     const live = liveFoes(b);
-    return live.find(f => f.key === (action && action.target)) || live[0];
+    const t = live.find(f => f.key === (action && action.target)) || live[0];
+    if (t) b.lastTarget = t.key;
+    return t;
   };
 
   switch (action && action.type) {
@@ -795,4 +886,4 @@ function startEncounter(ch, monsterId, level, placeName, rng = Math.random) {
   return b;
 }
 
-module.exports = { startEncounter, startBattle, act, tameChance, fleeChance, rollQuality, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };
+module.exports = { __petTurn: petTurn, startEncounter, startBattle, act, tameChance, fleeChance, rollQuality, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };

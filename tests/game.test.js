@@ -897,3 +897,41 @@ test('companions step 2: old saves get levels, quality and HP', () => {
   assert.ok(p.level >= 1 && p.level <= 12);
   assert.equal(p.hp, C.petStats(loaded, p).hp);
 });
+
+test('companions step 3: companions use their first wild move and never hit a monster you are taming', () => {
+  const ch = C.createCharacter('Mover', 'human');
+  ch.level = 10; C.rest(ch);
+  const pet = C.makePet(ch, 'reedskulk', 10, 'common', 'p1'); // move: Rending Bite
+  ch.pets.push(pet); ch.activePet = 'p1';
+  assert.deepEqual(C.petMoves(pet), ['rend']);
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.99, { foes: ['mirebeetle'] });
+  const foe = b.foes[0];
+  foe.quality = 'common'; // you've tried to tame it
+  const hp = foe.hp;
+  const u = b.allies.find(x => x.kind === 'pet');
+  for (let i = 0; i < 5; i++) { b.round = i + 1; Combat.__petTurn(ch, b, u, () => 0.1); }
+  assert.equal(foe.hp, hp, 'held back');
+  assert.ok(b.log.some(l => l.includes('holding back')));
+  delete foe.quality;
+  Combat.__petTurn(ch, b, u, () => 0.1);
+  assert.ok(b.log.some(l => l.includes('Rending Bite')));
+  assert.ok(foe.hp < hp);
+});
+
+test('companions step 3: stances pick targets; protect puts shields on you', () => {
+  const ch = C.createCharacter('Stance', 'human');
+  ch.level = 10; C.rest(ch);
+  const pet = C.makePet(ch, 'mirebeetle', 10, 'common', 'p1'); // tank, move: Shell Up
+  ch.pets.push(pet); ch.activePet = 'p1';
+  pet.stance = 'protect';
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.99, { foes: ['sludgepup', 'reedskulk'] });
+  const u = b.allies.find(x => x.kind === 'pet');
+  b.allies[0].effects = [];
+  Combat.__petTurn(ch, b, u, () => 0.1);
+  assert.ok(b.allies[0].effects.some(e => e.id === 'guard'), 'shell on you');
+  // attack stance goes for the weakest foe
+  pet.stance = 'attack'; u.cds = {};
+  b.foes[1].hp = 2; const before0 = b.foes[0].hp;
+  Combat.__petTurn(ch, b, u, () => 0.99);
+  assert.equal(b.foes[0].hp, before0);
+});

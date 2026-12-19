@@ -245,7 +245,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'market.list', 'market.buy', 'market.cancel']);
+  'pet.active', 'pet.release', 'pet.stance', 'market.list', 'market.buy', 'market.cancel']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -414,6 +414,12 @@ const HANDLERS = {
     nickname = String(nickname || '').trim();
     if (!/^[A-Za-z][A-Za-z ']{1,15}$/.test(nickname)) throw new C.GameError('Use 2 to 16 letters.');
     pet.nickname = nickname;
+  },
+  'pet.stance'(p, { uid, stance }) {
+    const pet = p.ch.pets.find(x => x.uid === uid);
+    if (!pet) throw new C.GameError('No such companion.');
+    if (!require('./data').TAME.stances.includes(stance)) throw new C.GameError('Unknown stance.');
+    pet.stance = stance;
   },
 
   // ---- combat ----

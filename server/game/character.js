@@ -1,4 +1,6 @@
 const D = require('./data');
+const { MOVES } = require('./bestiary');
+const B_MOVE_NAME = id => (MOVES[id] ? MOVES[id].name : id);
 const { RACES, LEGACY_RACES, CLASSES, ITEMS, NOVICE, SKILLS, STAT_RULES: R, PROMOTIONS } = D;
 
 const STAT_KEYS = R.keys;
@@ -161,9 +163,15 @@ function petStats(ch, pet) {
   return out;
 }
 
+// Moves a companion knows: the first of its wild moves now; bond unlocks more later (step 5).
+function petMoves(pet) {
+  const all = (D.MONSTERS[pet.id] && D.MONSTERS[pet.id].moves) || [];
+  return all.slice(0, T.movesAtStart + (pet.extraMoves || 0));
+}
+
 // A freshly tamed (or bred) companion at a level, at full HP.
 function makePet(ch, id, level, quality, uid) {
-  const pet = { uid, id, nickname: D.MONSTERS[id].name, quality: quality || 'common', level: 1, xp: 0, hp: 0 };
+  const pet = { uid, id, nickname: D.MONSTERS[id].name, quality: quality || 'common', level: 1, xp: 0, hp: 0, stance: 'follow' };
   pet.level = Math.max(1, Math.min(level || 1, petMaxLevel(ch, pet)));
   pet.hp = petStats(ch, pet).hp;
   return pet;
@@ -189,13 +197,14 @@ function fixPet(ch, pet) {
   if (!pet.level) pet.level = Math.max(1, Math.min(ch.level, (D.MONSTERS[pet.id] && D.MONSTERS[pet.id].level) || ch.level));
   pet.level = Math.min(pet.level, Math.max(1, petMaxLevel(ch, pet)));
   if (pet.xp == null) pet.xp = 0;
+  if (!T.stances.includes(pet.stance)) pet.stance = 'follow';
   const max = petStats(ch, pet).hp;
   if (pet.hp == null || pet.hp > max) pet.hp = max;
 }
 
 function petView(ch, pet) {
   const s = petStats(ch, pet);
-  return { ...pet, stats: s, maxHp: s.hp, xpNext: pet.level >= petMaxLevel(ch, pet) ? null : petXpForLevel(pet.level), maxLevel: petMaxLevel(ch, pet) };
+  return { ...pet, stats: s, maxHp: s.hp, moves: petMoves(pet).map(id => ({ id, name: B_MOVE_NAME(id) })), xpNext: pet.level >= petMaxLevel(ch, pet) ? null : petXpForLevel(pet.level), maxLevel: petMaxLevel(ch, pet) };
 }
 
 function title(ch) {
@@ -419,5 +428,5 @@ module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
-  GameError, MAX_PETS, STAT_KEYS, petStats, makePet, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
+  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, makePet, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
 };
