@@ -61,7 +61,12 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
   nameFoes(foes);
   const allies = [{ key: 'p:' + ch.name, kind: 'player', name: ch.name, effects: [], resolve: 0, combo: 0, charge: 0 }];
   const pet = activePet(ch);
-  if (pet) allies.push({ key: 'pet', kind: 'pet', name: pet.nickname, id: pet.id, effects: [] });
+  if (pet) {
+    C.fixPet(ch, pet);
+    const maxHp = C.petStats(ch, pet).hp;
+    if (pet.hp <= 0) pet.hp = Math.max(1, Math.round(maxHp * D.TAME.koRecover));
+    allies.push({ key: 'pet', kind: 'pet', name: pet.nickname, id: pet.id, uid: pet.uid, hp: pet.hp, maxHp, effects: [] });
+  }
   const where = ZONES[zoneId] ? ZONES[zoneId].name : 'shadows';
   const b = {
     zone: zoneId, round: 0, queue: [], turn: null,
@@ -100,11 +105,10 @@ function unitStats(ch, u) {
     // The spirit beast is wild magic: it grows with your Luck and Spirit like a companion does.
     if (u.kind === 'spirit') s = { atk: C.spiritAtk(p, ch.level), matk: p.matk, def: p.def, mdef: p.mdef, spd: p.spd, dodge: 0, crit: 0.1, maxHp: 1 };
     else {
-      // Companions grow with you: their own strength plus your Luck and Spirit (your bond with beasts).
-      const m = MONSTERS[u.id];
-      const e = k => C.effective(p[k]);
-      const atk = m.str * 0.6 + 0.8 * e('luk') + 0.5 * e('spi') + 0.6 * ch.level;
-      s = { atk, matk: atk, def: m.def, mdef: m.def, spd: m.agi + 0.6 * ch.level, dodge: 0, crit: 0.05 + 0.001 * e('luk'), maxHp: 1 };
+      // Companions: their own six stats from quality, level and role, plus a share of your Spirit and Luck.
+      const pet = ch.pets.find(x => x.uid === u.uid);
+      const ps = C.petStats(ch, pet);
+      s = { atk: ps.atk, matk: ps.matk, def: ps.def, mdef: ps.mdef, spd: ps.spd, dodge: ps.dodge, crit: ps.crit, maxHp: ps.hp, magic: ps.magic };
     }
   } else {
     s = { atk: u.st.str, matk: u.st.str, def: u.st.def, mdef: u.st.mdef, spd: u.st.agi,
@@ -120,12 +124,12 @@ function unitStats(ch, u) {
   return s;
 }
 
-const getHp = (ch, u) => (u.kind === 'player' ? ch.hp : u.hp);
+const getHp = (ch, u) => (u.kind === 'player' ? ch.hp : u.kind === 'spirit' ? 1 : u.hp);
 function setHp(ch, u, v) {
   if (u.kind === 'player') ch.hp = Math.max(0, Math.min(C.stats(ch).hp, v));
-  else if (u.kind === 'foe') u.hp = Math.max(0, Math.min(u.maxHp, v));
+  else if (u.kind === 'foe' || u.kind === 'pet') u.hp = Math.max(0, Math.min(u.maxHp, v));
 }
-const alive = (ch, u) => (u.kind === 'pet' ? true : u.kind === 'spirit' ? u.turnsLeft > 0 : getHp(ch, u) > 0);
+const alive = (ch, u) => (u.kind === 'spirit' ? u.turnsLeft > 0 : getHp(ch, u) > 0);
 const liveFoes = b => b.foes.filter(f => f.hp > 0);
 const label = u => (u.kind === 'player' ? 'You' : u.kind === 'foe' ? `The ${u.name}` : u.name);
 const verb = (u, you, them) => (u.kind === 'player' ? you : them);
@@ -342,7 +346,8 @@ function advance(ch, b, rng) {
 function allyTurn(ch, b, u, rng) {
   const targets = liveFoes(b);
   if (!targets.length) return;
-  strike(ch, b, u, targets[Math.floor(rng() * targets.length)], {}, rng);
+  const magic = u.kind === 'pet' && unitStats(ch, u).magic;
+  strike(ch, b, u, targets[Math.floor(rng() * targets.length)], magic ? { magic: true } : {}, rng);
 }
 
 function foeTurn(ch, b, foe, rng) {
@@ -357,8 +362,16 @@ function foeTurn(ch, b, foe, rng) {
   }
   for (const id of foe.moves || []) if (tryMove(ch, b, foe, id, rng)) return;
   const magic = foe.st.magic && rng() < 0.5;
-  const dmg = strike(ch, b, foe, player, { magic }, rng);
-  if (dmg > 0 && foe.st.inflicts) tryInflict(ch, b, player, foe.st.inflicts, unitStats(ch, foe), rng);
+  // basic attacks sometimes go at your companion (more often if it's a tank)
+  const pet = b.allies.find(u => u.kind === 'pet' && alive(ch, u));
+  let target = player;
+  if (pet) {
+    const role = MONSTERS[pet.id] && MONSTERS[pet.id].role;
+    const tc = D.TAME.targetChance[role] ?? D.TAME.targetChance.default;
+    if (rng() < tc) target = pet;
+  }
+  const dmg = strike(ch, b, foe, target, { magic }, rng);
+  if (dmg > 0 && foe.st.inflicts && target === player) tryInflict(ch, b, player, foe.st.inflicts, unitStats(ch, foe), rng);
 }
 
 // Monster moves (see bestiary.js MOVES). Returns true if the monster used its turn.
@@ -438,10 +451,29 @@ function tryMove(ch, b, foe, id, rng) {
 }
 
 // Ends the fight if one side is down. Returns true when over.
+// Copies the companion's fight HP back onto the saved companion.
+function syncPet(ch, b) {
+  const u = b.allies.find(x => x.kind === 'pet');
+  const pet = u && ch.pets.find(x => x.uid === u.uid);
+  if (pet && !b.petSettled) pet.hp = u.hp;
+  return { u, pet };
+}
+
+// After a fight a knocked-out companion is back on its feet at half HP.
+function petAfterFight(ch, b) {
+  const { u, pet } = syncPet(ch, b);
+  if (pet && pet.hp <= 0) pet.hp = Math.max(1, Math.round(u.maxHp * D.TAME.koRecover));
+  b.petSettled = true; // the fight is over: keep the saved HP as it is now
+}
+
 function checkEnd(ch, b, rng) {
   for (const f of b.foes) {
     if (f.hp <= 0 && !f.down) { f.down = true; f.effects = []; b.defeated.push(f); b.log.push(`The ${f.name} falls.`); }
   }
+  for (const u of b.allies) {
+    if (u.kind === 'pet' && u.hp <= 0 && !u.down) { u.down = true; u.effects = []; b.log.push(`${u.name} is knocked out!`); }
+  }
+  syncPet(ch, b);
   if (ch.hp <= 0) { defeat(ch, b); return true; }
   if (!liveFoes(b).length) { win(ch, b, rng); return true; }
   return false;
@@ -496,11 +528,11 @@ function act(ch, b, action, rng = Math.random) {
       if (!t.quality) t.quality = rollQuality(ch, rng); // hidden until it joins you
       if (rng() < tameChance(ch, b, t)) {
         const uid = Date.now().toString(36) + Math.floor(rng() * 1e6).toString(36);
-        const pet = { uid, id: t.id, nickname: MONSTERS[t.id].name, quality: t.quality };
+        const pet = C.makePet(ch, t.id, t.level, t.quality, uid);
         ch.pets.push(pet);
         if (!ch.activePet) ch.activePet = uid;
         const q = qualityDef(t.quality);
-        b.log.push(`The ${t.name} bows its head. It joins you! (${q.name})`);
+        b.log.push(`The ${t.name} bows its head. It joins you! (${q.name}, Lv ${pet.level})`);
         b.foes = b.foes.filter(f => f !== t);
         b.tamed = (b.tamed || 0) + 1;
       } else if (rng() < fleeChance(t)) {
@@ -524,7 +556,7 @@ function act(ch, b, action, rng = Math.random) {
       if (liveFoes(b).some(f => f.boss)) { b.log.push("There's no escaping this one!"); break; }
       const fastest = Math.max(...liveFoes(b).map(f => unitStats(ch, f).spd));
       const p = Math.min(0.9, Math.max(0.1, 0.5 + (s.spd - fastest) * 0.05));
-      if (rng() < p) { b.log.push('You slip away into the reeds.'); b.over = true; b.result = 'fled'; b.turn = null; return b; }
+      if (rng() < p) { b.log.push('You slip away into the reeds.'); b.over = true; b.result = 'fled'; b.turn = null; petAfterFight(ch, b); return b; }
       b.log.push("You can't get away!");
       break;
     }
@@ -638,9 +670,9 @@ function useSkill(ch, b, self, sk, pick, rng) {
   if (sk.drain && dealt > 0) heal(ch, b, Math.round(dealt * sk.drain), 'Drain');
   if (k.twist.skillDrain && dealt > 0) heal(ch, b, Math.round(dealt * k.twist.skillDrain), 'Hunger');
 
-  const pet = b.allies.find(u => u.kind === 'pet');
+  const pet = b.allies.find(u => u.kind === 'pet' && alive(ch, u));
   if (sk.petStrikes || sk.petAll) {
-    if (!pet) b.log.push('You have no companion with you!');
+    if (!pet) b.log.push(b.allies.some(u => u.kind === 'pet') ? 'Your companion is knocked out!' : 'You have no companion with you!');
     else if (sk.petStrikes) for (let i = 0; i < sk.petStrikes; i++) { const t = pick(); if (t) strike(ch, b, pet, t, {}, rng); }
     else for (const t of liveFoes(b)) strike(ch, b, pet, t, { power: sk.petAll }, rng);
   }
@@ -692,6 +724,9 @@ function defeat(ch, b) {
   const xp = C.loseXp(ch, DEFEAT.xpLoss);
   C.rest(ch);
   ch.zone = null;
+  syncPet(ch, b);
+  b.petSettled = true;
+  C.rest(ch); // you and your companions wake rested
   b.log.push(`You collapse. You wake at ${REST_SPOTS[ch.restSpot].name}, short ${gold} gold and ${xp} XP.`);
   b.over = true; b.result = 'defeat'; b.turn = null;
 }
@@ -699,6 +734,7 @@ function defeat(ch, b) {
 function win(ch, b, rng) {
   b.over = true; b.turn = null;
   b.result = b.defeated.length ? 'victory' : b.tamed ? 'tamed' : 'escaped';
+  petAfterFight(ch, b);
   const rewards = b.defeated.map(f => f.reward).filter(Boolean);
   if (!rewards.length) return;
   let gold = 0, xp = 0;
@@ -722,6 +758,9 @@ function win(ch, b, rng) {
   b.log.push(`Victory! +${xp} XP, +${gold} gold.`);
   if (loot.length) b.log.push(`Found: ${loot.map(id => ITEMS[id].rarity && ITEMS[id].stats ? `${ITEMS[id].name} (${G.RARITY[ITEMS[id].rarity].name})` : ITEMS[id].name).join(', ')}.`);
   b.log.push(...C.gainXp(ch, xp));
+  // the companion that fought with you (even if knocked out) earns a share
+  const { pet } = syncPet(ch, b);
+  if (pet) b.log.push(...C.petGainXp(ch, pet, Math.round(xp * D.TAME.petXpShare)));
   b.loot = loot;
 }
 
@@ -736,7 +775,7 @@ function view(ch, b) {
     me: { effects: fx(self), resolve: self.resolve, combo: self.combo, charge: self.charge },
     used: b.used,
     readyAt: b.readyAt || {},
-    pet: b.allies.find(u => u.kind === 'pet') ? { name: b.allies.find(u => u.kind === 'pet').name } : null,
+    pet: (u => u ? { name: u.name, hp: Math.max(0, u.hp), maxHp: u.maxHp, down: u.hp <= 0 } : null)(b.allies.find(u => u.kind === 'pet')),
     spirit: b.allies.find(u => u.kind === 'spirit' && u.turnsLeft > 0) ? true : false,
     foes: b.foes.map(f => ({ key: f.key, name: f.name, level: f.level, hp: f.hp, maxHp: f.maxHp, boss: f.boss, rank: f.rank, effects: fx(f) })),
     next: b.queue.map(k => unitByKey(b, k)).filter(u => u && alive(ch, u)).map(u => (u.kind === 'player' ? 'You' : u.name)),

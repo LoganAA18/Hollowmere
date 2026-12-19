@@ -825,3 +825,75 @@ test('taming step 1: quality is rolled hidden, kept on the companion, never Myth
   const elite = { quality: 'legendary', rank: 'elite' };
   assert.ok(Math.abs(Combat.fleeChance(elite) - 0.45) < 1e-9);
 });
+
+test('companions step 2: stat total follows the formula and the role spread', () => {
+  const ch = C.createCharacter('Form', 'human');
+  ch.level = 41;
+  const pet = { uid: 'w', id: 'briarwolf', nickname: 'Wolf', quality: 'rare', level: 41, xp: 0, hp: 1 };
+  ch.pets.push(pet);
+  const s = C.petStats(ch, pet);
+  // 30 + 3.6 x 40 = 174, plus 10% of your Spirit + Luck (5 + 5) = 175
+  assert.equal(s.total, 175);
+  assert.equal(s.role, 'skirmisher');
+  assert.ok(s.agi > s.str && s.str > s.vit && s.int < s.spi);
+  assert.ok(s.hp > 50 && s.atk > 20);
+});
+
+test('companions step 2: level cap is your level, then 100 / 125 / 200 by quality', () => {
+  const ch = C.createCharacter('Caps', 'human');
+  ch.level = 20;
+  const mk = q => ({ uid: q, id: 'sludgepup', nickname: 'x', quality: q, level: 1, xp: 0, hp: 1 });
+  assert.equal(C.petMaxLevel(ch, mk('mythic')), 20);
+  ch.level = 100;
+  assert.equal(C.petMaxLevel(ch, mk('common')), 100);
+  assert.equal(C.petMaxLevel(ch, mk('notable')), 100);
+  assert.equal(C.petMaxLevel(ch, mk('legendary')), 125);
+  assert.equal(C.petMaxLevel(ch, mk('mythic')), 200);
+  assert.ok(C.petXpForLevel(100) === C.xpForLevel(100) * 3);
+  const p = mk('common'); ch.level = 3;
+  C.petGainXp(ch, p, 1e9);
+  assert.equal(p.level, 3, 'never above you');
+});
+
+test('companions step 2: a tamed monster joins at its level (capped at yours) with full HP', () => {
+  const ch = C.createCharacter('Join', 'human');
+  ch.level = 5;
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0, { foes: ['sludgepup'] });
+  b.foes[0].level = 9; // stronger than you: joins at your level
+  b.foes[0].hp = 1;
+  Combat.act(ch, b, { type: 'tame', target: 'f0' }, () => 0.01);
+  const pet = ch.pets[0];
+  assert.equal(pet.level, 5);
+  assert.equal(pet.hp, C.petStats(ch, pet).hp);
+});
+
+test('companions step 2: companions get knocked out, earn half XP, and are back at half HP after', () => {
+  const ch = C.createCharacter('Kayo', 'human');
+  ch.level = 5; C.rest(ch);
+  const pet = C.makePet(ch, 'sludgepup', 3, 'common', 'p1');
+  ch.pets.push(pet); ch.activePet = 'p1';
+  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { foes: ['sludgepup'] });
+  const u = b.allies.find(x => x.kind === 'pet');
+  assert.ok(u && u.maxHp === pet.hp);
+  u.hp = 0;
+  b.foes[0].hp = 1;
+  let guard = 0;
+  while (!b.over && guard++ < 20) Combat.act(ch, b, { type: 'attack' }, () => 0.5);
+  assert.equal(b.result, 'victory');
+  assert.ok(b.log.some(l => l.includes('is knocked out')));
+  assert.equal(pet.hp, Math.round(C.petStats(ch, pet).hp * 0.5));
+  assert.ok(pet.xp > 0 || pet.level > 3, 'earned XP');
+  C.rest(ch);
+  assert.equal(pet.hp, C.petStats(ch, pet).hp, 'resting heals companions');
+});
+
+test('companions step 2: old saves get levels, quality and HP', () => {
+  const ch = C.createCharacter('Old', 'human');
+  ch.level = 12;
+  ch.pets = [{ uid: 'o', id: 'sludgepup', nickname: 'Goo' }];
+  const loaded = C.load(JSON.parse(JSON.stringify(ch)));
+  const p = loaded.pets[0];
+  assert.equal(p.quality, 'common');
+  assert.ok(p.level >= 1 && p.level <= 12);
+  assert.equal(p.hp, C.petStats(loaded, p).hp);
+});

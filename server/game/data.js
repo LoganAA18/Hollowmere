@@ -41,6 +41,24 @@ const TAME = {
     { id: 'legendary', name: 'Legendary', weight: 0.005, flee: 0.35, growth: 4.35 },
     { id: 'mythic',    name: 'Mythic',    weight: 0,     flee: 0.35, growth: 4.8 }, // never wild: evolving or breeding only
   ],
+  // ---- companions (step 2) ----
+  // Max companion level by quality. Below Lv 100 a companion is also capped at your level.
+  maxLevel: { common: 100, uncommon: 100, rare: 100, notable: 100, legendary: 125, mythic: 200 },
+  petXpShare: 0.5,           // companions earn half the XP of each fight they're in
+  xpPast100Mult: 3,          // levels past 100 need this many times the XP
+  tamerBonus: 0.10,          // share of your Spirit + Luck added to every companion's stat total
+  petHpMult: 0.8,            // companion HP = player HP formula x this
+  koRecover: 0.5,            // a knocked-out companion is back at this share of HP after the fight
+  targetChance: { tank: 0.5, default: 0.25 }, // chance a monster's basic attack goes at your companion
+  // How each role spreads its stat points (shares add up to 1).
+  roleSpread: {
+    tank:       { str: 0.20, agi: 0.10, int: 0.05, vit: 0.35, spi: 0.20, luk: 0.10 },
+    brute:      { str: 0.40, agi: 0.10, int: 0.05, vit: 0.25, spi: 0.10, luk: 0.10 },
+    skirmisher: { str: 0.25, agi: 0.30, int: 0.05, vit: 0.15, spi: 0.10, luk: 0.15 },
+    caster:     { str: 0.05, agi: 0.15, int: 0.40, vit: 0.10, spi: 0.20, luk: 0.10 },
+    support:    { str: 0.05, agi: 0.10, int: 0.20, vit: 0.20, spi: 0.35, luk: 0.10 },
+    swarm:      { str: 0.20, agi: 0.20, int: 0.10, vit: 0.15, spi: 0.10, luk: 0.25 },
+  },
   // Fight-log hints by how good the odds are (highest threshold first).
   hints: [
     [0.60, 'looks at you, unsure.'],

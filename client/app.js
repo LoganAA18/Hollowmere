@@ -416,7 +416,7 @@
         m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
         m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
         m.race === 'automaton' ? h('span', { class: 'pill' }, `Charge ${b.me.charge}/3`) : null,
-        b.pet ? h('span', { class: 'pill' }, `With you: ${b.pet.name}`) : null,
+        b.pet ? h('span', { class: 'pill' + (b.pet.down ? ' fx bad' : '') }, b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp} HP`) : null,
         b.spirit ? h('span', { class: 'pill fx good' }, 'Spirit beast') : null,
         pills(b.me.effects)),
       h('div', { class: 'log', id: 'blog' }, b.log.map(line => h('p', null, line))),
@@ -485,7 +485,7 @@
       h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
       h('div', { class: 'section-title' }, `Companions (${m.pets.length}/6)`),
       m.pets.length ? h('div', { class: 'list' }, m.pets.map(p => h('div', { class: 'item' },
-        h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `${p.quality ? p.quality[0].toUpperCase() + p.quality.slice(1) + ' ' : ''}${S.content.monsters[p.id].name}${m.activePet === p.uid ? ' · with you' : ''}`)),
+        h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `Lv ${p.level} ${p.quality ? p.quality[0].toUpperCase() + p.quality.slice(1) + ' ' : ''}${S.content.monsters[p.id].name} · ${p.hp}/${p.maxHp} HP${m.activePet === p.uid ? ' · with you' : ''}`)),
         h('div', { class: 'actions' },
           m.activePet === p.uid ? null : h('button', { class: 'btn sm', onclick: () => send({ t: 'pet.active', uid: p.uid }) }, 'Bring'),
           h('button', { class: 'btn sm', onclick: () => { S.sheet = { pet: p.uid }; render(); } }, 'More')))))
@@ -704,7 +704,13 @@
     const p = S.me.pets.find(x => x.uid === uid);
     if (!p) { setTimeout(close); return h('div'); }
     const nick = h('input', { value: p.nickname, maxlength: 16 });
-    return h('div', null, h('h2', null, p.nickname), h('p', { class: 'muted small' }, S.content.monsters[p.id].name),
+    const ps = p.stats || {};
+    const cap = w => w ? w[0].toUpperCase() + w.slice(1) : '';
+    return h('div', null, h('h2', null, p.nickname),
+      h('p', { class: 'muted small' }, `Lv ${p.level} ${cap(p.quality)} ${S.content.monsters[p.id].name} · ${cap(ps.role)}`),
+      h('p', { class: 'small' }, `HP ${p.hp}/${p.maxHp}` + (p.xpNext ? ` · XP ${p.xp}/${p.xpNext}` : ` · Max level (${p.maxLevel})`)),
+      h('div', { class: 'stats' }, ['str', 'agi', 'int', 'vit', 'spi', 'luk'].map(k => h('div', { class: 'stat' }, h('b', null, String(ps[k] ?? '-')), h('span', null, k.toUpperCase())))),
+      h('p', { class: 'muted small' }, `Attack ${ps.atk} · Spell ${ps.matk} · Defense ${ps.def} · Speed ${ps.spd}`),
       h('label', null, 'Rename'), nick,
       h('button', { class: 'btn block', style: 'margin-top:10px', onclick: () => send({ t: 'pet.rename', uid, nickname: nick.value }) }, 'Save name'),
       S.me.activePet === uid ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => send({ t: 'pet.active', uid: null }) }, 'Leave at camp') : null,

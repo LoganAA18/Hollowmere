@@ -118,6 +118,86 @@ function stats(ch) {
   return out;
 }
 
+// ---------- companions ----------
+// Total stat points = 30 + growth x (level - 1) + tamer bonus, spread by the monster's role.
+// Fight numbers use the same formulas as players. See TAME in data.js and the taming design doc.
+const T = D.TAME;
+const petQuality = pet => T.qualities.find(q => q.id === pet.quality) || T.qualities[0];
+const petRole = pet => (D.MONSTERS[pet.id] && T.roleSpread[D.MONSTERS[pet.id].role] ? D.MONSTERS[pet.id].role : 'skirmisher');
+
+function petMaxLevel(ch, pet) {
+  const qmax = T.maxLevel[petQuality(pet).id] || 100;
+  return ch.level < 100 ? Math.min(qmax, ch.level) : qmax;
+}
+
+function petXpForLevel(level) {
+  return xpForLevel(level) * (level >= 100 ? T.xpPast100Mult : 1);
+}
+
+function petStats(ch, pet) {
+  const L = pet.level || 1;
+  const owner = baseStats(ch);
+  const total = STAT_KEYS.length * R.start + petQuality(pet).growth * (L - 1)
+    + T.tamerBonus * (effective(owner.spi) + effective(owner.luk));
+  const spread = T.roleSpread[petRole(pet)];
+  const capped = L <= 100; // past Lv 100 the per-stat cap lifts (Legendary and Mythic only)
+  const base = {};
+  for (const k of STAT_KEYS) base[k] = Math.round(total * spread[k]);
+  if (capped) for (const k of STAT_KEYS) base[k] = Math.min(R.cap, base[k]);
+  const e = Object.fromEntries(STAT_KEYS.map(k => [k, effective(base[k])]));
+  const role = petRole(pet);
+  const out = {
+    ...base, role, level: L, quality: petQuality(pet).id, total: Math.round(total),
+    hp: Math.max(1, Math.floor((20 + 4 * L + 4 * e.vit) * T.petHpMult)),
+    atk: Math.max(1, Math.floor(e.str + 0.5 * L)),
+    matk: Math.max(1, Math.floor(1.1 * e.int + 0.5 * L)),
+    def: Math.max(1, Math.floor(0.5 * e.vit + 0.3 * L)),
+    mdef: Math.max(1, Math.floor(0.6 * e.spi + 0.3 * L)),
+    spd: Math.max(1, Math.floor(e.agi + 0.2 * L)),
+    magic: role === 'caster' || role === 'support',
+  };
+  out.dodge = Math.min(R.statDodgeMax, R.dodgePerAgi * e.agi + R.dodgePerLuk * e.luk);
+  out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk);
+  return out;
+}
+
+// A freshly tamed (or bred) companion at a level, at full HP.
+function makePet(ch, id, level, quality, uid) {
+  const pet = { uid, id, nickname: D.MONSTERS[id].name, quality: quality || 'common', level: 1, xp: 0, hp: 0 };
+  pet.level = Math.max(1, Math.min(level || 1, petMaxLevel(ch, pet)));
+  pet.hp = petStats(ch, pet).hp;
+  return pet;
+}
+
+function petGainXp(ch, pet, amount) {
+  const log = [];
+  const max = petMaxLevel(ch, pet);
+  if (pet.level >= max) { pet.xp = 0; return log; }
+  pet.xp = (pet.xp || 0) + amount;
+  while (pet.level < max && pet.xp >= petXpForLevel(pet.level)) {
+    pet.xp -= petXpForLevel(pet.level);
+    pet.level += 1;
+    log.push(`${pet.nickname} reached level ${pet.level}!`);
+  }
+  if (pet.level >= max) pet.xp = 0;
+  return log;
+}
+
+// Older saves: companions without levels join at your level (capped by quality), Common, full HP.
+function fixPet(ch, pet) {
+  if (!pet.quality) pet.quality = 'common';
+  if (!pet.level) pet.level = Math.max(1, Math.min(ch.level, (D.MONSTERS[pet.id] && D.MONSTERS[pet.id].level) || ch.level));
+  pet.level = Math.min(pet.level, Math.max(1, petMaxLevel(ch, pet)));
+  if (pet.xp == null) pet.xp = 0;
+  const max = petStats(ch, pet).hp;
+  if (pet.hp == null || pet.hp > max) pet.hp = max;
+}
+
+function petView(ch, pet) {
+  const s = petStats(ch, pet);
+  return { ...pet, stats: s, maxHp: s.hp, xpNext: pet.level >= petMaxLevel(ch, pet) ? null : petXpForLevel(pet.level), maxLevel: petMaxLevel(ch, pet) };
+}
+
 function title(ch) {
   const cls = ch.cls && CLASSES[ch.cls];
   if (!cls) return NOVICE.name;
@@ -259,6 +339,7 @@ function clampVitals(ch) {
 function rest(ch) {
   const s = stats(ch);
   ch.hp = s.hp; ch.mp = s.mp;
+  for (const pet of ch.pets || []) if (pet.level) pet.hp = petStats(ch, pet).hp;
 }
 
 // Loads a saved character and upgrades older saves to the current rules.
@@ -275,6 +356,8 @@ function load(json) {
   if (ch.path === undefined) ch.path = null;
   ch.equipment = { weapon: null, armor: null, charm: null, ...(ch.equipment || {}) };
   if (!ch.restSpot || !D.REST_SPOTS[ch.restSpot]) ch.restSpot = D.DEFAULT_REST_SPOT;
+  if (!Array.isArray(ch.pets)) ch.pets = [];
+  for (const pet of ch.pets) fixPet(ch, pet);
   clampVitals(ch);
   return ch;
 }
@@ -303,6 +386,7 @@ function selfView(ch) {
     canChooseClass: !ch.cls && ch.level >= D.CLASS_LEVEL,
     canChoosePath: !!ch.cls && !ch.path && ch.level >= D.PATH_LEVEL,
     restSpotName: D.REST_SPOTS[ch.restSpot].name,
+    pets: (ch.pets || []).map(pet => petView(ch, pet)),
   };
 }
 
@@ -335,5 +419,5 @@ module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
-  GameError, MAX_PETS, STAT_KEYS,
+  GameError, MAX_PETS, STAT_KEYS, petStats, makePet, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
 };
