@@ -1101,7 +1101,7 @@ test('jobs: five jobs; pick one from level 5, and it is for good', () => {
   assert.equal(C.selfView(ch).canChooseJob, true);
   assert.throws(() => C.chooseJob(ch, 'farming'), C.GameError);
   C.chooseJob(ch, 'smithing');
-  assert.deepEqual(ch.job, { id: 'smithing', level: 1, xp: 0 });
+  assert.deepEqual(ch.job, { id: 'smithing', level: 1, xp: 0, trained: 0 });
   assert.throws(() => C.chooseJob(ch, 'mining'), /for good/);
   const v = C.selfView(ch);
   assert.equal(v.canChooseJob, false);
@@ -1113,6 +1113,7 @@ test('jobs: job XP levels up, titles at 25/50/75/100, capped at 100', () => {
   const ch = C.createCharacter('Brann', 'human');
   levelTo(ch, 5);
   C.chooseJob(ch, 'mining');
+  ch.job.trained = 9; // trainers are tested on their own
   let need = 0; for (let l = 1; l < 25; l++) need += Jobs.jobXpForLevel(l);
   const log = C.gainJobXp(ch, need);
   assert.equal(ch.job.level, 25);
@@ -1143,7 +1144,7 @@ test('jobs: old saves load with no job; bad saved jobs are cleaned up', () => {
   ch.job = { id: 'tailoring', level: 9, xp: 3 };
   assert.equal(C.load(JSON.stringify(ch)).job, null);
   ch.job = { id: 'breeder', level: 400, xp: -5 };
-  assert.deepEqual(C.load(JSON.stringify(ch)).job, { id: 'breeder', level: 100, xp: 0 });
+  assert.deepEqual(C.load(JSON.stringify(ch)).job, { id: 'breeder', level: 100, xp: 0, trained: 9 });
 });
 
 test('jobs: choosing a job over the network announces it and shows in state', () => {
@@ -1540,7 +1541,7 @@ test('smithing: gem refining steps up a grade on the green zone, cracks into sha
 test('smithing: gem setting +1 to +10, cracks, shattering; a One of One only breaks', () => {
   const { SM, ch } = smithSetup(50);
   const base = 'g4_plate_rare';
-  C.addItem(ch, base, 1); ch.inventory.gem_t8_x = 1; ch.inventory.gem_t0 = 5;
+  C.addItem(ch, base, 1); ch.inventory.gem_t8_x = 1; ch.inventory.gem_t0 = 5; ch.gold = 10000;
   // success: +1 with a Radiant Frost Diamond (Defense)
   let r = SM.setGem(ch, base, 'gem_t8_x', D.ITEMS, C.addItem, C.removeItem, () => 0);
   assert.ok(r.ok); assert.equal(r.item, 'g4_plate_rare~~8x');
@@ -1580,4 +1581,118 @@ test('smithing: world handlers forge, refine and set through the server', () => 
   a.do({ t: 'forge.finish', tap: null });
   // too soon: the server refuses
   assert.match(a.last('error').message, /Not done/);
+});
+
+test('job trainers: XP stops at every 10 levels until you pay the trainer', () => {
+  const ch = C.createCharacter('Trainee', 'human'); levelTo(ch, 5);
+  C.chooseJob(ch, 'mining');
+  C.gainJobXp(ch, 1e7);
+  assert.equal(ch.job.level, 10, 'stops at 10');
+  assert.equal(ch.job.xp, Jobs.jobXpForLevel(10), 'bar is full');
+  assert.equal(C.selfView(ch).job.needsTraining, true);
+  assert.equal(C.selfView(ch).job.trainFee, 400);
+  ch.gold = 100;
+  assert.throws(() => Jobs.train(ch), /400 gold/);
+  ch.gold = 5000;
+  const { fee } = Jobs.train(ch);
+  assert.equal(fee, 400); assert.equal(ch.gold, 4600);
+  assert.equal(ch.job.level, 11, 'the full bar spends right away');
+  C.gainJobXp(ch, 1e9);
+  assert.equal(ch.job.level, 20);
+  assert.equal(Jobs.trainFee(ch.job), 900);
+  ch.job.trained = 8; ch.job.level = 90;
+  assert.equal(Jobs.trainFee(ch.job), 10000, '10,000 to go past 90');
+  // old saves keep the levels they already have
+  assert.equal(Jobs.trainCap({ id: 'mining', level: 52, xp: 0 }), 60);
+});
+
+// ---------- advanced crafting (J6) ----------
+test('J6: hidden recipes need their scroll; scrolls drop from elites and bosses; only the right job learns', () => {
+  const SC = require('../server/game/scrolls'), BR = require('../server/game/brew');
+  assert.deepEqual(SC.HIDDEN.map(h => h.id).sort(), ['elixir_hoard', 'elixir_insight', 'gemlens', 'polish']);
+  const ch = C.createCharacter('Seer', 'fae'); levelTo(ch, 10);
+  ch.job = { id: 'brewing', level: 60, xp: 0, trained: 9 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 1000;
+  Object.assign(ch.inventory, { fish_t4: 1, sporedust: 2, wildessence: 1 });
+  assert.throws(() => BR.start(ch, 'elixir_insight', 0), /haven't learned/);
+  // drops: never from normal monsters, sometimes from elites and bosses
+  assert.equal(SC.roll('normal', 50, () => 0), null);
+  assert.equal(SC.roll('elite', 50, () => 0.5), null);
+  assert.ok(SC.roll('boss', 50, () => 0.01));
+  assert.equal(SC.roll('elite', 1, () => 0), 'scroll_polish', 'low monsters drop the lowest hidden recipe');
+  // a Smith can't learn a Brewer scroll
+  const smith = C.createCharacter('Hammy', 'dwarf'); smith.job = { id: 'smithing', level: 50, xp: 0 }; smith.inventory.scroll_elixir_insight = 1;
+  assert.throws(() => SC.learn(smith, 'scroll_elixir_insight'), /Only a Brewer/);
+  ch.inventory.scroll_elixir_insight = 1;
+  SC.learn(ch, 'scroll_elixir_insight');
+  assert.deepEqual(ch.recipes, ['elixir_insight']);
+  assert.ok(BR.start(ch, 'elixir_insight', 0, () => 0.5));
+  // Elixir of Insight raises fight XP
+  assert.deepEqual(D.ITEMS.elixir_insight.elixir, { xpMult: 0.15 });
+});
+
+test('J6: gold sinks: high-tier station fees and gem setting fees', () => {
+  const SM = require('../server/game/smith'), BR = require('../server/game/brew');
+  assert.equal(SM.stationFee(SM.RECIPES.blade_t4), 0, 'no fee below tier 6');
+  assert.ok(SM.stationFee(SM.RECIPES.blade_t5) > 0);
+  const ch = C.createCharacter('Feeder', 'dwarf'); levelTo(ch, 60);
+  ch.job = { id: 'smithing', level: 60, xp: 0 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 0;
+  Object.assign(ch.inventory, { ore_t5: 4, scarabshell: 1 });
+  assert.throws(() => SM.startForge(ch, 'blade_t5', 0), /forge fee/);
+  ch.gold = 1000;
+  const g = SM.startForge(ch, 'blade_t5', 0, () => 0.5);
+  const r = SM.finishForge(ch, g, false, C.removeItem, () => 0.5);
+  assert.equal(ch.gold, 1000 - r.fee);
+  assert.equal(SM.SMITH.setFee(1, 0), 25); assert.equal(SM.SMITH.setFee(10, 9), 7000);
+  const brewR = BR.RECIPES.elixir_fortune;
+  assert.ok(BR.recipeList().find(x => x.id === 'elixir_fortune').fee > 0 && brewR.level >= 50);
+});
+
+test('J6: crafted rarity table; relic catalysts for Experts; Grandmasters never make Common', () => {
+  const SM = require('../server/game/smith');
+  const ch = C.createCharacter('Cat', 'dwarf'); levelTo(ch, 60);
+  ch.job = { id: 'smithing', level: 74, xp: 0 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 5000;
+  Object.assign(ch.inventory, { ore_t0: 40, hide: 10, bogpearl: 2 });
+  assert.throws(() => SM.startForge(ch, 'blade_t0', 0, () => 0.5, 'bogpearl'), /level 75/);
+  ch.job.level = 75;
+  assert.throws(() => SM.startForge(ch, 'blade_t0', 0, () => 0.5, 'fang'), /relic/);
+  const g = SM.startForge(ch, 'blade_t0', 0, () => 0.5, 'bogpearl');
+  // roll 0.70 lands in Rare on the catalyst table (25 / 40 / 25 / 10) but Uncommon on the skilled one
+  const r = SM.finishForge(ch, g, false, C.removeItem, () => 0.70);
+  assert.match(r.item, /_rare~/); assert.equal(ch.inventory.bogpearl, 1);
+  ch.job.level = 100;
+  const g2 = SM.startForge(ch, 'blade_t0', 0, () => 0.5);
+  const r2 = SM.finishForge(ch, g2, false, C.removeItem, () => 0.0);
+  assert.match(r2.item, /_uncommon~/, 'Grandmasters never make Common');
+});
+
+test("J6: Smith's Polish mends a crack; a Gem Lens adds 10 points", () => {
+  const SM = require('../server/game/smith');
+  const ch = C.createCharacter('Mendy', 'dwarf');
+  ch.job = { id: 'smithing', level: 60, xp: 0 }; ch.pos = { map: 'reedhaven', x: 1, y: 1 }; ch.gold = 10000;
+  C.addItem(ch, 'g1_ring_rare~~~2', 1); ch.inventory.smithpolish = 1;
+  const next = SM.mendCrack(ch, 'g1_ring_rare~~~2', D.ITEMS, C.addItem, C.removeItem);
+  assert.equal(next, 'g1_ring_rare~~~1'); assert.equal(D.ITEMS[next].cracks, 1);
+  ch.inventory.gemlens = 1; ch.inventory.gem_t0 = 1;
+  const r = SM.setGem(ch, next, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.5, { lens: true });
+  assert.ok(Math.abs(r.chance - 1) < 1e-9, '95% + 10 points, capped at 100%');
+  assert.equal(ch.inventory.gemlens, undefined);
+});
+
+test('J6 over the network: read a scroll from the bag, train with the job trainer, discovered recipes in content', () => {
+  const { mk, world, store } = setup();
+  const a = mk('reader');
+  a.do({ t: 'char.create', name: 'Quill', race: 'fae' });
+  const ch = world.online.get(a.id).ch;
+  levelTo(ch, 5); C.chooseJob(ch, 'brewing'); ch.gold = 1000;
+  ch.inventory.scroll_elixir_hoard = 1;
+  a.do({ t: 'inv.use', item: 'scroll_elixir_hoard' });
+  assert.deepEqual(ch.recipes, ['elixir_hoard']);
+  assert.equal(ch.inventory.scroll_elixir_hoard, undefined);
+  C.gainJobXp(ch, 1e7);
+  a.do({ t: 'job.train' });
+  assert.equal(ch.gold, 600);
+  assert.ok(ch.job.level > 10);
+  assert.deepEqual(world.staticContent().discovered, []);
+  store.q.discover.run('elixir_hoard', 'Quill', 1);
+  assert.deepEqual(world.staticContent().discovered, ['elixir_hoard']);
 });

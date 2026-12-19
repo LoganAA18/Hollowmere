@@ -10,6 +10,7 @@ const Jobs = require('./jobs');
 const Gather = require('./gather');
 const Brew = require('./brew');
 const Smith = require('./smith');
+const Scrolls = require('./scrolls');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -132,6 +133,7 @@ class World {
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
       smith: Smith.content(),
+      discovered: this.store.q.discoveries ? this.store.q.discoveries.all().map(r => r.recipe) : [],
       jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone }, recipes: Brew.recipeList(), stations: Brew.BREW.stations },
       tame: { qualities: require('./data').TAME.qualities.map(q => ({ id: q.id, name: q.name })), breed: { up: require('./data').TAME.breed.up, same: require('./data').TAME.breed.same, mythicFromLegendary: require('./data').TAME.breed.mythicFromLegendary } },
     };
@@ -285,7 +287,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
@@ -452,6 +454,14 @@ const HANDLERS = {
   // ---- inventory ----
   'inv.use'(p, { item }) {
     const it = ITEMS[item];
+    if (it && it.type === 'scroll') {
+      if (p.battle && !p.battle.over) throw new C.GameError('Read scrolls outside a fight.');
+      let sc;
+      try { sc = Scrolls.learn(p.ch, item); } catch (e) { if (e instanceof Scrolls.ScrollError) throw new C.GameError(e.message); throw e; }
+      C.removeItem(p.ch, item, 1);
+      p.send({ t: 'toast', message: `You learn a hidden recipe: ${sc.name.replace('Recipe Scroll: ', '')}.` });
+      return;
+    }
     if (!it || it.type !== 'consumable' || it.tame || it.morsel) throw new C.GameError("You can't use that right now.");
     if (p.battle && !p.battle.over) throw new C.GameError('Use items from the fight screen.');
     if (it.treat) throw new C.GameError('Feed it to a companion from the Hero page.');
@@ -542,6 +552,13 @@ const HANDLERS = {
     }
     if (p.battle.over && p.battle.result === 'victory') {
       for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
+      for (const id of p.battle.loot || []) {
+        const sc = Scrolls.ITEMS[id];
+        if (sc && this.store.q.discover.run(sc.recipe, p.ch.name, this.now()).changes) {
+          this.systemChat(`${p.ch.name} found a hidden recipe no one has seen before: ${sc.name.replace('Recipe Scroll: ', '')}!`);
+          this.broadcastContent();
+        }
+      }
     }
   },
   // ---- gathering (Mining, Fishing) ----
@@ -595,9 +612,20 @@ const HANDLERS = {
     p.send({ t: 'brew.done', recipe: g.recipe, hit, item: res.item, qty: res.qty, kept: got, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
   },
 
+  'job.train'(p) {
+    if (!p.ch.pos || !['reedhaven', 'port_varrow'].includes(p.ch.pos.map)) throw new C.GameError('Job trainers are in town.');
+    let r;
+    try { r = Jobs.train(p.ch); } catch (e) { if (e instanceof Jobs.JobError) throw new C.GameError(e.message); throw e; }
+    p.send({ t: 'toast', message: [`Your trainer teaches you for ${r.fee} gold. You can level up to ${Jobs.trainCap(p.ch.job)} now.`, ...r.log].join(' ') });
+  },
+  'gem.mend'(p, { item }) {
+    if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
+    const next = smithCall(() => Smith.mendCrack(p.ch, item, ITEMS, C.addItem, C.removeItem));
+    p.send({ t: 'gem.done', ok: true, item: next, def: defOf(next), message: `You polish out a crack: ${ITEMS[next].name}.`, log: [] });
+  },
   // ---- smithing (step J5) ----
-  'forge.start'(p, { recipe }) {
-    p.forging = smithCall(() => Smith.startForge(p.ch, recipe, this.now(), this.rng));
+  'forge.start'(p, { recipe, catalyst }) {
+    p.forging = smithCall(() => Smith.startForge(p.ch, recipe, this.now(), this.rng, catalyst || null));
     const g = p.forging;
     p.send({ t: 'forge', game: { recipe: g.recipe, style: g.style, durationMs: g.durationMs, mark: g.mark } });
     return false;
@@ -630,9 +658,9 @@ const HANDLERS = {
     const gem = smithCall(() => Smith.fuseShards(p.ch, tier, C.addItem, C.removeItem));
     p.send({ t: 'toast', message: `The shards fuse into a ${ITEMS[gem].name}.` });
   },
-  'gem.set'(p, { item, gem }) {
+  'gem.set'(p, { item, gem, lens }) {
     if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
-    const res = smithCall(() => Smith.setGem(p.ch, item, gem, ITEMS, C.addItem, C.removeItem, this.rng));
+    const res = smithCall(() => Smith.setGem(p.ch, item, gem, ITEMS, C.addItem, C.removeItem, this.rng, { lens: !!lens }));
     const log = C.gainJobXp(p.ch, res.xp);
     const name = ITEMS[item].name;
     let message;
@@ -951,6 +979,12 @@ World.prototype.clanSystem = function (clanId, text) {
   this.broadcast({ t: 'chat', channel: ch, message: { ts: t, name: '*', text } }, o => o.clanId === clanId);
   for (const o of this.online.values()) if (o.clanId === clanId) this.sendState(o);
 };
+// Everyone online gets fresh content (a hidden recipe was found, so it shows in lists).
+World.prototype.broadcastContent = function () {
+  const content = this.staticContent();
+  for (const p of this.online.values()) if (p.ch) p.send({ t: 'content', content });
+};
+
 World.prototype.notify = function (name, message) {
   for (const p of this.online.values()) if (p.ch && p.ch.name.toLowerCase() === name.toLowerCase()) p.send({ t: 'toast', message });
 };

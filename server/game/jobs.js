@@ -56,19 +56,40 @@ function chooseJob(ch, id) {
   if (ch.job) throw new JobError(`You are already a ${JOBS[ch.job.id].noun}. A job is for good; make a new character to try another.`);
   if (ch.level < JOB_LEVEL) throw new JobError(`Jobs open up at level ${JOB_LEVEL}.`);
   if (!JOBS[id]) throw new JobError('Unknown job.');
-  ch.job = { id, level: 1, xp: 0 };
+  ch.job = { id, level: 1, xp: 0, trained: 0 };
   return ch.job;
 }
 
+// Job trainers (step J6): every 10 job levels you pay your job's trainer in town to keep
+// going. Without training, job XP fills the bar at levels 10, 20 ... 90 and stops there.
+// Fee to open levels past 10k: 100 x (k + 1)^2 gold (400 at Lv 10 ... 10,000 at Lv 90). Draft.
+const TRAIN_EVERY = 10;
+// A job saved before trainers (no `trained`) counts the levels it already reached as trained.
+const trainedOf = job => (Number.isInteger(job.trained) ? job.trained : Math.max(0, Math.floor(job.level / TRAIN_EVERY) - (job.level % TRAIN_EVERY === 0 ? 1 : 0)));
+const trainCap = job => Math.min(MAX_JOB_LEVEL, TRAIN_EVERY * (trainedOf(job) + 1));
+const trainFee = job => 100 * (trainedOf(job) + 2) ** 2;
+const needsTraining = job => !!job && job.level >= trainCap(job) && job.level < MAX_JOB_LEVEL;
+function train(ch) {
+  const job = ch.job;
+  if (!job) throw new JobError('Pick a job first.');
+  if (!needsTraining(job)) throw new JobError(`Your trainer has nothing new for you until ${JOBS[job.id].name} level ${trainCap(job)}.`);
+  const fee = trainFee(job);
+  if (ch.gold < fee) throw new JobError(`Training costs ${fee} gold.`);
+  ch.gold -= fee;
+  job.trained = trainedOf(job) + 1;
+  return { fee, log: gainJobXp(ch, 0, true) };
+}
+
 // Adds job XP (race bonus included) and handles job level-ups. Returns messages.
-function gainJobXp(ch, base) {
+function gainJobXp(ch, base, settle = false) {
   const log = [];
-  if (!ch.job || !(base > 0)) return log;
+  if (!ch.job || !(base > 0 || settle)) return log;
   const job = ch.job;
   if (job.level >= MAX_JOB_LEVEL) return log;
-  const amount = Math.round(base * (1 + xpBonus(ch)));
+  const amount = Math.round((base || 0) * (1 + xpBonus(ch)));
   job.xp += amount;
   while (job.level < MAX_JOB_LEVEL && job.xp >= jobXpForLevel(job.level)) {
+    if (job.level >= trainCap(job)) { job.xp = jobXpForLevel(job.level); break; } // full bar: train to go on
     job.xp -= jobXpForLevel(job.level);
     const before = rankFor(job.level);
     job.level += 1;
@@ -85,6 +106,8 @@ function fixJob(ch) {
   if (!j || !JOBS[j.id]) { ch.job = null; return; }
   j.level = Math.min(MAX_JOB_LEVEL, Math.max(1, Math.floor(j.level) || 1));
   j.xp = Math.max(0, Math.floor(j.xp) || 0);
+  // saves from before trainers: count the levels already reached as trained
+  if (!Number.isInteger(j.trained)) j.trained = trainedOf(j);
 }
 
 // What the player's own client sees.
@@ -96,6 +119,7 @@ function jobView(ch) {
       level: j.level, xp: j.xp, xpNext: j.level >= MAX_JOB_LEVEL ? 0 : jobXpForLevel(j.level),
       title: jobTitle(j), raceBonus: xpBonus(ch) > 0,
       nextTitle: (JOB_TITLES.find(([lv]) => lv > j.level) || null),
+      needsTraining: needsTraining(j), trainFee: needsTraining(j) ? trainFee(j) : null, trainCap: trainCap(j),
     } : null,
     canChooseJob: !j && ch.level >= JOB_LEVEL,
   };
@@ -109,5 +133,5 @@ function content() {
   };
 }
 
-module.exports = { JOBS, JOB_LEVEL, MAX_JOB_LEVEL, JOB_TITLES, RACE_JOB_BONUS, RACE_BONUS, JobError,
+module.exports = { train, trainCap, trainFee, needsTraining, TRAIN_EVERY, JOBS, JOB_LEVEL, MAX_JOB_LEVEL, JOB_TITLES, RACE_JOB_BONUS, RACE_BONUS, JobError,
   jobXpForLevel, jobTitle, hasJob, xpBonus, chooseJob, gainJobXp, fixJob, jobView, content };

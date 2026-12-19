@@ -497,17 +497,22 @@
   // ---------- brewing ----------
   const recipeById = id => S.content.jobs.recipes.find(r => r.id === id);
   const haveAll = r => Object.entries(r.needs).every(([id, n]) => (S.me.inventory[id] || 0) >= n);
+  // Hidden recipes: unseen until someone on the server finds a scroll; usable once you read one.
+  const knowsRecipe = r => !r.hidden || (S.me.recipes || []).includes(r.id);
+  const seesRecipe = r => !r.hidden || knowsRecipe(r) || (S.content.discovered || []).includes(r.id);
+  const recipeNote = r => (!knowsRecipe(r) ? 'Hidden recipe: read its recipe scroll to learn it' : null);
+  const feeNote = r => (r.fee ? ` · fee ${r.fee} g` : '');
   const atCauldron = () => !!(S.me.pos && S.content.jobs.stations.includes(S.me.pos.map));
   function cauldronSheet() {
     const m = S.me, list = S.content.jobs.recipes;
     return h('div', null,
       h('h3', null, 'Cauldron'),
       atCauldron() ? h('p', { class: 'muted small' }, 'Pick a recipe. Tap the bright mark while it brews for one extra.') : h('p', { class: 'muted small' }, 'You need to be in a town to use a cauldron.'),
-      h('div', { class: 'list' }, list.map(r => {
-        const locked = m.job.level < r.level, ok = !locked && haveAll(r);
+      h('div', { class: 'list' }, list.filter(seesRecipe).map(r => {
+        const locked = m.job.level < r.level || !knowsRecipe(r), ok = !locked && haveAll(r) && m.gold >= (r.fee || 0);
         return h('div', { class: 'item' },
           h('div', { class: 'meta' }, h('b', null, `${item(r.makes).name} ×${r.yield}`),
-            h('span', { class: 'muted small', style: 'display:block' }, locked ? `Needs Brewing level ${r.level}` : Object.entries(r.needs).map(([id, n]) => `${item(id).name} ${m.inventory[id] || 0}/${n}`).join(' · ')),
+            h('span', { class: 'muted small', style: 'display:block' }, recipeNote(r) || (m.job.level < r.level ? `Needs Brewing level ${r.level}` : Object.entries(r.needs).map(([id, n]) => `${item(id).name} ${m.inventory[id] || 0}/${n}`).join(' · ') + feeNote(r))),
             h('span', { class: 'muted small', style: 'display:block' }, item(r.makes).desc)),
           h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (ok ? ' primary' : ''), disabled: !ok || !atCauldron(), onclick: () => send({ t: 'brew.start', recipe: r.id }) }, 'Brew')));
       })));
@@ -539,13 +544,16 @@
       const tiers = h('div', { class: 'btnrow', style: 'flex-wrap:wrap;gap:6px;margin-bottom:8px' }, Array.from({ length: 10 }, (_, t) =>
         h('button', { class: 'btn sm' + (t === tier ? ' primary' : ''), onclick: () => { S.forgeTier = t; render(); } }, `T${t + 1}`)));
       body = [h('p', { class: 'muted small' }, 'Tap the bright mark while it forges: hitting it rolls the rarity twice and keeps the better one. Forged gear goes up to Notable and says who made it.'), tiers,
-        h('div', { class: 'list' }, SM.recipes.filter(r => r.tier === tier).map(r => {
-          const locked = m.job.level < r.level, ok = !locked && haveAll(r);
+        m.job.level >= SM.catalystLevel ? h('div', { class: 'field', style: 'margin-bottom:8px' }, h('select', { onchange: e => { S.catalyst = e.target.value || null; } },
+          h('option', { value: '' }, 'No catalyst'),
+          SM.relics.filter(id => m.inventory[id] > 0).map(id => h('option', { value: id, selected: S.catalyst === id }, `Catalyst: ${item(id).name} (×${m.inventory[id]})`)))) : null,
+        h('div', { class: 'list' }, SM.recipes.filter(r => r.tier === tier && seesRecipe(r)).map(r => {
+          const locked = m.job.level < r.level || !knowsRecipe(r), ok = !locked && haveAll(r) && m.gold >= (r.fee || 0);
           const name = r.kind ? `${item(r.makes).name} (${KIND_NAMES[r.kind]})` : item(r.makes).name;
           return h('div', { class: 'item' },
             h('div', { class: 'meta' }, h('b', null, name),
-              h('span', { class: 'muted small', style: 'display:block' }, locked ? `Needs Smithing level ${r.level}` : Object.entries(r.needs).map(([id, n]) => `${item(id).name} ${m.inventory[id] || 0}/${n}`).join(' · '))),
-            h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (ok ? ' primary' : ''), disabled: !ok || !atForge(), onclick: () => send({ t: 'forge.start', recipe: r.id }) }, 'Forge')));
+              h('span', { class: 'muted small', style: 'display:block' }, recipeNote(r) || (m.job.level < r.level ? `Needs Smithing level ${r.level}` : Object.entries(r.needs).map(([id, n]) => `${item(id).name} ${m.inventory[id] || 0}/${n}`).join(' · ') + feeNote(r)))),
+            h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (ok ? ' primary' : ''), disabled: !ok || !atForge(), onclick: () => send({ t: 'forge.start', recipe: r.id, catalyst: r.kind && S.catalyst && m.inventory[S.catalyst] > 0 ? S.catalyst : null }) }, 'Forge')));
         }))];
     } else if (tab === 'refine') {
       const gems = Object.entries(m.inventory).filter(([id]) => gemInfo(id) && gemInfo(id).g < 4);
@@ -566,7 +574,9 @@
       const locked = m.job.level < SM.setLevel;
       const g = pick.item && m.inventory[pick.item] ? item(pick.item) : null;
       const plus = g ? (g.plus || 0) : 0, gi = pick.gem && m.inventory[pick.gem] ? gemInfo(pick.gem) : null;
-      const chance = g && gi && plus < 10 ? Math.min(1, SM.setOdds[plus] + (gi.g === 4 ? 0.05 : 0)) : null;
+      const useLens = !!S.useLens && m.inventory.gemlens > 0;
+      const chance = g && gi && plus < 10 ? Math.min(1, SM.setOdds[plus] + (gi.g === 4 ? 0.05 : 0) + (useLens ? SM.lensBonus : 0)) : null;
+      const fee = g && plus < 10 ? Math.round(SM.setFee.base * (plus + 1) ** 2 * (1 + SM.setFee.perTier * (g.tier || 0))) : null;
       body = [h('p', { class: 'muted small' }, `Each gem adds 6% to the gear's stats plus the gem's own stat, up to +10. A failed try loses the gem and cracks the gear; the ${SM.maxCracks}rd crack shatters it into Forge Fragments. Chance: ${SM.setOdds.map(o => Math.round(o * 100) + '%').join(', ')}. Radiant gems add 5 points.`),
         locked ? h('p', { class: 'small' }, `Setting gems opens at Smithing level ${SM.setLevel}.`) : null,
         h('div', { class: 'section-title' }, '1. Gear (from your bag)'),
@@ -577,9 +587,12 @@
         gems.length ? h('div', { class: 'list' }, gems.map(([id, n]) => h('div', { class: 'item' + (pick.gem === id ? ' selected' : '') },
           h('div', { class: 'meta' }, itemName(id, n > 1 ? ` ×${n}` : '')),
           h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (pick.gem === id ? ' primary' : ''), onclick: () => { pick.gem = id; render(); } }, pick.gem === id ? 'Picked' : 'Pick'))))) : h('p', { class: 'muted small' }, 'No gems in your bag.'),
-        h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: locked || !atForge() || chance == null, onclick: () => send({ t: 'gem.set', item: pick.item, gem: pick.gem }) },
-          chance == null ? (g && plus >= 10 ? 'Already +10' : 'Pick gear and a gem') : `Set gem: +${plus} to +${plus + 1} (${Math.round(chance * 100)}% chance)`),
-        g && g.cracks ? h('p', { class: 'small', style: 'color:#e5484d;margin-top:6px' }, `This gear has ${g.cracks} of ${SM.maxCracks} cracks.`) : null];
+        h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: locked || !atForge() || chance == null, onclick: () => send({ t: 'gem.set', item: pick.item, gem: pick.gem, lens: useLens }) },
+          chance == null ? (g && plus >= 10 ? 'Already +10' : 'Pick gear and a gem') : `Set gem: +${plus} to +${plus + 1} (${Math.round(chance * 100)}% · ${fee} gold)`),
+        m.inventory.gemlens > 0 ? h('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center;margin-top:8px' },
+          h('input', { type: 'checkbox', style: 'width:auto;min-height:0', checked: useLens, onchange: e => { S.useLens = e.target.checked; render(); } }), `Use a Gem Lens (+${Math.round(SM.lensBonus * 100)} points, ${m.inventory.gemlens} left)`) : null,
+        g && g.cracks ? h('p', { class: 'small', style: 'color:#e5484d;margin-top:6px' }, `This gear has ${g.cracks} of ${SM.maxCracks} cracks.`) : null,
+        g && g.cracks && m.inventory.smithpolish > 0 ? h('button', { class: 'btn block', style: 'margin-top:6px', disabled: !atForge(), onclick: () => send({ t: 'gem.mend', item: pick.item }) }, "Mend a crack (uses a Smith's Polish)") : null];
     }
     return h('div', null, h('h3', null, 'Forge'), where, tabs, body);
   }
@@ -773,6 +786,9 @@
           h('p', { class: 'muted small' }, `${j.name} level ${j.level} of ${J.max}${j.raceBonus ? ` · +${J.raceBonusPct}% job XP from your race` : ''}`),
           j.xpNext ? bar('xp', j.xp, j.xpNext, `${j.name} XP to next level`) : h('p', { class: 'small gold' }, 'Mastered.'),
           next ? h('p', { class: 'muted small' }, `Next title: ${next[1]} at level ${next[0]}.`) : null,
+          j.needsTraining ? h('div', { class: 'item', style: 'margin:8px 0' },
+            h('div', { class: 'meta' }, h('b', { class: 'gold' }, 'Your XP bar is full'), h('span', { class: 'muted small', style: 'display:block' }, `Visit your ${j.name} trainer in town to keep leveling past ${j.level}.`)),
+            h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: m.gold < j.trainFee, onclick: () => send({ t: 'job.train' }) }, `Train (${j.trainFee} g)`))) : null,
           h('p', { class: 'muted small' }, J.list.find(x => x.id === j.id).makes),
           j.id === 'brewing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'cauldron'; render(); } }, 'Open the cauldron') : null,
           j.id === 'smithing' ? h('button', { class: 'btn sm primary', onclick: () => { S.sheet = 'forge'; render(); } }, 'Open the forge') : null,
@@ -838,12 +854,12 @@
       h('h2', null, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
         const it = item(id);
-        const canUse = it.type === 'consumable' && !it.tame && !it.morsel && !it.treat;
+        const canUse = (it.type === 'consumable' && !it.tame && !it.morsel && !it.treat) || it.type === 'scroll';
         const canEquip = EQUIP_SLOTS.includes(it.type);
         return h('div', { class: 'item' },
           h('div', { class: 'meta' }, itemName(id, n > 1 ? ` ×${n}` : ''), h('span', { class: 'muted small' }, it.desc)),
           h('div', { class: 'actions' },
-            canUse ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.use', item: id }) }, it.elixir ? 'Drink' : 'Use') : null,
+            canUse ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.use', item: id }) }, it.elixir ? 'Drink' : it.type === 'scroll' ? 'Read' : 'Use') : null,
             canEquip ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.equip', item: id }) }, 'Equip') : null,
             h('button', { class: 'btn sm', onclick: () => { S.sheet = { listItem: id }; render(); } }, 'Sell')));
       })) : h('p', { class: 'muted' }, 'Empty.'));

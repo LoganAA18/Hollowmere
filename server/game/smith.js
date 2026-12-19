@@ -36,7 +36,15 @@ const SMITH = {
   setLevel: 50,
   refineXp: grade => 10 + 12 * grade,
   setXp: step => 15 + 5 * step,
+  // gold sinks (step J6, drafts): station fee for tiers 6-10, gem setting fee per try
+  stationFeeFromTier: 5,          // tier index 5 = tier 6
+  stationFeeRate: 0.02,           // of the item's NPC price
+  setFee: (plus, tier) => Math.round(25 * plus * plus * (1 + 0.2 * tier)), // keep in step with content().setFee
+  // forged rarity table from the jobs doc (Common, Uncommon, Rare, Notable)
+  rarityTable: { base: [55, 33, 10, 2], skilled: [40, 38, 17, 5], catalyst: [25, 40, 25, 10], grandmaster: [0, 55, 33, 12] },
+  catalystLevel: 75,
 };
+const RELICS = ['bogpearl', 'tidepearl', 'heartseed', 'oasisgem', 'winterheart', 'emberheart'];
 
 // ---------- gems ----------
 const GEM_NAMES = ['Fen Garnet', 'Bog Amber', 'Brine Aquamarine', 'Thorn Peridot', 'Root Jade', 'Sun Topaz', 'Mirage Opal', 'Rime Sapphire', 'Frost Diamond', 'Emberglass Opal'];
@@ -70,7 +78,11 @@ const STEP_BOOST = 0.06;
 const MAX_CRACKS = 3;
 const SHATTER_FRAGMENTS = { common: 1, uncommon: 2, rare: 3, notable: 5, legendary: 8, mythic: 12 };
 
+const LENS_BONUS = 0.10;
 const ITEMS = {
+  // hidden recipes (step J6): learned only from recipe scrolls that elites and bosses drop
+  smithpolish: { name: "Smith's Polish", type: 'material', price: 600, desc: 'A Smith uses it at the forge to mend one crack in a piece of gear.' },
+  gemlens: { name: 'Gem Lens', type: 'material', price: 900, desc: 'A Smith can use one when setting a gem: +10 points to the chance.' },
   fragment: { name: 'Forge Fragment', type: 'material', price: 40, desc: 'Left when gear shatters. Masterwork forging needs many of them.' },
 };
 for (let t = 0; t < 10; t++) {
@@ -106,6 +118,10 @@ for (let t = 0; t < 10; t++) {
   }
   if (t > 0) for (const tool of ['pickaxe', 'rod']) RECIPES[`${tool}_t${t}`] = { level: TIER_LEVEL[t], tier: t, tool, makes: `${tool}_t${t}`, needs: { [`ore_t${t}`]: 3, [TIER_MAT[t]]: 1 } };
 }
+
+// Hidden recipes: they show up in nobody's list until a scroll for them has been found.
+RECIPES.polish = { level: 40, tier: 4, makes: 'smithpolish', hidden: true, needs: { ore_t4: 2, ambersap: 2, gemshard_t4: 1 } };
+RECIPES.gemlens = { level: 60, tier: 6, makes: 'gemlens', hidden: true, needs: { ore_t6: 2, sunglass: 2, gem_t6: 1 } };
 
 class SmithError extends Error {}
 
@@ -162,34 +178,58 @@ function dynamicItem(table, id) {
 }
 
 // ---------- 1. forging ----------
-function startForge(ch, recipeId, now, rng = Math.random) {
+function startForge(ch, recipeId, now, rng = Math.random, catalyst = null) {
   const r = RECIPES[recipeId];
   if (!r) throw new SmithError('Unknown recipe.');
   mustSmith(ch, r.level, 'forge that');
+  if (r.hidden && !(ch.recipes || []).includes(recipeId)) throw new SmithError("You haven't learned that recipe.");
   haveAll(ch, r.needs);
-  return game(SMITH.markWidth(r.tier), rng, now, { recipe: recipeId });
+  if (catalyst) {
+    if (r.tool || !r.kind) throw new SmithError('Catalysts only help with gear.');
+    if (ch.job.level < SMITH.catalystLevel) throw new SmithError(`Relic catalysts need Smithing level ${SMITH.catalystLevel}.`);
+    if (!RELICS.includes(catalyst) || !(ch.inventory[catalyst] > 0)) throw new SmithError('You need a relic to use as a catalyst.');
+  }
+  const fee = stationFee(r);
+  if (ch.gold < fee) throw new SmithError(`The forge fee for this tier is ${fee} gold.`);
+  return game(SMITH.markWidth(r.tier), rng, now, { recipe: recipeId, catalyst: catalyst || null, fee });
 }
-function rollRarity(ch, r, rng) {
-  const above = Math.max(0, Math.floor((ch.job.level - r.level) / 10));
-  const w = SMITH.rarityWeights.slice();
-  const move = Math.min(w[0] - 10, above * SMITH.levelShift);
-  w[0] -= move; w[1] += move * 0.5; w[2] += move * 0.35; w[3] += move * 0.15;
+// Smith Lv 100 never makes Common. An Expert (75+) can add a relic as a catalyst. A Smith 9+
+// levels above the recipe, or Apprentice (25+), rolls on the skilled table.
+function rarityWeights(ch, r, catalyst) {
+  const T = SMITH.rarityTable, L = ch.job.level;
+  if (L >= 100) return T.grandmaster;
+  if (catalyst) return T.catalyst;
+  if (L - r.level >= 9 || L >= 25) return T.skilled;
+  return T.base;
+}
+function rollRarity(ch, r, rng, catalyst) {
+  const w = rarityWeights(ch, r, catalyst);
   let x = rng() * w.reduce((a, b) => a + b, 0);
   for (let i = 0; i < w.length; i++) { x -= w[i]; if (x < 0) return i; }
-  return 0;
+  return w.findIndex(v => v > 0);
+}
+function stationFee(r) {
+  if (r.tier < SMITH.stationFeeFromTier) return 0;
+  const price = r.makes ? ITEMS[r.makes].price : G.ITEMS[G.gearId(r.tier, r.kind, 'common')].price;
+  return Math.max(1, Math.round(price * SMITH.stationFeeRate));
 }
 function finishForge(ch, session, hit, removeItem, rng = Math.random) {
   const r = RECIPES[session.recipe];
   haveAll(ch, r.needs);
+  const cat = session.catalyst && (ch.inventory[session.catalyst] || 0) > 0 ? session.catalyst : null;
+  const fee = stationFee(r);
+  if (ch.gold < fee) throw new SmithError(`The forge fee for this tier is ${fee} gold.`);
   for (const [id, n] of Object.entries(r.needs)) removeItem(ch, id, n);
+  if (cat) removeItem(ch, cat, 1);
+  ch.gold -= fee;
   let item;
-  if (r.tool) item = r.makes;
+  if (r.makes) item = r.makes;
   else {
-    let ri = rollRarity(ch, r, rng);
-    if (hit) ri = Math.max(ri, rollRarity(ch, r, rng));
+    let ri = rollRarity(ch, r, rng, cat);
+    if (hit) ri = Math.max(ri, rollRarity(ch, r, rng, cat));
     item = compose({ base: G.gearId(r.tier, r.kind, G.RARITIES[ri].id), maker: ch.name });
   }
-  return { item, xp: SMITH.xp(r.tier) };
+  return { item, xp: SMITH.xp(r.tier), fee, catalyst: cat };
 }
 
 // ---------- 2. gem refining ----------
@@ -226,7 +266,7 @@ function fuseShards(ch, tier, addItem, removeItem) {
 
 // ---------- 3. gem setting ----------
 function setChance(steps, grade) { return Math.min(1, SET_ODDS[steps] + (GRADES[grade].setBonus || 0)); }
-function setGem(ch, itemId, gemId, table, addItem, removeItem, rng = Math.random) {
+function setGem(ch, itemId, gemId, table, addItem, removeItem, rng = Math.random, opts = {}) {
   mustSmith(ch, SMITH.setLevel, 'set gems');
   const it = table[itemId];
   if (!isGear(it) || it.broken) throw new SmithError('Gems go into gear.');
@@ -235,31 +275,55 @@ function setGem(ch, itemId, gemId, table, addItem, removeItem, rng = Math.random
   if (!gm || !(ch.inventory[gemId] > 0)) throw new SmithError('You have no such gem.');
   const p = parse(itemId);
   if (p.gems.length >= SET_ODDS.length) throw new SmithError('That gear is at +10 already.');
-  const chance = setChance(p.gems.length, gm.g);
+  const fee = SMITH.setFee(p.gems.length + 1, it.tier || 0);
+  if (ch.gold < fee) throw new SmithError(`Setting a gem at +${p.gems.length + 1} costs ${fee} gold.`);
+  const lens = opts.lens && (ch.inventory.gemlens || 0) > 0;
+  const chance = Math.min(1, setChance(p.gems.length, gm.g) + (lens ? LENS_BONUS : 0));
+  ch.gold -= fee;
+  if (lens) removeItem(ch, 'gemlens', 1);
   removeItem(ch, gemId, 1);
   removeItem(ch, itemId, 1);
   if (rng() < chance) {
     p.gems.push({ t: gm.t, g: gm.g });
     const next = compose(p);
     addItem(ch, next, 1);
-    return { ok: true, item: next, plus: p.gems.length, chance, xp: SMITH.setXp(p.gems.length) };
+    return { ok: true, item: next, plus: p.gems.length, chance, fee, lens, xp: SMITH.setXp(p.gems.length) };
   }
   p.cracks += 1;
   const xp = Math.round(SMITH.setXp(p.gems.length + 1) / 2);
-  if (p.cracks < MAX_CRACKS) { const next = compose(p); addItem(ch, next, 1); return { ok: false, item: next, cracks: p.cracks, chance, xp }; }
-  if (it.unique) { const next = compose({ ...p, cracks: 0, broken: true }); addItem(ch, next, 1); return { ok: false, broken: true, item: next, chance, xp }; }
+  const paid = { fee, lens };
+  if (p.cracks < MAX_CRACKS) { const next = compose(p); addItem(ch, next, 1); return { ok: false, item: next, cracks: p.cracks, chance, xp, ...paid }; }
+  if (it.unique) { const next = compose({ ...p, cracks: 0, broken: true }); addItem(ch, next, 1); return { ok: false, broken: true, item: next, chance, xp, ...paid }; }
   const n = SHATTER_FRAGMENTS[it.rarity] || 1;
   addItem(ch, 'fragment', n);
-  return { ok: false, shattered: true, fragments: n, chance, xp };
+  return { ok: false, shattered: true, fragments: n, chance, xp, ...paid };
+}
+
+// Smith's Polish: mend one crack (Smith Lv 40+, a hidden recipe makes the polish).
+function mendCrack(ch, itemId, table, addItem, removeItem) {
+  mustSmith(ch, 40, 'mend cracks');
+  const it = table[itemId];
+  if (!isGear(it) || it.broken) throw new SmithError('Only cracked gear can be mended.');
+  if (!(ch.inventory[itemId] > 0)) throw new SmithError('Put the gear in your bag first.');
+  const p = parse(itemId);
+  if (!p.cracks) throw new SmithError('That gear has no cracks.');
+  if (!(ch.inventory.smithpolish > 0)) throw new SmithError("You need a Smith's Polish.");
+  removeItem(ch, 'smithpolish', 1);
+  removeItem(ch, itemId, 1);
+  p.cracks -= 1;
+  const next = compose(p);
+  addItem(ch, next, 1);
+  return next;
 }
 
 function content() {
   return {
-    recipes: Object.entries(RECIPES).map(([id, r]) => ({ id, level: r.level, tier: r.tier, kind: r.kind || null, makes: r.makes || G.gearId(r.tier, r.kind, 'common'), needs: r.needs })),
+    recipes: Object.entries(RECIPES).map(([id, r]) => ({ id, level: r.level, tier: r.tier, kind: r.kind || null, makes: r.makes || G.gearId(r.tier, r.kind, 'common'), needs: r.needs, hidden: !!r.hidden, fee: stationFee(r) })),
+    relics: RELICS, catalystLevel: SMITH.catalystLevel, lensBonus: LENS_BONUS, setFee: { base: 25, perTier: 0.2 },
     stations: SMITH.stations, refineLevel: SMITH.refineLevel, setLevel: SMITH.setLevel,
     grades: GRADES.map(g => ({ name: g.name, zone: g.zone || null })), setOdds: SET_ODDS, maxCracks: MAX_CRACKS, shardsToFuse: SHARDS_TO_FUSE,
   };
 }
 
 module.exports = { SMITH, GRADES, GEM_STAT, GEM_NAMES, SET_ODDS, MAX_CRACKS, ITEMS, RECIPES, SmithError, isSmith, atForge, parse, compose, parseGem, gemItemId, shardId, gemBonus, setChance, dynamicItem,
-  startForge, finishForge, startRefine, finishRefine, fuseShards, setGem, content };
+  startForge, finishForge, startRefine, finishRefine, fuseShards, setGem, mendCrack, stationFee, RELICS, content };

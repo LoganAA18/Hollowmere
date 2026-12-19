@@ -12,7 +12,10 @@ const BREW = {
   markWidth: level => Math.max(0.07, 0.16 - level * 0.0009),
   stations: ['reedhaven', 'port_varrow'], // town maps with a cauldron
   xp: level => 12 + 3 * level,            // job XP per brew, by recipe level
+  stationFeeFrom: 50,                     // recipes of this level and up pay a cauldron fee (step J6)
+  stationFeeRate: 0.02,                   // of the brew's NPC price, per brew
 };
+const stationFee = r => (r.level >= BREW.stationFeeFrom ? Math.max(1, Math.round(((require('./data').ITEMS[r.makes] || {}).price || 0) * r.yield * BREW.stationFeeRate)) : 0);
 
 // New brewed items. Marsh Tonic, Glow Draught, Bait Lure, Beast Treat and the Unwinding
 // Draught already exist in data.js; brewers can make them too.
@@ -32,6 +35,9 @@ const ITEMS = {
   elixir_guard: { name: 'Elixir of the Bulwark', type: 'consumable', elixir: { def: 0.10, mdef: 0.10 }, fights: 10, price: 150, desc: '+10% Defense and Ward for 10 fights.' },
   elixir_swift: { name: 'Elixir of Swiftness', type: 'consumable', elixir: { spd: 0.10 }, fights: 10, price: 170, desc: '+10% Speed for 10 fights.' },
   elixir_fortune: { name: 'Elixir of Fortune', type: 'consumable', elixir: { dropMult: 0.20 }, fights: 10, price: 400, desc: '+20% to item drop chances for 10 fights.' },
+  // hidden recipes (step J6): learned only from recipe scrolls
+  elixir_insight: { name: 'Elixir of Insight', type: 'consumable', elixir: { xpMult: 0.15 }, fights: 10, price: 500, desc: '+15% XP from fights for 10 fights.' },
+  elixir_hoard: { name: "Elixir of the Hoard", type: 'consumable', elixir: { goldMult: 0.25 }, fights: 10, price: 650, desc: '+25% gold from fights for 10 fights.' },
   elixir_titan: { name: "Titan's Elixir", type: 'consumable', elixir: { atk: 0.20, matk: 0.20 }, fights: 10, price: 900, desc: '+20% Attack and Spell power for 10 fights.' },
 };
 
@@ -55,6 +61,8 @@ const RECIPES = {
   unwinding:      { level: 60, makes: 'unwinding',      yield: 1, needs: { fish_t6: 1, rimecrystal: 1, wildessence: 3 } },
   morsel_prime:   { level: 65, makes: 'morsel_prime',   yield: 2, needs: { fish_t6: 1, wildessence: 1 } },
   embertonic:     { level: 70, makes: 'embertonic',     yield: 2, needs: { fish_t7: 1, frostpelt: 1, cinderoil: 1 } },
+  elixir_insight: { level: 45, makes: 'elixir_insight', yield: 1, hidden: true, needs: { fish_t4: 1, sporedust: 2, wildessence: 1 } },
+  elixir_hoard:   { level: 55, makes: 'elixir_hoard',   yield: 1, hidden: true, needs: { fish_t5: 1, scarabshell: 1, gem_t5: 1 } },
   elixir_titan:   { level: 80, makes: 'elixir_titan',   yield: 1, needs: { fish_t8: 1, magmacore: 1, obsidian: 1 } },
 };
 
@@ -69,6 +77,8 @@ function start(ch, recipeId, now, rng = Math.random) {
   if (!r) throw new BrewError('Unknown recipe.');
   if (!atStation(ch)) throw new BrewError('You need a cauldron. There is one in every town.');
   if (ch.job.level < r.level) throw new BrewError(`That recipe needs Brewing level ${r.level}.`);
+  if (r.hidden && !(ch.recipes || []).includes(recipeId)) throw new BrewError("You haven't learned that recipe.");
+  if (ch.gold < stationFee(r)) throw new BrewError(`The cauldron fee for this recipe is ${stationFee(r)} gold.`);
   for (const [id, n] of Object.entries(r.needs)) if ((ch.inventory[id] || 0) < n) throw new BrewError('You are missing ingredients.');
   const w = BREW.markWidth(r.level);
   const a = 0.35 + rng() * (0.9 - 0.35 - w);
@@ -80,8 +90,11 @@ function start(ch, recipeId, now, rng = Math.random) {
 function finish(ch, session, hit, removeItem) {
   const r = RECIPES[session.recipe];
   for (const [id, n] of Object.entries(r.needs)) if ((ch.inventory[id] || 0) < n) throw new BrewError('You are missing ingredients.');
+  const fee = stationFee(r);
+  if (ch.gold < fee) throw new BrewError(`The cauldron fee for this recipe is ${fee} gold.`);
   for (const [id, n] of Object.entries(r.needs)) removeItem(ch, id, n);
-  return { item: r.makes, qty: r.yield + (hit ? 1 : 0), xp: BREW.xp(r.level) };
+  ch.gold -= fee;
+  return { item: r.makes, qty: r.yield + (hit ? 1 : 0), xp: BREW.xp(r.level), fee };
 }
 
 // One elixir at a time. Returns the text to show.
@@ -99,7 +112,7 @@ function tickElixir(ch) {
 const elixirMods = (ch, items) => (ch.elixir && ch.elixir.fights >= 0 && items[ch.elixir.id] && items[ch.elixir.id].elixir) || null;
 
 function recipeList() {
-  return Object.entries(RECIPES).map(([id, r]) => ({ id, ...r }));
+  return Object.entries(RECIPES).map(([id, r]) => ({ id, ...r, hidden: !!r.hidden, fee: stationFee(r) }));
 }
 
 module.exports = { BREW, ITEMS, RECIPES, BrewError, atStation, start, finish, drinkElixir, tickElixir, elixirMods, recipeList };

@@ -879,9 +879,13 @@ function win(ch, b, rng) {
         const id = i === 0 ? G.roll(r.gear.level, r.gear.rank, ch.cls, dropMult, rng) : (rng() < 0.35 ? G.roll(r.gear.level, 'boss', ch.cls, dropMult, rng) : null);
         if (id && C.addItem(ch, id, 1)) loot.push(id);
       }
+      const scroll = require('./scrolls').roll(r.gear.rank, r.gear.level, rng);
+      if (scroll && C.addItem(ch, scroll, 1)) loot.push(scroll);
     }
   }
-  xp = Math.round(xp * (kit(ch).passive.xpMult || 1));
+  const ex = require('./brew').elixirMods(ch, ITEMS) || {};
+  xp = Math.round(xp * (kit(ch).passive.xpMult || 1) * (1 + (ex.xpMult || 0)));
+  gold = Math.round(gold * (1 + (ex.goldMult || 0)));
   ch.gold += gold;
   ch.wins += rewards.length;
   b.log.push(`Victory! +${xp} XP, +${gold} gold.`);

@@ -25,6 +25,8 @@ function open(file) {
       qty INTEGER NOT NULL, price INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS uniques (
       item TEXT PRIMARY KEY, finder TEXT NOT NULL, found INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS discoveries (
+      recipe TEXT PRIMARY KEY, finder TEXT NOT NULL, found INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS job_orders (
       id INTEGER PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, worker TEXT NOT NULL DEFAULT '',
       fee INTEGER NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL);
@@ -56,6 +58,8 @@ function open(file) {
     setClanLeader: db.prepare('UPDATE clans SET leader = ? WHERE id = ?'),
     insertListing: db.prepare('INSERT INTO market (seller, item, qty, price, created) VALUES (?, ?, ?, ?, ?)'),
     insertPetListing: db.prepare("INSERT INTO market (seller, item, qty, price, created, pet) VALUES (?, 'companion', 1, ?, ?, ?)"),
+    discover: db.prepare('INSERT OR IGNORE INTO discoveries (recipe, finder, found) VALUES (?, ?, ?)'),
+    discoveries: db.prepare('SELECT recipe, finder FROM discoveries'),
     insertOrder: db.prepare('INSERT INTO job_orders (kind, owner, worker, fee, data, created) VALUES (?, ?, ?, ?, ?, ?)'),
     orderById: db.prepare('SELECT * FROM job_orders WHERE id = ?'),
     deleteOrder: db.prepare('DELETE FROM job_orders WHERE id = ?'),

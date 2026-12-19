@@ -31,7 +31,7 @@ function createCharacter(name, raceId) {
     alloc: zeroStats(), points: 0, freeReset: false,
     inventory: { tonic: 3 },
     equipment: { weapon: null, armor: null, charm: null },
-    pets: [], activePet: null, stable: [], stableSlots: 2, eggs: [],
+    pets: [], activePet: null, stable: [], stableSlots: 2, eggs: [], recipes: [],
     zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
     job: null, // one job for good, picked from level 5 (jobs.js)
@@ -575,6 +575,7 @@ function load(json) {
   if (!Array.isArray(ch.stable)) ch.stable = [];
   if (!Array.isArray(ch.eggs)) ch.eggs = [];
   if (!Array.isArray(ch.bredSpecies)) ch.bredSpecies = [];
+  if (!Array.isArray(ch.recipes)) ch.recipes = []; // hidden recipes learned from scrolls
   if (!ch.stableSlots) ch.stableSlots = T.stable.start;
   for (const pet of [...ch.pets, ...ch.stable]) fixPet(ch, pet);
   J.fixJob(ch);
