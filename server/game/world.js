@@ -527,7 +527,7 @@ const HANDLERS = {
       p.send({ t: 'toast', message: `You learn a hidden recipe: ${sc.name.replace('Recipe Scroll: ', '')}.` });
       return;
     }
-    if (!it || it.type !== 'consumable' || it.tame || it.morsel) throw new C.GameError("You can't use that right now.");
+    if (!it || it.type !== 'consumable' || it.tame || it.morsel || it.revive) throw new C.GameError("You can't use that right now.");
     if (this.fighting(p)) throw new C.GameError('Use items from the fight screen.');
     if (it.treat) throw new C.GameError('Feed it to a companion from the Hero page.');
     const s = C.stats(p.ch);

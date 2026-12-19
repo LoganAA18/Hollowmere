@@ -712,7 +712,11 @@
         bar('hp', f.hp, f.maxHp, f.hp > 0 ? 'HP' : 'Defeated'),
         f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null));
     // group fights: one small card per player, with whose turn it is
-    const allyCard = a => h('div', { class: 'card ally-mini' + (a.down || a.left ? ' down' : '') + (a.turn ? ' targeted' : '') },
+    // tap a teammate to aim heals, revives and items at them (tap yourself to clear)
+    if (b.group && S.ally && !b.party.some(a => a.name === S.ally && !a.left)) S.ally = null;
+    const allyCard = a => h('div', { class: 'card ally-mini' + (a.down ? ' fallen' : '') + (a.left ? ' down' : '') + (a.turn ? ' targeted' : '') + (S.ally === a.name ? ' chosen' : ''),
+      role: a.left ? null : 'button', tabindex: a.left ? null : 0, 'aria-pressed': S.ally === a.name,
+      onclick: a.left ? null : () => { S.ally = a.you || S.ally === a.name ? null : a.name; render(); } },
       h('div', { class: 'row' }, h('b', null, a.you ? `${a.name} (you)` : a.name), h('span', { class: 'muted small' }, a.left ? 'Left' : a.down ? 'Down' : `Lv ${a.level}`)),
       bar('hp', a.hp, a.maxHp, 'HP'),
       a.pet ? h('span', { class: 'muted small' }, a.pet.down ? `${a.pet.name}: knocked out` : `${a.pet.name} ${a.pet.hp}/${a.pet.maxHp}`) : null,
@@ -721,6 +725,7 @@
       live.length > 1 && !b.over ? h('p', { class: 'muted small' }, 'Tap a creature to target it.') : null,
       h('div', { class: 'foes' }, b.foes.map(foeCard)),
       b.group ? h('div', { class: 'party-strip' }, b.party.map(allyCard)) : null,
+      b.group && !b.over ? h('p', { class: 'muted small' }, S.ally ? `Heals and items go to ${S.ally}. Tap them again to aim at yourself.` : 'Tap a teammate to heal or revive them.') : null,
       h('div', { class: 'turnbar small' },
         h('span', { class: 'muted' }, `Round ${b.round} · `),
         b.over ? h('span', null, 'Fight over') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : b.turnOf ? h('span', null, `${b.turnOf}'s turn`) : h('span', null, '...'),
@@ -758,11 +763,14 @@
       return '';
     };
     const cdText = sk => sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown';
+    const mate = b.group && S.ally && b.party.find(a => a.name === S.ally);
+    const onMate = sk => !!mate && sk.target === 'self' && !!(sk.heal || sk.cleanse || sk.ally) && (!mate.down || !!sk.revive);
     return h('div', null, h('h2', null, 'Skills'), h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' },
       h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`),
         h('span', { class: 'muted small' }, `${sk.desc} (${cdText(sk)}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`)),
       h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: !!wait(sk),
-        onclick: () => { act({ type: 'skill', skill: sk.id, target: S.target }); close(); } }, wait(sk) || 'Use'))))));
+        onclick: () => { act({ type: 'skill', skill: sk.id, target: S.target, ally: onMate(sk) ? mate.name : undefined }); close(); } },
+        wait(sk) || (onMate(sk) ? (mate.down ? `Revive ${mate.name}` : `On ${mate.name}`) : 'Use')))))));
   }
   function act(action) { send({ t: 'fight.act', action }); }
 
@@ -1571,7 +1579,13 @@
     const list = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat && !item(id).elixir);
     return h('div', null, h('h2', null, 'Use an item'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
       h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc)),
-      h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => { act({ type: 'item', item: id, target: S.target }); close(); } }, 'Use'))))));
+      h('div', { class: 'actions' }, (() => {
+        const b = S.battle, mate = b && b.group && S.ally && b.party.find(a => a.name === S.ally);
+        const it = item(id), toMate = !!mate && ((it.revive && mate.down) || (it.heal && !mate.down));
+        if (it.revive && !toMate) return h('button', { class: 'btn sm', disabled: true }, 'Pick a fallen friend');
+        return h('button', { class: 'btn sm primary', onclick: () => { act({ type: 'item', item: id, target: S.target, ally: toMate ? mate.name : undefined }); close(); } },
+          toMate ? (it.revive ? `Revive ${mate.name}` : `Give ${mate.name}`) : 'Use');
+      })())))));
   }
 
   function sellSheet(id, close) {

@@ -275,6 +275,7 @@ const BASE_ITEMS = {
   // consumables
   tonic: { name: 'Marsh Tonic', type: 'consumable', heal: 30, price: 12, desc: 'Restores 30 HP.' },
   ether: { name: 'Glow Draught', type: 'consumable', mana: 15, price: 18, desc: 'Restores 15 MP.' },
+  wakesalve: { name: 'Wakeroot Salve', type: 'consumable', revive: 0.3, price: 60, desc: 'Party fights: wakes a fallen friend with 30% HP.' },
   lure: { name: 'Bait Lure', type: 'consumable', tame: 0.2, price: 25, desc: 'Raises the tame chance in a fight.' },
   beasttreat: { name: 'Beast Treat', type: 'consumable', treat: 5, price: 40, desc: 'Feed it to a companion outside a fight to raise its bond.' },
   wildessence: { name: 'Wild Essence', type: 'material', price: 15, desc: 'What a released companion leaves behind. Used in breeding later.' },
@@ -327,7 +328,7 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
 }]));
 
 // The town NPC trader. Prices come from ITEMS; selling pays 30% (the trading post pays better).
-const SHOP = ['tonic', 'ether', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding', 'pickaxe', 'rod'];
+const SHOP = ['tonic', 'ether', 'wakesalve', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding', 'pickaxe', 'rod'];
 const SELL_RATE = 0.3;
 
 // Each NPC shop sells its own stock (shop step, 12-19). Keyed by the `shop` property on a map
@@ -346,7 +347,7 @@ const SHOPS = {
   jeweler: { name: 'Glimmer Jewels', blurb: 'Simple rings and amulets. Gems come from Miners.', items: commonGear(['ring', 'amulet']) },
   bows:    { name: 'Fletcher Quill', blurb: 'Bows and nothing but bows.', items: ['reedbow', ...commonGear(['bow'])] },
   magic:   { name: 'Tome & Taper', blurb: 'Wands, staves and a draught that unwinds your training.', items: ['wispwand', 'ether', 'unwinding', ...commonGear(['staff', 'totem'])] },
-  alchemy: { name: 'The Copper Alembic', blurb: 'Basic tonics. Stronger brews come from Brewers.', items: ['tonic', 'ether'] },
+  alchemy: { name: 'The Copper Alembic', blurb: 'Basic tonics. Stronger brews come from Brewers.', items: ['tonic', 'ether', 'wakesalve'] },
   pets:    { name: 'Pet Emporium', blurb: 'Treats for your companion.', items: ['beasttreat'] },
   stables: { name: 'Wind & Hoof Stables', blurb: 'Treats for the road. Buy stable spaces on your Hero page.', items: ['beasttreat'] },
   bazaar:  { name: 'Bazaar stall', blurb: 'A little of everything.', items: ['tonic', 'ether', 'reed', 'hide'] },

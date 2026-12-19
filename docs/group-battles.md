@@ -47,3 +47,21 @@ clan bosses and clan sieges later. Code: `server/game/combat.js` (the fight),
   with their own boss units; boss HP scaling is automatic.
 - Every ally unit knows its owner, so skills, passives, companions, cooldowns and
   once-per-fight skills already work per player.
+
+## Party support (follow-up to PR 8)
+
+- **Healing a teammate:** tap their card on the fight screen, then use a heal skill or a
+  healing item. Any self skill that heals or cleanses works, plus Mender's Sanctuary and
+  Fae's Wellspring. The heal is a share of the teammate's max HP plus the caster's Spirit.
+- **Reviving:** a fallen teammate can only be brought back by a revive:
+  - Wakeroot Salve (new shop item, 60 gold): back with 30% HP.
+  - Mender's Rebirth (and the Fae version, Springheart): back with 50% HP, once per fight.
+- **Taunt:** a Warden who Guards in a party calls every monster onto them until their
+  next turn. Taunting Roar (Guardian, Lv 50) does it for 3 rounds. The automatic Guard
+  from the turn timer never taunts.
+- More taunts, heals and revives come with the bigger ability choice per class line
+  Logan asked for (Dec 19).
+- **Who starts a party fight:** any member, not just the leader (Claude's call, Dec 19).
+  Only members on the same map who are free get pulled in, so nobody is dragged from
+  across the world, and letting anyone start keeps the party moving when the leader
+  is busy in a menu.
