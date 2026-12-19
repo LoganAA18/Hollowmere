@@ -14,6 +14,9 @@ const Brew = require('./brew');
 const Smith = require('./smith');
 const Scrolls = require('./scrolls');
 const MW = require('./masterwork');
+const Fees = require('./fees');
+// job actions that charge a station or trainer fee (the clan Workshop takes 10% off)
+const FEE_ACTIONS = new Set(['forge.start', 'forge.finish', 'brew.start', 'brew.finish', 'job.train']);
 const Party = require('./party');
 
 const CHAT_MAX = 200;
@@ -120,6 +123,7 @@ class World {
 
   // ---- outbound ----
   sendState(p) {
+    if (p.ch) this.applyFeeCut(p); // the trainer fee the client shows
     p.send({
       t: 'state',
       me: p.ch ? C.selfView(p.ch) : null,
@@ -301,6 +305,7 @@ class World {
       if (!fn) throw new C.GameError('Unknown command.');
       if (!p.ch && !['char.create', 'content', 'hello'].includes(msg.t)) throw new C.GameError('Create a character first.');
       if (this.fighting(p) && BLOCKED_IN_BATTLE.has(msg.t)) throw new C.GameError("You're in a fight!");
+      if (p.ch && FEE_ACTIONS.has(msg.t)) this.applyFeeCut(p);
       const reply = fn.call(this, p, msg);
       // plain footsteps aren't worth a database write; position is saved with the next real change or on sign-out
       if (!(msg.t === 'map.step' && reply === false)) this.save(p);
@@ -413,7 +418,7 @@ const HANDLERS = {
       const b = crew.length > 1
         ? Combat.startGroupEncounter(crew.map(o => o.ch), ev.monster, ev.level, ev.zone, this.rng)
         : Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
-      if (b) { this.joinBattle(crew, b); if (b.group) this.syncBattle(b, p); else this.clans.onBattleStart(p); return; }
+      if (b) { this.joinBattle(crew, b); for (const o of crew) this.clans.onBattleStart(o); if (b.group) this.syncBattle(b, p); return; }
     }
     return false;
   },
@@ -610,8 +615,8 @@ const HANDLERS = {
     const b = crew.length > 1 ? Combat.startGroupBattle(crew.map(o => o.ch), zone, this.rng) : Combat.startBattle(p.ch, zone, this.rng);
     for (const o of crew) { o.ch.zone = zone; this.pubs.leave(o); }
     this.joinBattle(crew, b);
+    for (const o of crew) this.clans.onBattleStart(o);
     if (b.group) this.syncBattle(b, p);
-    else this.clans.onBattleStart(p);
   },
   'fight.act'(p, { action }) {
     if (!p.battle || Combat.doneFor(p.ch, p.battle)) throw new C.GameError("You're not in a fight.");
@@ -651,7 +656,7 @@ const HANDLERS = {
     const log = C.gainJobXp(p.ch, res.xp);
     let ambush = null;
     if (this.rng() < Gather.GATHER.ambush) {
-      try { p.battle = Combat.startBattle(p.ch, g.zone, this.rng); p.ch.zone = g.zone; ambush = p.battle.foes.map(f => f.name).join(', '); } catch (e) { if (!(e instanceof C.GameError)) throw e; }
+      try { p.battle = Combat.startBattle(p.ch, g.zone, this.rng); p.ch.zone = g.zone; this.clans.onBattleStart(p); ambush = p.battle.foes.map(f => f.name).join(', '); } catch (e) { if (!(e instanceof C.GameError)) throw e; }
     }
     if (res.finds.length) this.systemChat(`${p.ch.name} found ${res.finds.join(' and ')} while ${g.kind === 'mining' ? 'mining' : 'fishing'} in ${ZONES[g.zone].name}!`);
     p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, hit, got, lost, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log, finds: res.finds, ambush });
@@ -1185,6 +1190,7 @@ const HANDLERS = {
         // The crafter works on the customer's held materials (never their own bag). They pay
         // any station or setting fee; what comes out goes to the customer's trading post box.
         const v = Object.assign({}, p.ch, { inventory: o.kind === 'gemset' ? { [data.item]: 1, [data.gem]: 1 } : { ...data.items } });
+        Fees.setFeeCut(v, this.clans.bonuses(p).workshop); // the crafter pays the station fee
         if (o.kind === 'restore') v.gold = data.cost; // the customer paid for the restoring
         const out = [];
         if (o.kind === 'restore') {
@@ -1254,6 +1260,10 @@ const HANDLERS = {
 
 // One player's end of a fight (solo or group): clan bonuses and Merit, and
 // announcing hidden recipe scrolls nobody has found before.
+World.prototype.applyFeeCut = function (p) {
+  Fees.setFeeCut(p.ch, this.clans.bonuses(p).workshop);
+};
+
 World.prototype.fightOver = function (p, b, goldBefore) {
   if (Combat.leftFight(p.ch, b)) return; // fled a group fight: no rewards
   const u = b.group ? b.allies.find(x => x.kind === 'player' && x.name === p.ch.name) : null;

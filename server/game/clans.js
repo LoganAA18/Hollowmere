@@ -495,10 +495,13 @@ class Clans {
   }
 
   // ---- battle hooks ----
+  // The Stable wing's taming bonus rides on this player's own unit, so in a party fight
+  // it helps only the clan member who throws the tame, never their partymates.
   onBattleStart(p) {
     const b = this.bonuses(p);
     if (!b.tame || !p.battle) return;
-    for (const f of p.battle.foes) p.battle.tameBonus[f.key] = (p.battle.tameBonus[f.key] || 0) + b.tame;
+    const u = p.battle.allies.find(x => x.kind === 'player' && x.name === p.ch.name);
+    if (u) u.clanTame = b.tame;
   }
 
   // opts.say: where this player's lines go (a group fight keeps per-player notes);

@@ -1052,7 +1052,8 @@ function tameChance(ch, b, t) {
   if (t.rank === 'elite') p *= T.eliteMult;
   p -= Math.max(0, (t.level || 0) - ch.level) * T.levelGapPenalty;
   if (t.effects.some(e => T.disabledEffects.includes(e.id))) p += T.disabledBonus;
-  p += (b.tameBonus[t.key] || 0) + ((b.morsel && b.morsel[t.key]) || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
+  const pu = playerOf(b, ch); // clan Stable bonus: this player's own
+  p += (b.tameBonus[t.key] || 0) + ((b.morsel && b.morsel[t.key]) || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus + ((pu && pu.clanTame) || 0);
   return Math.max(0, Math.min(T.cap, p));
 }
 

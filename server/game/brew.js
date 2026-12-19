@@ -1,4 +1,5 @@
 'use strict';
+const { cutFee } = require('./fees');
 // Brewing, step J3. Only Brewers brew, at a cauldron in a town (Reedhaven or Port Varrow).
 // Recipes unlock by Brewing level and use fish from Fishers plus monster materials.
 // Each brew is one short minigame (the same swappable tap bar as gathering): hitting the
@@ -78,7 +79,8 @@ function start(ch, recipeId, now, rng = Math.random) {
   if (!atStation(ch)) throw new BrewError('You need a cauldron. There is one in every town.');
   if (ch.job.level < r.level) throw new BrewError(`That recipe needs Brewing level ${r.level}.`);
   if (r.hidden && !(ch.recipes || []).includes(recipeId)) throw new BrewError("You haven't learned that recipe.");
-  if (ch.gold < stationFee(r)) throw new BrewError(`The cauldron fee for this recipe is ${stationFee(r)} gold.`);
+  const fee = cutFee(ch, stationFee(r)); // clan Workshop discount
+  if (ch.gold < fee) throw new BrewError(`The cauldron fee for this recipe is ${fee} gold.`);
   for (const [id, n] of Object.entries(r.needs)) if ((ch.inventory[id] || 0) < n) throw new BrewError('You are missing ingredients.');
   const w = BREW.markWidth(r.level);
   const a = 0.35 + rng() * (0.9 - 0.35 - w);
@@ -90,7 +92,7 @@ function start(ch, recipeId, now, rng = Math.random) {
 function finish(ch, session, hit, removeItem) {
   const r = RECIPES[session.recipe];
   for (const [id, n] of Object.entries(r.needs)) if ((ch.inventory[id] || 0) < n) throw new BrewError('You are missing ingredients.');
-  const fee = stationFee(r);
+  const fee = cutFee(ch, stationFee(r));
   if (ch.gold < fee) throw new BrewError(`The cauldron fee for this recipe is ${fee} gold.`);
   for (const [id, n] of Object.entries(r.needs)) removeItem(ch, id, n);
   ch.gold -= fee;

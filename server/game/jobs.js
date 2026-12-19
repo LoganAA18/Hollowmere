@@ -1,4 +1,5 @@
 'use strict';
+const { cutFee } = require('./fees');
 // Jobs (design doc "Hollowmere jobs and crafting design", decided with Logan 2026-12-19).
 // Every character picks exactly ONE job, for good. Each job levels 1 to 100 on its own,
 // separate from the character level. Mining and Breeder are exclusive: only characters
@@ -75,7 +76,7 @@ function train(ch) {
   const job = ch.job;
   if (!job) throw new JobError('Pick a job first.');
   if (!needsTraining(job)) throw new JobError(`Your trainer has nothing new for you until ${JOBS[job.id].name} level ${trainCap(job)}.`);
-  const fee = trainFee(job);
+  const fee = cutFee(ch, trainFee(job)); // clan Workshop discount
   if (ch.gold < fee) throw new JobError(`Training costs ${fee} gold.`);
   ch.gold -= fee;
   job.trained = trainedOf(job) + 1;
@@ -121,7 +122,7 @@ function jobView(ch) {
       level: j.level, xp: j.xp, xpNext: j.level >= MAX_JOB_LEVEL ? 0 : jobXpForLevel(j.level),
       title: jobTitle(j), raceBonus: xpBonus(ch) > 0,
       nextTitle: (JOB_TITLES.find(([lv]) => lv > j.level) || null),
-      needsTraining: needsTraining(j), trainFee: needsTraining(j) ? trainFee(j) : null, trainCap: trainCap(j),
+      needsTraining: needsTraining(j), trainFee: needsTraining(j) ? cutFee(ch, trainFee(j)) : null, trainCap: trainCap(j),
     } : null,
     canChooseJob: !j && ch.level >= JOB_LEVEL,
   };
