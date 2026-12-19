@@ -900,7 +900,7 @@
       b.group && !b.over ? h('p', { class: 'muted small' }, S.ally ? `Heals and items go to ${S.ally}. Tap them again to aim at yourself.` : 'Tap a teammate to heal or revive them.') : null,
       h('div', { class: 'turnbar small' },
         h('span', { class: 'muted' }, `Round ${b.round} · `),
-        b.over ? h('span', null, 'Fight over') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : b.turnOf ? h('span', null, `${b.turnOf}'s turn`) : h('span', null, '...'),
+        b.over ? h('span', null, 'Fight over') : b.aiPlays ? h('span', { title: 'Outside clan battles, the party AI plays the partner who joined' }, 'The party AI plays your turns') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : b.turnOf ? h('span', null, `${b.turnOf}'s turn`) : h('span', null, '...'),
         b.next && b.next.length && !b.over ? h('span', { class: 'muted' }, `  ·  Next: ${b.next.slice(0, 4).join(', ')}`) : null),
       h('div', { class: 'fxrow' },
         m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,

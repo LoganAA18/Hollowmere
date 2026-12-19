@@ -1,8 +1,8 @@
 const Energy = require('./energy');
 // Parties and group battles on the world side.
 //
-// A party is 2 to 4 online players. Parties live in memory only: signing out leaves
-// your party. When any member starts a fight (hunting a zone, or a monster jumps out
+// A party is 2 online players (Logan, Dec 19). Parties live in memory only: signing
+// out leaves your party (a fight you are in waits for you, see World.disconnect). When any member starts a fight (hunting a zone, or a monster jumps out
 // on a map tile), every other member who is on the same map, not already fighting,
 // and not knocked out joins the same fight. Each player still takes their own turns;
 // the fight waits for whoever's turn it is, and braces for them after 30 seconds.
@@ -88,13 +88,14 @@ const methods = {
   },
 
   // Everyone in a battle (still connected) except `but`.
-  battlers(b, but) { return [...this.online.values()].filter(o => o.battle === b && o !== but); },
+  awayTurn(b) { for (const o of this.away.values()) if (o.battle === b && Combat.isTurn(o.ch, b)) return true; return false; },
+  battlers(b, but) { return [...this.online.values(), ...this.away.values()].filter(o => o.battle === b && o !== but); },
 
   // After anything changes in a group fight: send every player the new state, save them,
   // move anyone who lost back to their spawn, and announce boss kills once.
   syncBattle(b, actor) {
     if (b.turnNo !== b.turnSeen) { b.turnSeen = b.turnNo; b.turnAt = this.now(); }
-    const all = [...this.online.values()].filter(o => o.battle === b);
+    const all = [...this.online.values(), ...this.away.values()].filter(o => o.battle === b);
     for (const o of all) this.afterFight(o, b);
     if (b.over) {
       this.groupBattles.delete(b);
@@ -105,6 +106,8 @@ const methods = {
       }
     }
     for (const o of all) if (o !== actor) { this.save(o); this.sendState(o); }
+    // a player who dropped out and missed the end: their character is saved, the fight is done
+    if (b.over) for (const o of all) if (o.away) this.away.delete(o.userId);
   },
 
   // Per-player end of fight: losing sends you back to the map's start point.
@@ -125,8 +128,9 @@ const methods = {
     const t = this.now();
     for (const b of [...this.groupBattles]) {
       if (b.over) { this.groupBattles.delete(b); continue; }
-      if (b.turnNo !== b.turnSeen) { b.turnSeen = b.turnNo; b.turnAt = t; continue; }
-      if (b.turn && t - b.turnAt >= Combat.GROUP.turnMs) {
+      if (b.turnNo !== b.turnSeen) { b.turnSeen = b.turnNo; b.turnAt = t; }
+      // a player who dropped out braces right away; anyone else gets the 30 second timer
+      if (b.turn && (this.awayTurn(b) || t - b.turnAt >= Combat.GROUP.turnMs)) {
         try { Combat.autoAct(b, this.rng); } catch (e) { console.error(e); continue; }
         this.syncBattle(b);
       }

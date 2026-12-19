@@ -17,9 +17,13 @@ const G = require('./gear');
 const MAX_FOES = 4;
 // Group battle tuning (see docs/group-battles.md).
 const GROUP = {
-  maxPlayers: 4,
+  maxPlayers: 2,        // Logan, 2026-12-19: parties of two (was 4)
+  getUpAt: 0.05,       // the fallen get back up with 5% of max HP after a win (Logan; was 1 HP)
   maxFoes: 6,          // a party can face up to six monsters
   bossHpPerExtra: 0.8, // a boss gets +80% HP for each player past the first
+  // Logan, 2026-12-19: normal fights keep the solo pack size; bosses (and raids) rise to
+  // the party's highest level so a high level can't carry a beginner through them.
+  // Outside clan battles the partner who joins is played by the party AI (no waiting).
   rewardBonusPerExtra: 0.1, // the reward pool grows 10% per extra player; gold splits evenly, XP by level
   aggroChance: 0.5,    // a monster goes after whoever last hurt it half the time
   turnMs: 30000,       // a player who doesn't act in 30 seconds braces (guards) automatically
@@ -124,10 +128,12 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
   return b;
 }
 
-// A party fight: 2 to 4 players side by side against one shared group of monsters.
-// chars[0] leads. Without forced foes or units, each player past the first brings
-// another zone encounter, up to six monsters; a boss grows its HP instead.
-function startGroupBattle(chars, zoneId, rng = Math.random, { foes: forced, units } = {}) {
+// A party fight: players side by side against one shared group of monsters.
+// chars[0] started it. The pack is the same size as a solo fight (Logan, Dec 19); a
+// boss rises to the party's highest level and grows its HP instead.
+// opts.ai: every player but chars[0] is played by the party AI (normal party fights;
+// clan battles pass nothing and stay all real time).
+function startGroupBattle(chars, zoneId, rng = Math.random, { foes: forced, units, ai = false } = {}) {
   if (!Array.isArray(chars) || chars.length < 1) throw new C.GameError('Nobody to fight.');
   if (chars.length > GROUP.maxPlayers) throw new C.GameError(`A party fights with at most ${GROUP.maxPlayers} players.`);
   if (new Set(chars.map(c => c.name)).size !== chars.length) throw new C.GameError('Each player can only join once.');
@@ -137,29 +143,33 @@ function startGroupBattle(chars, zoneId, rng = Math.random, { foes: forced, unit
   }
   let foes;
   if (units) foes = units;
-  else {
-    let list = rollFoes(chars[0], zoneId, rng, forced);
-    if (!forced && !list.some(m => m.boss)) {
-      for (const c of chars.slice(1)) {
-        if (list.length >= GROUP.maxFoes) break;
-        list = list.concat(B.encounter(zoneId, c.level, rng).filter(m => !m.boss)).slice(0, GROUP.maxFoes);
-      }
-    }
-    foes = list.map((m, i) => foeUnit({ ...m, zone: zoneId }, 'f' + i));
-  }
-  scaleForParty(foes, chars.length);
+  else foes = rollFoes(chars[0], zoneId, rng, forced).map((m, i) => foeUnit({ ...m, zone: zoneId }, 'f' + i));
+  foes = scaleForParty(foes, chars);
   if (!units) for (const c of chars) require('./brew').tickElixir(c); // an elixir lasts a number of fights
   nameFoes(foes);
   const b = newBattle(zoneId, chars.flatMap(c => allyUnits(c, false)), foes, true);
+  if (ai) for (const u of players(b)) if (u.ch !== chars[0]) u.ai = true;
   b.log.push(`${chars.map(c => c.name).join(', ')} fight side by side!`);
+  if (ai && chars.length > 1) b.log.push(`The party AI fights for ${chars.slice(1).map(c => c.name).join(', ')}.`);
   advance(chars[0], b, rng);
   return b;
 }
 
-// Bosses get tougher for every extra player so a raid is still a raid.
-function scaleForParty(foes, n) {
-  if (n <= 1) return;
-  for (const f of foes) if (f.boss) { f.maxHp = Math.round(f.maxHp * (1 + GROUP.bossHpPerExtra * (n - 1))); f.hp = f.maxHp; }
+// Bosses rise to the party's highest level (never down) and get more HP for every
+// extra player, so a raid is still a raid and nobody gets carried through it.
+function scaleForParty(foes, chars) {
+  const n = chars.length;
+  if (n <= 1) return foes;
+  const top = Math.max(...chars.map(c => c.level));
+  return foes.map(f => {
+    if (!f.boss) return f;
+    if (top > f.level && B.MONSTER_DEFS[f.id]) {
+      const g = foeUnit({ ...B.monsterAt(f.id, Math.min(100, top), 'boss', foes.length, f.zone), zone: f.zone }, f.key);
+      g.name = f.name; f = g;
+    }
+    f.maxHp = Math.round(f.maxHp * (1 + GROUP.bossHpPerExtra * (n - 1))); f.hp = f.maxHp;
+    return f;
+  });
 }
 
 function activePet(ch) {
@@ -434,7 +444,11 @@ function advance(ch, b, rng) {
     const canAct = tickEffects(ch, b, u);
     if (checkEnd(ch, b, rng)) return b;
     if (!canAct) continue;
-    if (u.kind === 'player') { b.turn = u.key; b.turnNo = (b.turnNo || 0) + 1; return b; }
+    if (u.kind === 'player') {
+      b.turn = u.key; b.turnNo = (b.turnNo || 0) + 1;
+      if (u.ai) return aiTurn(b, u, rng); // the party AI plays this player's turn right away
+      return b;
+    }
     if (u.kind === 'pet' || u.kind === 'spirit') allyTurn(ch, b, u, rng);
     else foeTurn(ch, b, u, rng);
     if (checkEnd(ch, b, rng)) return b;
@@ -730,6 +744,7 @@ function act(ch, b, action, rng = Math.random) {
   if (!self) throw new C.GameError("You're not in this fight.");
   if (b.over || self.left) throw new C.GameError('This fight is over.');
   if (b.group && ch.hp <= 0) throw new C.GameError("You're down. Your party fights on.");
+  if (self.ai && !(action && action.byAi)) throw new C.GameError('The party AI plays your turns in this fight.');
   if (b.turn !== self.key) throw new C.GameError(b.group ? `It's ${(unitByKey(b, b.turn) || {}).name || 'someone else'}'s turn.` : "It's not your turn.");
   b.actor = self.key;
   const Me = label(self), me_ = whom(self), my = your(self), v = (y, t) => verb(self, y, t);
@@ -873,7 +888,12 @@ function act(ch, b, action, rng = Math.random) {
       const p = Math.min(0.9, Math.max(0.1, 0.5 + (s.spd - fastest) * 0.05));
       if (rng() < p) {
         b.log.push(`${Me} ${v('slip', 'slips')} away into the reeds.`);
-        if (b.group) { leave(ch, b, self, 'fled'); b.turn = null; if (checkEnd(ch, b, rng)) return b; return advance(ch, b, rng); }
+        // Logan, 2026-12-19: the whole party runs together; nobody is left behind
+        if (b.group) {
+          b.log.push('The party runs for it together.');
+          for (const u of players(b).filter(x => !x.left)) { const c = own(ch, u); if (c.hp <= 0) getUp(b, u, c); leave(ch, b, u, 'fled'); }
+          b.turn = null; checkEnd(ch, b, rng); return b;
+        }
         b.over = true; b.result = 'fled'; b.turn = null; petAfterFight(ch, b); return b;
       }
       b.log.push(`${Me} can't get away!`);
@@ -898,6 +918,117 @@ function leave(ch, b, self, why = 'fled') {
   for (const u of b.allies) if (u.owner === self.owner) u.left = true;
   b.queue = b.queue.filter(k => { const u = unitByKey(b, k); return u && !u.left; });
   if (why !== 'fled') b.log.push(`${self.name} has left the fight.`);
+}
+
+// ---------- the party AI (Logan, Dec 19) ----------
+// Plays a party member's turn: picks the best move for the fight, not just an attack.
+// Order: bring a fallen partner back, patch up a partner in danger, a Warden draws the
+// monsters off a hurt partner, then the strongest skill or attack (same scoring the
+// balance bots use), drinking a potion when low and bracing for a wound-up blow.
+const hasE = (u, id) => u.effects.some(e => e.id === id);
+function usableSkill(ch, b, self, id) {
+  const sk = SKILLS[id];
+  return !(C.mpCost(ch, id) > ch.mp || (sk.once && self.used.includes(id)) || D.skillBlock(id, b.round, self.readyAt || {}));
+}
+function bagItem(ch, test) {
+  return Object.keys(ch.inventory || {}).filter(id => ch.inventory[id] > 0 && ITEMS[id] && ITEMS[id].type === 'consumable' && !ITEMS[id].treat && !ITEMS[id].elixir && !ITEMS[id].energy && test(ITEMS[id]))
+    .sort((x, y) => (ITEMS[x].heal || ITEMS[x].revive || 0) - (ITEMS[y].heal || ITEMS[y].revive || 0));
+}
+function smartAction(ch, b, self) {
+  const s = C.stats(ch);
+  const hpFrac = ch.hp / s.hp;
+  const live = liveFoes(b);
+  const mates = players(b).filter(u => u !== self && !u.left);
+  const fallen = mates.find(u => u.ch.hp <= 0);
+  const known = C.skills(ch);
+  // 1. a fallen partner: revive skill, then a revive item
+  if (fallen) {
+    const rev = known.find(id => SKILLS[id].revive && SKILLS[id].target === 'self' && usableSkill(ch, b, self, id));
+    if (rev) return { type: 'skill', skill: rev, ally: fallen.name };
+    const it = bagItem(ch, i => i.revive)[0];
+    if (it) return { type: 'item', item: it, ally: fallen.name };
+  }
+  // 2. a partner in danger, while you're steady
+  const hurtMate = mates.filter(u => u.ch.hp > 0).sort((x, y) => x.ch.hp / C.stats(x.ch).hp - y.ch.hp / C.stats(y.ch).hp)[0];
+  const mateFrac = hurtMate ? hurtMate.ch.hp / C.stats(hurtMate.ch).hp : 1;
+  if (hurtMate && mateFrac < 0.4 && hpFrac >= 0.5) {
+    const hs = known.filter(id => SKILLS[id].heal && SKILLS[id].target === 'self' && usableSkill(ch, b, self, id))
+      .sort((x, y) => SKILLS[y].heal.pct - SKILLS[x].heal.pct)[0];
+    if (hs) return { type: 'skill', skill: hs, ally: hurtMate.name };
+    const missing = C.stats(hurtMate.ch).hp - hurtMate.ch.hp;
+    const it = bagItem(ch, i => i.heal).find(id => ITEMS[id].heal >= missing * 0.5) || bagItem(ch, i => i.heal).pop();
+    if (it) return { type: 'item', item: it, ally: hurtMate.name };
+  }
+  // 3. a Warden pulls the monsters off a hurt partner
+  if (ch.cls === 'warden' && hurtMate && mateFrac < 0.5 && hpFrac > 0.6 && live.some(f => !(f.taunt && f.taunt.key === self.key && f.taunt.until >= b.round))) return { type: 'guard' };
+  // 4. the best move for yourself
+  const target = live.reduce((a, f) => (f.hp < a.hp ? f : a), live[0]);
+  if (!target) return { type: 'guard' };
+  const pet = petOf(b, self);
+  let best = { type: 'attack', target: target.key }, bestVal = s.atk;
+  const foesHp = live.reduce((a, f) => a + f.hp, 0);
+  for (const id of known) {
+    const sk = SKILLS[id];
+    if (!usableSkill(ch, b, self, id) || sk.revive && !sk.power && !sk.heal) continue;
+    const cost = C.mpCost(ch, id);
+    const atk = sk.magic ? s.matk : s.atk;
+    let v = 0;
+    if (sk.power) {
+      const n = sk.target === 'allFoes' ? live.length : sk.target === 'chain' || sk.target === 'randomFoes' ? Math.min(live.length, sk.hits) : 1;
+      const hits = sk.target === 'allFoes' || sk.target === 'foe' ? sk.hits || 1 : sk.target === 'randomFoes' ? sk.hits / Math.max(1, n) : 1;
+      let p = sk.power * hits * n;
+      if (sk.spendResolve) p += sk.spendResolve * self.resolve;
+      if (sk.spendCombo) p += sk.spendCombo * self.combo;
+      if (sk.lowHpBonus && target.hp < target.maxHp * 0.3) p *= 1 + sk.lowHpBonus;
+      if (sk.markedBonus && hasE(target, 'mark')) p *= 1 + sk.markedBonus;
+      if (sk.vsEffect && hasE(target, sk.vsEffect.id)) p *= 1 + sk.vsEffect.bonus;
+      if (sk.critBonus || sk.sureCrit) p *= 1.2;
+      v += atk * p;
+    }
+    for (const key of ['burn', 'poison', 'bleed']) {
+      const flag = 'consume' + key[0].toUpperCase() + key.slice(1);
+      if (sk[flag]) v += live.reduce((a, f) => { const e = f.effects.find(x => x.id === key); return a + (e ? (e.power || 1) * e.turns * 2 : 0); }, 0);
+    }
+    for (const e of [sk.effect, ...(sk.effects || [])].filter(Boolean)) {
+      const tg = sk.target === 'allFoes' ? live : [target];
+      const fresh = tg.filter(t => !hasE(t, e.id)).length;
+      if (!fresh) continue;
+      const val = { stun: 0.8, freeze: 1.6, slow: 0.3, weaken: 0.6, daze: 0.5, mark: 0.9, sunder: 0.8, exposed: 0.3, bleed: 0.35 * e.turns, burn: 0.3 * e.turns, poison: 0.3 * e.turns }[e.id] || 0.3;
+      v += atk * val * fresh * (e.chance ?? 1);
+    }
+    if (sk.heal) { const amt = s.hp * sk.heal.pct + C.effective(s.spi) * sk.heal.spi; v += hpFrac < 0.35 ? amt * 3 : hpFrac < 0.55 ? amt * 1.2 : hpFrac < 0.75 ? amt * 0.3 : 0; }
+    if (sk.drain && sk.power) v += atk * sk.power * sk.drain * (hpFrac < 0.7 ? 1.5 : 0.3);
+    for (const e of [sk.self, ...(sk.selfs || [])].filter(Boolean)) {
+      if (hasE(self, e.id) && e.id !== 'guard') continue;
+      const off = { fury: 1.0, inspired: 0.7, focus: 0.6, empower: 0.5, surecrit: 0.5, overclock: 0.6, lifesteal: hpFrac < 0.8 ? 0.8 : 0.4, bond: pet ? 0.6 : 0 }[e.id];
+      const offBase = e.id === 'bond' && pet ? unitStats(ch, pet).atk : atk;
+      const def = { harden: 0.5, ward: 0.6, evade: 0.5, guard: 0.3, regen: 0.4, snare: 0.4, thorns: 0.4 }[e.id];
+      const emergency = { unbreakable: 1, lifeward: 1 }[e.id];
+      if (off) v += offBase * off * (foesHp > atk * 3 ? 1 : 0.2);
+      if (def) v += atk * def * (hpFrac < 0.8 ? 1 : 0.3);
+      if (emergency) v += hpFrac < 0.35 ? atk * 2.5 : 0;
+    }
+    const petAtk = pet && alive(ch, pet) ? unitStats(ch, pet).atk : 0;
+    if (sk.summon) v += Math.max(atk, C.spiritAtk(s, ch.level)) * 0.8 * sk.summon.turns;
+    if (sk.petStrikes && petAtk) v += petAtk * 0.9 * sk.petStrikes;
+    if (sk.petAll && petAtk) v += petAtk * 0.8 * sk.petAll * live.length;
+    if (sk.cleanse) v += self.effects.filter(e => EFFECTS[e.id].bad).length * atk * 0.4;
+    v -= cost * (ch.mp - cost < s.mp * 0.2 ? 1.2 : 0.4); // keep some MP back for heals
+    if (v > bestVal) { bestVal = v; best = { type: 'skill', skill: id, target: target.key }; }
+  }
+  if (hpFrac < 0.3 && best.type === 'attack') { const it = bagItem(ch, i => i.heal).pop(); if (it) return { type: 'item', item: it }; }
+  const winding = live.some(f => hasE(f, 'windup'));
+  if (winding && !hasE(self, 'guard') && !(best.type === 'skill' && SKILLS[best.skill].heal) && (hpFrac < 0.75 || live.some(f => f.boss))) return { type: 'guard' };
+  return best;
+}
+function aiTurn(b, u, rng) {
+  const ch = u.ch;
+  let a;
+  try { a = smartAction(ch, b, u); } catch (e) { a = { type: 'guard' }; }
+  try { return act(ch, b, { ...a, byAi: true }, rng); } catch (e) {
+    if (!(e instanceof C.GameError)) throw e;
+    return act(ch, b, { type: 'guard', byAi: true }, rng);
+  }
 }
 
 // Group: a player whose turn timer ran out braces automatically so the fight keeps moving.
@@ -1153,14 +1284,17 @@ function award(ch, b, rewards, rng, share, say, totals, xpShare = share) {
   return { gold, xp, loot, lootText };
 }
 
+// A fallen player gets back up with a little HP (5% of max) once the fight ends in a win or a party flight.
+function getUp(b, u, c) { c.hp = Math.max(1, Math.floor(C.stats(c).hp * GROUP.getUpAt)); b.log.push(`${u.name} gets back up.`); }
+
 // Group: every player still in the fight shares the win, even those who fell (they get up
-// with 1 HP). Each sees their own rewards; the shared log gets a one-line summary per player.
+// with 5% HP). Each sees their own rewards; the shared log gets a one-line summary per player.
 function groupWin(ch, b, rng) {
   b.over = true; b.turn = null;
   b.result = b.defeated.length ? 'victory' : b.tamed ? 'tamed' : 'escaped';
   petAfterFight(ch, b);
   const team = players(b).filter(u => !u.left);
-  for (const u of team) if (own(ch, u).hp <= 0) { own(ch, u).hp = 1; b.log.push(`${u.name} gets back up.`); }
+  for (const u of team) if (own(ch, u).hp <= 0) getUp(b, u, own(ch, u));
   const rewards = b.defeated.map(f => f.reward).filter(Boolean);
   if (!rewards.length) return;
   const n = team.length;
@@ -1225,11 +1359,12 @@ function view(ch, b) {
   };
   if (b.group) {
     out.group = true;
+    out.aiPlays = !!self.ai; // the party AI plays this player's turns
     out.turnOf = turnUnit && !over ? (turnUnit === self ? 'You' : turnUnit.name) : null;
     out.party = players(b).map(u => {
       const c = own(ch, u), st = C.stats(c), pet = petOf(b, u);
       return { name: u.name, you: u === self, level: c.level, hp: Math.max(0, c.hp), maxHp: st.hp, mp: c.mp, maxMp: st.mp,
-        down: c.hp <= 0, left: !!u.left, turn: b.turn === u.key, effects: fx(u),
+        down: c.hp <= 0, left: !!u.left, turn: b.turn === u.key, ai: !!u.ai, effects: fx(u),
         pet: pet ? { name: pet.name, hp: Math.max(0, pet.hp), maxHp: pet.maxHp, down: pet.hp <= 0 } : null };
     });
   }
@@ -1249,16 +1384,16 @@ function startEncounter(ch, monsterId, level, placeName, rng = Math.random) {
   return b;
 }
 
-// A map-tile monster met by a party: one of it for each player (a boss comes alone but tougher).
-function startGroupEncounter(chars, monsterId, level, placeName, rng = Math.random) {
+// A map-tile monster met by a party: just the one, like solo (a boss scales to the party).
+function startGroupEncounter(chars, monsterId, level, placeName, rng = Math.random, opts = {}) {
   if (!B.MONSTER_DEFS[monsterId] || chars.some(c => c.hp <= 0)) return null;
   const home = Object.keys(B.ZONE_DEFS).find(z => B.ZONE_DEFS[z].monsters.some(([id]) => id === monsterId) || B.ZONE_DEFS[z].boss === monsterId) || null;
   level = Math.max(1, Math.min(100, Math.round(level || (MONSTERS[monsterId] || {}).level || 1)));
   const boss = !!B.MONSTER_DEFS[monsterId].boss;
-  const count = boss ? 1 : Math.min(MAX_FOES, chars.length);
+  const count = 1; // Logan, Dec 19: the same single monster as solo (a boss scales to the party instead)
   const units = [];
   for (let i = 0; i < count; i++) units.push(foeUnit({ ...B.monsterAt(monsterId, level, boss ? 'boss' : 'normal', count, home), zone: home }, 'f' + i));
-  const b = startGroupBattle(chars, home, rng, { units });
+  const b = startGroupBattle(chars, home, rng, { units, ai: opts.ai });
   b.place = placeName || null;
   b.log.unshift(`${count > 1 ? `${count} wild ${units[0].name.replace(/ [A-D]$/, '')}s` : `A wild ${units[0].name}`} (Lv ${level}) jump${count > 1 ? '' : 's'} out${placeName ? ` in ${placeName}` : ''}!`);
   return b;
@@ -1266,6 +1401,7 @@ function startGroupEncounter(chars, monsterId, level, placeName, rng = Math.rand
 
 // Is the fight over for this player? (In a group fight you can flee while the others fight on.)
 function doneFor(ch, b) { if (!b || b.over) return true; const u = playerOf(b, ch); return !u || !!u.left; }
+function isTurn(ch, b) { const u = b && playerOf(b, ch); return !!(u && b.turn === u.key); }
 function leftFight(ch, b) { const u = b && playerOf(b, ch); return !!(u && u.left); }
 
-module.exports = { __petTurn: petTurn, startEncounter, startBattle, startGroupBattle, startGroupEncounter, autoAct, dropPlayer, doneFor, leftFight, GROUP, act, tameChance, fleeChance, rollQuality, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };
+module.exports = { __petTurn: petTurn, smartAction, startEncounter, startBattle, startGroupBattle, startGroupEncounter, autoAct, dropPlayer, doneFor, leftFight, isTurn, GROUP, act, tameChance, fleeChance, rollQuality, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };
