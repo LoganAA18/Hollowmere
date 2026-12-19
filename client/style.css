@@ -172,3 +172,11 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .pub-people .chip { display: inline-flex; align-items: center; gap: 4px; }
 .pub-people .chip.me { outline: 1px solid var(--gold); }
 .chat.pub-chat { height: 42dvh; min-height: 200px; }
+
+/* gathering tap bar */
+.tapbar { padding: 18px 4px 6px; touch-action: manipulation; user-select: none; cursor: pointer; }
+.tapbar-track { position: relative; height: 26px; background: #11100e; border: 2px solid #3a342b; border-radius: 6px; overflow: hidden; }
+.tapbar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--xp); opacity: .55; }
+.tapbar-mark { position: absolute; top: 0; bottom: 0; background: #fff3b0; box-shadow: 0 0 10px #ffe27a; }
+.tapbar-tap { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; }
+.gather-info { display: block; margin-top: 2px; }

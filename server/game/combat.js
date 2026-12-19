@@ -58,6 +58,7 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
     foes = list.map((m, i) => foeUnit({ ...m, zone: zoneId }, 'f' + i));
   }
   if (ch.hp <= 0) throw new C.GameError('You are too hurt to fight. Rest in town first.');
+  if (!units) require('./brew').tickElixir(ch); // an elixir lasts a number of fights
   nameFoes(foes);
   const allies = [{ key: 'p:' + ch.name, kind: 'player', name: ch.name, effects: [], resolve: 0, combo: 0, charge: 0 }];
   const pet = activePet(ch);
@@ -72,6 +73,7 @@ function startBattle(ch, zoneId, rng = Math.random, { foes: forced, units } = {}
     zone: zoneId, round: 0, queue: [], turn: null,
     allies, foes,
     tameBonus: {},       // per foe key
+    morsel: {},          // best tame morsel tossed, per foe key (they don't stack)
     defeated: [],        // rewards of foes beaten
     used: [],            // once-per-fight skills already used
     readyAt: {},         // skill cooldowns: first round each skill can be used again
@@ -606,10 +608,12 @@ function act(ch, b, action, rng = Math.random) {
       const it = ITEMS[action.item];
       if (!it || it.type !== 'consumable') throw new C.GameError("You can't use that here.");
       if (it.treat) throw new C.GameError('Feed treats to your companion outside a fight.');
+      if (it.elixir) throw new C.GameError('Drink elixirs before a fight, from your bag.');
       C.removeItem(ch, action.item, 1);
       const s = C.stats(ch);
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`You drink a ${it.name} and recover ${ch.hp - before} HP.`); }
       if (it.mana) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + it.mana); b.log.push(`You drink a ${it.name} and recover ${ch.mp - before} MP.`); }
+      if (it.morsel) { const t = pick(); b.morsel = b.morsel || {}; b.morsel[t.key] = Math.max(b.morsel[t.key] || 0, it.morsel); b.log.push(`You toss a ${it.name}. The ${t.name} gobbles it up. It ${tameHint(ch, b, t)}`); }
       if (it.tame) { const t = pick(); b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + it.tame; b.log.push(`You toss a ${it.name}. The ${t.name} sniffs at it. It ${tameHint(ch, b, t)}`); }
       break;
     }
@@ -819,7 +823,7 @@ function tameChance(ch, b, t) {
   if (t.rank === 'elite') p *= T.eliteMult;
   p -= Math.max(0, (t.level || 0) - ch.level) * T.levelGapPenalty;
   if (t.effects.some(e => T.disabledEffects.includes(e.id))) p += T.disabledBonus;
-  p += (b.tameBonus[t.key] || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
+  p += (b.tameBonus[t.key] || 0) + ((b.morsel && b.morsel[t.key]) || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus;
   return Math.max(0, Math.min(T.cap, p));
 }
 
@@ -875,9 +879,14 @@ function win(ch, b, rng) {
         const id = i === 0 ? G.roll(r.gear.level, r.gear.rank, ch.cls, dropMult, rng) : (rng() < 0.35 ? G.roll(r.gear.level, 'boss', ch.cls, dropMult, rng) : null);
         if (id && C.addItem(ch, id, 1)) loot.push(id);
       }
+      const scroll = require('./scrolls').roll(r.gear.rank, r.gear.level, rng);
+      if (scroll && C.addItem(ch, scroll, 1)) loot.push(scroll);
+      if (r.gear.boss) for (const mw of require('./masterwork').rollScrolls(r.gear.boss, rng)) if (C.addItem(ch, mw, 1)) loot.push(mw);
     }
   }
-  xp = Math.round(xp * (kit(ch).passive.xpMult || 1));
+  const ex = require('./brew').elixirMods(ch, ITEMS) || {};
+  xp = Math.round(xp * (kit(ch).passive.xpMult || 1) * (1 + (ex.xpMult || 0)));
+  gold = Math.round(gold * (1 + (ex.goldMult || 0)));
   ch.gold += gold;
   ch.wins += rewards.length;
   b.log.push(`Victory! +${xp} XP, +${gold} gold.`);
@@ -889,6 +898,13 @@ function win(ch, b, rng) {
     b.log.push(...C.petGainXp(ch, pet, Math.round(xp * D.TAME.petXpShare)));
     const tough = b.defeated.some(f => f.rank === 'elite' || f.boss);
     b.log.push(...C.addBond(ch, pet, tough ? D.TAME.bond.toughWin : D.TAME.bond.win));
+    // Breeders earn job XP for raising companions in the field
+    const BR = require('./breeder');
+    if (BR.isBreeder(ch)) {
+      const care = BR.BREEDER.xp.fightWin(pet.level || 1) * (tough ? BR.BREEDER.xp.toughMult : 1);
+      const jl = C.gainJobXp(ch, care);
+      b.log.push(`+${care} Breeder XP for raising ${pet.nickname}.`, ...jl);
+    }
   }
   b.loot = loot;
 }

@@ -1,6 +1,6 @@
 // The game world: holds online players, handles every client message, and
 // persists characters. Network-agnostic so it can be tested directly.
-const { RACES, CLASSES, ITEMS, ZONES, SHOP, SELL_RATE, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS, RARE_NPCS } = require('./data');
+const { RACES, CLASSES, ITEMS, ZONES, SHOP, SHOPS, SELL_RATE, TRADING_POST, listingFee, saleTax, TOWN, MONSTERS, STAT_RULES, PROMOTIONS, CLASS_LEVEL, PATH_LEVEL, DEFEAT, RESET_ITEM, SKILLS, EFFECTS, RACE_KITS, RARE_NPCS } = require('./data');
 const { Maps, DEFAULT_MAP, spriteFor } = require('./maps');
 const { props: mapProps } = require('../../client/engine/tilemap.js');
 const C = require('./character');
@@ -8,12 +8,19 @@ const Combat = require('./combat');
 const Clans = require('./clans');
 const Gear = require('./gear');
 const { Pubs } = require('./pubs');
+const Jobs = require('./jobs');
+const Gather = require('./gather');
+const Brew = require('./brew');
+const Smith = require('./smith');
+const Scrolls = require('./scrolls');
+const MW = require('./masterwork');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
 const CHAT_COOLDOWN_MS = 800;
 const MAX_LISTINGS = 10;
 const MAX_TRADES = 5;
+const MAX_ORDERS = 3; // breeding and hatching orders a player can have posted at once
 
 // One side of a trade: { pets: [uid], items: { id: qty }, gold }.
 function cleanSide(side) {
@@ -106,6 +113,7 @@ class World {
       clan: p.clanId ? this.clans.info(p) : null,
       battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       content: p.ch ? null : this.creationContent(),
+      defs: p.ch ? defsFor([...Object.keys(p.ch.inventory || {}), ...Object.values(p.ch.equipment || {}).filter(Boolean)]) : {},
     });
   }
 
@@ -125,13 +133,20 @@ class World {
       items: ITEMS,
       rarities: Gear.RARITIES.map(({ id, name, color, shadow }) => ({ id, name, color, shadow: !!shadow })),
       shop: SHOP,
+      shops: SHOPS,
       sellRate: SELL_RATE,
+      tradingPost: TRADING_POST,
       monsters: Object.fromEntries(Object.entries(MONSTERS).map(([id, m]) => [id, { name: m.name, level: m.level }])),
       classes: Object.entries(CLASSES).map(([id, c]) => ({ id, name: c.name, blurb: c.blurb, focus: c.focus,
         paths: Object.entries(c.paths).map(([pid, pt]) => ({ id: pid, name: pt.name, blurb: pt.blurb, focus: pt.focus, forms: pt.forms, raceForms: pt.raceForms || {} })) })),
       effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clan: this.clans.rules(),
+      smith: Smith.content(),
+      masterwork: MW.content(),
+      discovered: this.store.q.discoveries ? this.store.q.discoveries.all().map(r => r.recipe) : [],
+      jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone }, recipes: Brew.recipeList(), stations: Brew.BREW.stations },
+      tame: { qualities: require('./data').TAME.qualities.map(q => ({ id: q.id, name: q.name })), breed: { up: require('./data').TAME.breed.up, same: require('./data').TAME.breed.same, mythicFromLegendary: require('./data').TAME.breed.mythicFromLegendary } },
     };
   }
 
@@ -178,6 +193,32 @@ class World {
     fn(ch);
     this.store.q.saveChar.run(JSON.stringify(ch), row.clan_id ?? null, this.now(), row.user_id);
     return true;
+  }
+
+  // ---- trading post helpers ----
+  // Give a bid's gold back to its bidder (online or not) and drop it.
+  refundBid(b, why) {
+    this.store.q.deleteBid.run(b.id);
+    this.withCharByName(b.bidder, ch => { ch.gold += b.amount; });
+    this.notify(b.bidder, `${why} Your ${b.amount} gold is back.`);
+  }
+  // Remove a listing and hand every open bid on it back.
+  closeListing(l, why) {
+    for (const b of this.store.q.bidsForListing.all(l.id)) this.refundBid(b, `A listing you bid on is closed: ${why}.`);
+    this.store.q.deleteListing.run(l.id);
+  }
+  // Listings past their time go back to the seller's box; bids are refunded.
+  sweepMarket() {
+    const due = this.store.q.expiredListings.all(this.now());
+    if (!due.length) return;
+    this.store.tx(() => {
+      for (const l of due) {
+        this.closeListing(l, 'its time ran out');
+        this.store.q.insertBox.run(l.seller, l.pet ? 'companion' : l.item, l.qty, l.pet || null, 'Listing ran out', this.now());
+        const what = l.pet ? JSON.parse(l.pet).nickname : `${l.qty} × ${ITEMS[l.item] ? ITEMS[l.item].name : l.item}`;
+        this.notify(l.seller, `Your listing of ${what} ran out. It is in your trading post box.`);
+      }
+    });
   }
 
   // ---- maps ----
@@ -278,13 +319,32 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take', 'clan.armory.give', 'clan.armory.borrow', 'clan.armory.return']);
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take', 'clan.armory.give', 'clan.armory.borrow', 'clan.armory.return', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
   const n = Number(v);
   if (!Number.isInteger(n) || n < min || n > max) throw new C.GameError(`${label} must be a whole number from ${min} to ${max}.`);
   return n;
+}
+
+function smithCall(fn) {
+  try { return fn(); } catch (e) { if (e instanceof Smith.SmithError || e instanceof MW.MasterworkError) throw new C.GameError(e.message); throw e; }
+}
+// Ends a timed minigame session (forging, refining) and returns it.
+function takeSession(p, key, now, missing) {
+  const g = p[key];
+  if (!g) throw new C.GameError(missing);
+  if (now - g.startedAt < g.durationMs - Smith.SMITH.earlyMs) throw new C.GameError('Not done yet.');
+  p[key] = null;
+  return g;
+}
+// Item info for dynamic gear ids (made by, gems, cracks) the client can't find in content.
+const defOf = id => (id && id.includes('~') && ITEMS[id] ? ITEMS[id] : null);
+function defsFor(ids) {
+  const out = {};
+  for (const id of ids) { const d = defOf(id); if (d) out[id] = d; }
+  return out;
 }
 
 const HANDLERS = {
@@ -349,7 +409,10 @@ const HANDLERS = {
     const extra = mapProps(place.obj);
     if (place.action === 'exit' && extra.target) return this.travel(p, extra.target, place.name);
     if (this.pubs.isPub(place.action)) this.pubs.enter(p, p.ch.pos.map, place);
-    p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop: extra.shop || null, hall: extra.hall || null });
+    // remember which shop the player walked into: shop.buy only sells that shop's stock
+    const shop = place.action === 'smithy' ? 'smithy' : place.action === 'shop' ? (extra.shop || 'trader') : null;
+    if (shop) p.atShop = { id: SHOPS[shop] ? shop : 'trader', map: p.ch.pos.map };
+    p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop, hall: extra.hall || null });
     return false;
   },
 
@@ -403,8 +466,19 @@ const HANDLERS = {
     this.systemChat(`${p.ch.name} now walks the ${CLASSES[p.ch.cls].paths[path].name} path as a ${C.title(p.ch)}.`);
   },
 
-  'shop.buy'(p, { item, qty }) {
-    if (!SHOP.includes(item)) throw new C.GameError("The trader doesn't sell that.");
+  'job.choose'(p, { job }) {
+    C.chooseJob(p.ch, job);
+    const J = Jobs.JOBS[job];
+    this.systemChat(`${p.ch.name} has become ${/^[AEIOU]/.test(J.noun) ? 'an' : 'a'} ${J.noun}.`);
+  },
+
+  'shop.buy'(p, { item, qty, shop }) {
+    // Odd Marten's stall is on every town's quick menu; any other shop needs you at its door
+    const id = shop && SHOPS[shop] ? shop : 'trader';
+    const inTown = !p.ch.pos || ['reedhaven', 'port_varrow'].includes(p.ch.pos.map);
+    const here = id === 'trader' ? inTown : !!(p.atShop && p.atShop.id === id && p.ch.pos && p.atShop.map === p.ch.pos.map);
+    if (!here) throw new C.GameError('Walk into that shop first.');
+    if (!SHOPS[id].items.includes(item)) throw new C.GameError(`${SHOPS[id].name} doesn't sell that.`);
     qty = int(qty ?? 1, 1, 99, 'Amount');
     const cost = ITEMS[item].price * qty;
     if (p.ch.gold < cost) throw new C.GameError('Not enough gold.');
@@ -427,12 +501,22 @@ const HANDLERS = {
   // ---- inventory ----
   'inv.use'(p, { item }) {
     const it = ITEMS[item];
-    if (!it || it.type !== 'consumable' || it.tame) throw new C.GameError("You can't use that right now.");
+    if (it && it.type === 'scroll') {
+      if (p.battle && !p.battle.over) throw new C.GameError('Read scrolls outside a fight.');
+      let sc;
+      try { sc = Scrolls.learn(p.ch, item); } catch (e) { if (e instanceof Scrolls.ScrollError) throw new C.GameError(e.message); throw e; }
+      C.removeItem(p.ch, item, 1);
+      p.send({ t: 'toast', message: `You learn a hidden recipe: ${sc.name.replace('Recipe Scroll: ', '')}.` });
+      return;
+    }
+    if (!it || it.type !== 'consumable' || it.tame || it.morsel) throw new C.GameError("You can't use that right now.");
     if (p.battle && !p.battle.over) throw new C.GameError('Use items from the fight screen.');
+    if (it.treat) throw new C.GameError('Feed it to a companion from the Hero page.');
     const s = C.stats(p.ch);
     C.removeItem(p.ch, item, 1);
     if (it.heal) p.ch.hp = Math.min(s.hp, p.ch.hp + it.heal);
     if (it.mana) p.ch.mp = Math.min(s.mp, p.ch.mp + it.mana);
+    if (it.elixir) p.send({ t: 'toast', message: Brew.drinkElixir(p.ch, item, it) });
   },
   'inv.equip'(p, { item }) { C.equip(p.ch, item); },
   'inv.unequip'(p, { slot }) { C.unequip(p.ch, slot); },
@@ -443,6 +527,8 @@ const HANDLERS = {
     p.ch.activePet = uid;
   },
   'pet.release'(p, { uid }) {
+    const promised = C.findPet(p.ch, uid);
+    if (promised && promised.order) throw new C.GameError(`${promised.nickname} is promised to a breeding order. Cancel the order first.`);
     const inStable = (p.ch.stable || []).findIndex(x => x.uid === uid);
     if (inStable >= 0) {
       const [gone] = p.ch.stable.splice(inStable, 1);
@@ -468,18 +554,27 @@ const HANDLERS = {
   'stable.store'(p, { uid }) { const pet = C.stablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} settles into the stable.` }); },
   'stable.take'(p, { uid }) { const pet = C.unstablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} trots over to you.` }); },
   'stable.breed'(p, { a, b }) {
-    const { fee } = C.breedPets(p.ch, a, b, this.now());
-    p.send({ t: 'toast', message: `For ${fee} gold the stablehand settles them in. An egg will be ready in 8 hours.` });
+    const { fee, eggs, xp } = C.breedPets(p.ch, a, b, this.now());
+    const hrs = Math.round((eggs[0].hatchAt - this.now()) / 360e3) / 10;
+    const log = C.gainJobXp(p.ch, xp);
+    p.send({ t: 'toast', message: `For ${fee} gold you settle them in the pen. ${eggs.length > 1 ? 'Twin eggs! They' : 'An egg'} will be ready in ${hrs} hours. +${xp} Breeder XP.` + (log.length ? ' ' + log.join(' ') : '') });
   },
   'stable.hatch'(p, { eid }) {
-    const { pet, where } = C.hatchEgg(p.ch, eid, this.now());
+    const egg = (p.ch.eggs || []).find(e => e.eid === eid);
+    let res;
+    if (egg && egg.for) {
+      if (!this.withCharByName(egg.for, owner => { res = C.hatchEgg(p.ch, eid, this.now(), owner); })) throw new C.GameError('That player is gone.');
+      this.notify(egg.for, `${p.ch.name} hatched your egg: a ${res.pet.quality} ${res.pet.nickname} is waiting for you.`);
+    } else res = C.hatchEgg(p.ch, eid, this.now());
+    const { pet, where, xp } = res;
     const q = require('./data').TAME.qualities.find(x => x.id === pet.quality).name;
-    p.send({ t: 'toast', message: `The egg cracks: a ${q} ${pet.nickname}!` + (where === 'stable' ? ' It waits in your stable.' : '') });
-    if (pet.quality === 'mythic' || pet.quality === 'legendary') this.systemChat(`${p.ch.name} hatched a ${q} ${pet.nickname}!`);
+    const log = C.gainJobXp(p.ch, xp);
+    p.send({ t: 'toast', message: `The egg cracks: a ${q} ${pet.nickname}!` + (res.owner ? ` It goes to ${res.owner}.` : where === 'stable' ? ' It waits in your stable.' : '') + ` +${xp} Breeder XP.` + (log.length ? ' ' + log.join(' ') : '') });
+    if (pet.quality === 'mythic' || pet.quality === 'legendary') this.systemChat(`${p.ch.name} hatched a ${q} ${pet.nickname}${res.owner ? ` for ${res.owner}` : ''}!`);
   },
   'stable.buy'(p) { const cost = C.buyStableSlot(p.ch); p.send({ t: 'toast', message: `The stablehand builds another stall for ${cost} gold.` }); },
-  'pet.feed'(p, { uid }) {
-    const log = C.feedPet(p.ch, uid);
+  'pet.feed'(p, { uid, item }) {
+    const log = C.feedPet(p.ch, uid, item || 'beasttreat');
     p.send({ t: 'toast', message: log.join(' ') });
   },
   'pet.stance'(p, { uid, stance }) {
@@ -508,86 +603,381 @@ const HANDLERS = {
     }
     if (p.battle.over && p.battle.result === 'victory') {
       for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
+      for (const id of p.battle.loot || []) {
+        const sc = Scrolls.ITEMS[id];
+        if (sc && this.store.q.discover.run(sc.recipe, p.ch.name, this.now()).changes) {
+          this.systemChat(`${p.ch.name} found a hidden recipe no one has seen before: ${sc.name.replace('Recipe Scroll: ', '')}!`);
+          this.broadcastContent();
+        }
+      }
     }
   },
+  // ---- gathering (Mining, Fishing) ----
+  'gather.start'(p, { zone }) {
+    try { p.gathering = Gather.start(p.ch, zone, this.now(), this.rng); }
+    catch (e) { if (e instanceof Gather.GatherError) throw new C.GameError(e.message); throw e; }
+    const g = p.gathering;
+    p.send({ t: 'gather', game: { zone: g.zone, kind: g.kind, tier: g.tier, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'gather.finish'(p, { tap }) {
+    const g = p.gathering;
+    if (!g) throw new C.GameError('Start gathering first.');
+    const now = this.now();
+    if (now - g.startedAt < g.durationMs - Gather.GATHER.earlyMs) throw new C.GameError('Not done yet.');
+    p.gathering = null;
+    const hit = Gather.hitMark(g, tap, now);
+    const res = Gather.roll(p.ch, g, hit, this.rng);
+    Gather.useSpot(p.ch, g, now);
+    const got = [], lost = [];
+    for (const [id, n] of Object.entries(res.items)) (C.addItem(p.ch, id, n) ? got : lost).push(`${n} × ${ITEMS[id].name}`);
+    const log = C.gainJobXp(p.ch, res.xp);
+    let ambush = null;
+    if (this.rng() < Gather.GATHER.ambush) {
+      try { p.battle = Combat.startBattle(p.ch, g.zone, this.rng); p.ch.zone = g.zone; ambush = p.battle.foes.map(f => f.name).join(', '); } catch (e) { if (!(e instanceof C.GameError)) throw e; }
+    }
+    if (res.finds.length) this.systemChat(`${p.ch.name} found ${res.finds.join(' and ')} while ${g.kind === 'mining' ? 'mining' : 'fishing'} in ${ZONES[g.zone].name}!`);
+    p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, hit, got, lost, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log, finds: res.finds, ambush });
+  },
+
+  // ---- brewing ----
+  'brew.start'(p, { recipe }) {
+    try { p.brewing = Brew.start(p.ch, recipe, this.now(), this.rng); }
+    catch (e) { if (e instanceof Brew.BrewError) throw new C.GameError(e.message); throw e; }
+    const g = p.brewing;
+    p.send({ t: 'brew', game: { recipe: g.recipe, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'brew.finish'(p, { tap }) {
+    const g = p.brewing;
+    if (!g) throw new C.GameError('Start brewing first.');
+    const now = this.now();
+    if (now - g.startedAt < g.durationMs - Brew.BREW.earlyMs) throw new C.GameError('Not done yet.');
+    p.brewing = null;
+    const hit = Gather.hitMark(g, tap, now);
+    let res;
+    try { res = Brew.finish(p.ch, g, hit, C.removeItem); }
+    catch (e) { if (e instanceof Brew.BrewError) throw new C.GameError(e.message); throw e; }
+    const got = C.addItem(p.ch, res.item, res.qty);
+    const log = C.gainJobXp(p.ch, res.xp);
+    p.send({ t: 'brew.done', recipe: g.recipe, hit, item: res.item, qty: res.qty, kept: got, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+  },
+
+  'job.train'(p) {
+    if (!p.ch.pos || !['reedhaven', 'port_varrow'].includes(p.ch.pos.map)) throw new C.GameError('Job trainers are in town.');
+    let r;
+    try { r = Jobs.train(p.ch); } catch (e) { if (e instanceof Jobs.JobError) throw new C.GameError(e.message); throw e; }
+    p.send({ t: 'toast', message: [`Your trainer teaches you for ${r.fee} gold. You can level up to ${Jobs.trainCap(p.ch.job)} now.`, ...r.log].join(' ') });
+  },
+  'gem.mend'(p, { item }) {
+    if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
+    const next = smithCall(() => Smith.mendCrack(p.ch, item, ITEMS, C.addItem, C.removeItem));
+    p.send({ t: 'gem.done', ok: true, item: next, def: defOf(next), message: `You polish out a crack: ${ITEMS[next].name}.`, log: [] });
+  },
+  // ---- Masterwork forging (step J8) ----
+  'masterwork.forge'(p, { scroll, boss, gem }) {
+    const now = this.now();
+    const res = smithCall(() => MW.attempt(p.ch, scroll, boss, now, C.removeItem, this.rng, gem || null, id => Gear.isOneOfOneFree(id)));
+    const log = C.gainJobXp(p.ch, res.xp);
+    const R = MW.MW.ranks[res.rank];
+    let message, item = null;
+    if (res.ok && res.oneOfOne) {
+      // the server-wide one-copy rule decides; awardOneOfOne announces it
+      if (!this.awardOneOfOne(p.ch, res.item, 'forged')) throw new C.GameError('Someone claimed that One of One first.');
+      item = res.item;
+      message = `The forge roars. You made ${ITEMS[item].name}, a One of One.`;
+    } else if (res.ok) {
+      item = res.item;
+      if (!C.addItem(p.ch, item, 1)) this.store.q.insertBox.run(p.ch.name, item, 1, null, 'Masterwork (your bag was full)', this.now());
+      message = `Masterwork! You forged ${ITEMS[item].name}.`;
+      this.systemChat(`${p.ch.name} forged a ${R.name} ${ITEMS[item].name} at the Masterwork forge!`);
+    } else {
+      message = { close: 'So close. The piece held its shape for a heartbeat, then split in the quench.',
+        middling: 'It took shape, then cracked as it cooled.', far: 'The fire would not take it. The metal slumped and ran.' }[res.near]
+        + ' The materials are spent, but you keep the scroll.';
+    }
+    p.send({ t: 'masterwork.done', ok: res.ok, rank: res.rank, near: res.near || null, item, def: item ? defOf(item) : null, message,
+      xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+  },
+  'masterwork.restore'(p, { item }) {
+    const res = smithCall(() => MW.restore(p.ch, item, ITEMS, C.addItem, C.removeItem));
+    const log = C.gainJobXp(p.ch, res.xp);
+    this.systemChat(`${p.ch.name} restored ${ITEMS[res.item].name}. The One of One is whole again.`);
+    p.send({ t: 'masterwork.done', ok: true, restored: true, item: res.item, def: defOf(res.item), message: `${ITEMS[res.item].name} is whole again, back at +0.`, xp: res.xp, log });
+  },
+  'forge.salvage'(p, { item }) {
+    if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
+    const name = ITEMS[item] ? ITEMS[item].name : 'that';
+    const res = smithCall(() => MW.salvage(p.ch, item, ITEMS, C.addItem, C.removeItem));
+    p.send({ t: 'toast', message: `You break down ${name} into ${res.qty} ${ITEMS[res.item].name}s.` });
+  },
+  // ---- smithing (step J5) ----
+  'forge.start'(p, { recipe, catalyst }) {
+    p.forging = smithCall(() => Smith.startForge(p.ch, recipe, this.now(), this.rng, catalyst || null));
+    const g = p.forging;
+    p.send({ t: 'forge', game: { recipe: g.recipe, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'forge.finish'(p, { tap }) {
+    const g = takeSession(p, 'forging', this.now(), 'Start forging first.');
+    const hit = Gather.hitMark(g, tap, this.now());
+    const res = smithCall(() => Smith.finishForge(p.ch, g, hit, C.removeItem, this.rng));
+    const kept = C.addItem(p.ch, res.item, 1);
+    const log = C.gainJobXp(p.ch, res.xp);
+    const it = ITEMS[res.item];
+    if (it.rarity === 'notable') this.systemChat(`${p.ch.name} forged a Notable ${it.name}!`);
+    p.send({ t: 'forge.done', recipe: g.recipe, hit, item: res.item, def: defOf(res.item), kept, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+  },
+  'refine.start'(p, { gem }) {
+    p.refining = smithCall(() => Smith.startRefine(p.ch, gem, this.now(), this.rng));
+    const g = p.refining;
+    p.send({ t: 'refine', game: { gem: g.gem, grade: g.grade, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'refine.finish'(p, { tap }) {
+    const g = takeSession(p, 'refining', this.now(), 'Start refining first.');
+    const hit = Gather.hitMark(g, tap, this.now());
+    const res = smithCall(() => Smith.finishRefine(p.ch, g, hit, C.addItem, C.removeItem, this.rng));
+    const log = C.gainJobXp(p.ch, res.xp);
+    if (hit && g.grade === Smith.GRADES.length - 1) this.systemChat(`${p.ch.name} refined a ${ITEMS[res.item].name}!`);
+    p.send({ t: 'refine.done', gem: g.gem, hit, item: res.item, shards: res.shards || 0, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+  },
+  'gem.fuse'(p, { tier }) {
+    const gem = smithCall(() => Smith.fuseShards(p.ch, tier, C.addItem, C.removeItem));
+    p.send({ t: 'toast', message: `The shards fuse into a ${ITEMS[gem].name}.` });
+  },
+  'gem.set'(p, { item, gem, lens }) {
+    if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
+    const res = smithCall(() => Smith.setGem(p.ch, item, gem, ITEMS, C.addItem, C.removeItem, this.rng, { lens: !!lens }));
+    const log = C.gainJobXp(p.ch, res.xp);
+    const name = ITEMS[item].name;
+    let message;
+    if (res.ok) message = `The gem takes! ${ITEMS[res.item].name}.`;
+    else if (res.shattered) message = `The ${name} cracks a third time and shatters. You keep ${res.fragments} Forge ${res.fragments === 1 ? 'Fragment' : 'Fragments'}.`;
+    else if (res.broken) message = `The ${name} breaks. A One of One is never lost: it is now a broken relic.`;
+    else message = `The gem shatters and the ${name} cracks (${res.cracks} of ${Smith.MAX_CRACKS}).`;
+    if (res.ok && res.plus >= 7) this.systemChat(`${p.ch.name} set a gem: ${ITEMS[res.item].name}!`);
+    p.send({ t: 'gem.done', ...res, def: res.item ? defOf(res.item) : null, message, log });
+  },
+
   'fight.leave'(p) {
     if (p.battle && !p.battle.over) throw new C.GameError('Finish the fight or flee first.');
     p.battle = null;
   },
 
-  // ---- player market ----
+  // ---- trading post (jobs step J7): buy now, bids, paid listing time, 5% tax, a box ----
   'market.browse'(p) {
-    p.send({ t: 'market', listings: this.store.q.listings.all() });
+    this.sweepMarket();
+    const me = p.ch.name.toLowerCase();
+    const now = this.now();
+    const bids = this.store.q.allBids.all();
+    const byListing = {};
+    for (const b of bids) (byListing[b.listing] = byListing[b.listing] || []).push(b);
+    const rows = this.store.q.listings.all();
+    const listings = rows.map(l => {
+      const bs = (byListing[l.id] || []).sort((a, b) => b.amount - a.amount);
+      const mine = l.seller.toLowerCase() === me;
+      return {
+        ...l, left: l.expires ? Math.max(0, l.expires - now) : null,
+        topBid: bs.length ? bs[0].amount : 0, bidCount: bs.length,
+        myBid: (bs.find(b => b.bidder.toLowerCase() === me) || {}).amount || 0,
+        bids: mine ? bs.map(b => ({ id: b.id, bidder: b.bidder, amount: b.amount })) : undefined,
+      };
+    });
+    // bids I hold on listings past the first 100 still show up
+    const shown = new Set(rows.map(l => l.id));
+    const myBids = this.store.q.bidsByBidder.all(p.ch.name).map(b => {
+      const l = shown.has(b.listing) ? rows.find(r => r.id === b.listing) : this.store.q.listingById.get(b.listing);
+      return l ? { id: b.id, amount: b.amount, listing: l.id, item: l.item, qty: l.qty, price: l.price, seller: l.seller, pet: l.pet } : null;
+    }).filter(Boolean);
+    const box = this.store.q.boxFor.all(p.ch.name).map(b => ({ id: b.id, item: b.item, qty: b.qty, pet: b.pet ? JSON.parse(b.pet).nickname : null, note: b.note }));
+    const ids = [...listings.map(l => l.item), ...myBids.map(b => b.item), ...box.map(b => b.item)];
+    const supply = this.store.q.supplyOrders.all().map(o => ({ ...o, left: o.want - o.filled, mine: o.owner.toLowerCase() === me }));
+    p.send({ t: 'market', listings, myBids, box, supply, defs: defsFor(ids) });
     return false;
   },
-  'market.list'(p, { item, qty, price }) {
+  'market.list'(p, { item, qty, price, duration }) {
     if (!ITEMS[item]) throw new C.GameError('Unknown item.');
     if (ITEMS[item].clanBound) throw new C.GameError("Clan items can't be sold to other players.");
     qty = int(qty, 1, 999, 'Amount');
     Clans.Clans.assertFree(p.ch, item, qty);
-    price = int(price, 1, 1_000_000, 'Price');
+    price = int(price, 1, 10_000_000, 'Price');
+    const d = TRADING_POST.durations[duration] ? duration : '1d';
+    const fee = listingFee(price, d);
     const maxListings = MAX_LISTINGS + this.clans.bonuses(p).listings;
     if (this.store.q.listingsBySeller.get(p.ch.name).n >= maxListings) throw new C.GameError(`You can have ${maxListings} listings at once.`);
+    if ((p.ch.inventory[item] || 0) < qty) throw new C.GameError("You don't have that many.");
+    if (p.ch.gold < fee) throw new C.GameError(`Listing for ${TRADING_POST.durations[d].label} costs ${fee} gold.`);
     C.removeItem(p.ch, item, qty);
-    this.store.q.insertListing.run(p.ch.name, item, qty, price, this.now());
-    p.send({ t: 'toast', message: 'Listed on the market board.' });
+    p.ch.gold -= fee;
+    this.store.q.insertListing.run(p.ch.name, item, qty, price, this.now(), this.now() + TRADING_POST.durations[d].ms);
+    p.send({ t: 'toast', message: `Listed at the trading post for ${TRADING_POST.durations[d].label}. You paid ${fee} gold.` });
     HANDLERS['market.browse'].call(this, p);
   },
-  'market.listPet'(p, { uid, price }) {
+  'market.listPet'(p, { uid, price, duration }) {
     price = int(price, 1, 10_000_000, 'Price');
+    const d = TRADING_POST.durations[duration] ? duration : '1d';
+    const fee = listingFee(price, d);
     const maxListings = MAX_LISTINGS + this.clans.bonuses(p).listings;
     if (this.store.q.listingsBySeller.get(p.ch.name).n >= maxListings) throw new C.GameError(`You can have ${maxListings} listings at once.`);
+    if (p.ch.gold < fee) throw new C.GameError(`Listing for ${TRADING_POST.durations[d].label} costs ${fee} gold.`);
     const pet = C.takePet(p.ch, uid);
-    this.store.q.insertPetListing.run(p.ch.name, price, this.now(), JSON.stringify(pet));
-    p.send({ t: 'toast', message: `${pet.nickname} is listed on the market board.` });
+    p.ch.gold -= fee;
+    this.store.q.insertPetListing.run(p.ch.name, price, this.now(), JSON.stringify(pet), this.now() + TRADING_POST.durations[d].ms);
+    p.send({ t: 'toast', message: `${pet.nickname} is listed at the trading post for ${TRADING_POST.durations[d].label}. You paid ${fee} gold.` });
     HANDLERS['market.browse'].call(this, p);
   },
   'market.buy'(p, { id }) {
     const l = this.store.q.listingById.get(Number(id));
-    if (!l) throw new C.GameError('That listing is gone.');
+    if (!l || (l.expires && l.expires <= this.now())) throw new C.GameError('That listing is gone.');
     if (l.seller.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("That's your own listing.");
-    if (p.ch.gold < l.price) throw new C.GameError('Not enough gold.');
-    if (l.pet) {
-      if (C.petRoom(p.ch) < 1) throw new C.GameError('No room: free a stable space first.');
-      const pet = JSON.parse(l.pet);
-      this.store.tx(() => {
-        this.store.q.deleteListing.run(l.id);
-        p.ch.gold -= l.price;
-        C.receivePet(p.ch, pet, 'm' + l.id + '_' + this.now().toString(36));
-        this.save(p);
-        this.withCharByName(l.seller, s => { s.gold += l.price; });
-      });
-      this.notify(l.seller, `${p.ch.name} bought your ${pet.nickname} for ${l.price} gold.`);
-      p.send({ t: 'toast', message: `${pet.nickname} is yours. Bond starts over at 1.` });
-      HANDLERS['market.browse'].call(this, p);
-      return;
-    }
-    if (!p.ch.inventory[l.item] && Object.keys(p.ch.inventory).length >= 40) throw new C.GameError('Your bag is full.');
+    // a bid of your own on it comes back to you first
+    const own = this.store.q.bidByBidder.get(l.id, p.ch.name);
+    if (p.ch.gold + (own ? own.amount : 0) < l.price) throw new C.GameError('Not enough gold.');
+    const pet = l.pet ? JSON.parse(l.pet) : null;
+    if (pet && C.petRoom(p.ch) < 1) throw new C.GameError('No room: free a stable space first.');
+    if (!pet && !p.ch.inventory[l.item] && Object.keys(p.ch.inventory).length >= 40) throw new C.GameError('Your bag is full.');
+    const tax = saleTax(l.price);
     this.store.tx(() => {
-      this.store.q.deleteListing.run(l.id);
+      if (own) { this.store.q.deleteBid.run(own.id); p.ch.gold += own.amount; }
+      this.closeListing(l, `${p.ch.name} bought it outright`);
       p.ch.gold -= l.price;
-      C.addItem(p.ch, l.item, l.qty);
+      if (pet) C.receivePet(p.ch, pet, 'm' + l.id + '_' + this.now().toString(36));
+      else C.addItem(p.ch, l.item, l.qty);
       this.save(p);
-      this.withCharByName(l.seller, s => { s.gold += l.price; });
+      this.withCharByName(l.seller, s => { s.gold += l.price - tax; });
     });
-    this.notify(l.seller, `${p.ch.name} bought your ${l.qty} × ${ITEMS[l.item].name} for ${l.price} gold.`);
-    p.send({ t: 'toast', message: `Bought ${l.qty} × ${ITEMS[l.item].name}.` });
+    const what = pet ? pet.nickname : `${l.qty} × ${ITEMS[l.item].name}`;
+    this.notify(l.seller, `${p.ch.name} bought your ${what} for ${l.price} gold. You get ${l.price - tax} after the ${tax} gold tax.`);
+    p.send({ t: 'toast', message: pet ? `${pet.nickname} is yours. Bond starts over at 1.` : `Bought ${what}.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  // A bid holds the gold until the seller says yes or no, the bidder takes it back,
+  // someone buys outright, or the listing runs out. One bid per player per listing: a new one replaces it.
+  'market.bid'(p, { id, amount }) {
+    const l = this.store.q.listingById.get(Number(id));
+    if (!l || (l.expires && l.expires <= this.now())) throw new C.GameError('That listing is gone.');
+    if (l.seller.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("You can't bid on your own listing.");
+    amount = int(amount, 1, 10_000_000, 'Your bid');
+    if (amount >= l.price) throw new C.GameError(`That is the asking price or more: just buy it for ${l.price} gold.`);
+    const old = this.store.q.bidByBidder.get(l.id, p.ch.name);
+    if (old && amount <= old.amount) throw new C.GameError(`You already bid ${old.amount}. A new bid must be higher.`);
+    if (!old && this.store.q.bidsByBidder.all(p.ch.name).length >= TRADING_POST.maxBids) throw new C.GameError(`You can hold ${TRADING_POST.maxBids} bids at once.`);
+    const need = amount - (old ? old.amount : 0);
+    if (p.ch.gold < need) throw new C.GameError('Not enough gold: a bid holds the gold until the seller answers.');
+    this.store.tx(() => {
+      if (old) this.store.q.deleteBid.run(old.id);
+      p.ch.gold -= need;
+      this.store.q.insertBid.run(l.id, p.ch.name, amount, this.now());
+      this.save(p);
+    });
+    const what = l.pet ? JSON.parse(l.pet).nickname : `${l.qty} × ${ITEMS[l.item].name}`;
+    this.notify(l.seller, `${p.ch.name} bids ${amount} gold on your ${what} (asking ${l.price}).`);
+    p.send({ t: 'toast', message: `You bid ${amount} gold. It is held until the seller answers.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  'market.bidCancel'(p, { id }) {
+    const b = this.store.q.bidById.get(Number(id));
+    if (!b || b.bidder.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('Not your bid.');
+    this.store.tx(() => { this.store.q.deleteBid.run(b.id); p.ch.gold += b.amount; this.save(p); });
+    p.send({ t: 'toast', message: `Bid taken back. ${b.amount} gold is yours again.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  'market.bidAccept'(p, { id }) {
+    const b = this.store.q.bidById.get(Number(id));
+    const l = b && this.store.q.listingById.get(b.listing);
+    if (!l || l.seller.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('That bid is gone.');
+    const tax = saleTax(b.amount);
+    const what = l.pet ? JSON.parse(l.pet).nickname : `${l.qty} × ${ITEMS[l.item].name}`;
+    this.store.tx(() => {
+      this.store.q.deleteBid.run(b.id); // the winner's gold is already held: it goes to the seller
+      this.closeListing(l, 'the seller took another bid');
+      this.store.q.insertBox.run(b.bidder, l.pet ? 'companion_new' : l.item, l.qty, l.pet || null, `Won from ${l.seller} for ${b.amount} gold`, this.now());
+      p.ch.gold += b.amount - tax;
+      this.save(p);
+    });
+    this.notify(b.bidder, `${p.ch.name} took your ${b.amount} gold bid for ${what}. It is in your trading post box.`);
+    p.send({ t: 'toast', message: `Sold ${what} to ${b.bidder} for ${b.amount} gold. You get ${b.amount - tax} after the ${tax} gold tax.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  'market.bidDeny'(p, { id }) {
+    const b = this.store.q.bidById.get(Number(id));
+    const l = b && this.store.q.listingById.get(b.listing);
+    if (!l || l.seller.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('That bid is gone.');
+    this.store.tx(() => { this.refundBid(b, `${p.ch.name} said no to your ${b.amount} gold bid.`); });
     HANDLERS['market.browse'].call(this, p);
   },
   'market.cancel'(p, { id }) {
     const l = this.store.q.listingById.get(Number(id));
     if (!l || l.seller.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('Not your listing.');
-    if (l.pet) {
-      if (C.petRoom(p.ch) < 1) throw new C.GameError('No room: free a stable space first.');
-      const pet = JSON.parse(l.pet);
-      const where = C.roomForPet(p.ch);
-      if (where === 'party') { p.ch.pets.push(pet); if (!p.ch.activePet) p.ch.activePet = pet.uid; } else p.ch.stable.push(pet);
-      this.store.q.deleteListing.run(l.id);
-      HANDLERS['market.browse'].call(this, p);
-      return;
-    }
-    if (!C.addItem(p.ch, l.item, l.qty)) throw new C.GameError('Your bag is full.');
-    this.store.q.deleteListing.run(l.id);
+    this.store.tx(() => {
+      this.closeListing(l, 'the seller took it down');
+      this.store.q.insertBox.run(l.seller, l.pet ? 'companion' : l.item, l.qty, l.pet || null, 'Taken down', this.now());
+    });
+    p.send({ t: 'toast', message: 'Taken down. It is in your trading post box; the listing fee is not refunded.' });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  // Supply orders (J9): a standing order to buy a gathered material (ore, gems, fish) at a set
+  // price each. The gold for all of it is held; anyone holding the items can fill part or all,
+  // is paid as they hand them over (5% tax), and the items go to the poster's box.
+  'supply.post'(p, { item, qty, price }) {
+    if (!/^(ore|gem|fish)_t\d$/.test(String(item)) || !ITEMS[item]) throw new C.GameError('Supply orders are for ore, gems and fish.');
+    qty = int(qty, 1, 5000, 'Amount');
+    price = int(price, 1, 100000, 'Price each');
+    if (this.store.q.supplyByOwner.get(p.ch.name).n >= MAX_ORDERS) throw new C.GameError(`You can have ${MAX_ORDERS} supply orders at once.`);
+    const total = qty * price;
+    if (p.ch.gold < total) throw new C.GameError(`The order holds all the gold up front: ${total} gold.`);
+    this.store.tx(() => { p.ch.gold -= total; this.store.q.insertSupply.run(p.ch.name, item, qty, price, this.now()); this.save(p); });
+    p.send({ t: 'toast', message: `Supply order posted: ${qty} × ${ITEMS[item].name} at ${price} gold each. ${total} gold is held.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  'supply.fill'(p, { id, qty }) {
+    const o = this.store.q.supplyById.get(Number(id));
+    if (!o) throw new C.GameError('That supply order is gone.');
+    if (o.owner.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError('That is your own order.');
+    const left = o.want - o.filled;
+    qty = int(qty, 1, left, 'Amount');
+    if ((p.ch.inventory[o.item] || 0) < qty) throw new C.GameError(`You don't have ${qty} × ${ITEMS[o.item].name}.`);
+    const gross = qty * o.price, tax = saleTax(gross);
+    this.store.tx(() => {
+      C.removeItem(p.ch, o.item, qty);
+      p.ch.gold += gross - tax;
+      this.store.q.insertBox.run(o.owner, o.item, qty, null, `Supply order, from ${p.ch.name}`, this.now());
+      if (qty === left) this.store.q.deleteSupply.run(o.id); else this.store.q.fillSupply.run(qty, o.id);
+      this.save(p);
+    });
+    this.notify(o.owner, `${p.ch.name} filled ${qty} of your ${o.want} × ${ITEMS[o.item].name}${qty === left ? ' (order complete)' : ''}. They are in your trading post box.`);
+    p.send({ t: 'toast', message: `Sold ${qty} × ${ITEMS[o.item].name} for ${gross - tax} gold (after the ${tax} gold tax).` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  'supply.cancel'(p, { id }) {
+    const o = this.store.q.supplyById.get(Number(id));
+    if (!o || o.owner.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('Not your supply order.');
+    const back = (o.want - o.filled) * o.price;
+    this.store.tx(() => { this.store.q.deleteSupply.run(o.id); p.ch.gold += back; this.save(p); });
+    p.send({ t: 'toast', message: `Supply order closed. ${back} gold is back.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
+  // Take things out of the trading post box: one entry, or all that fit.
+  'box.claim'(p, { id }) {
+    const rows = id === 'all' ? this.store.q.boxFor.all(p.ch.name) : [this.store.q.boxById.get(Number(id))];
+    let got = 0, left = 0;
+    this.store.tx(() => {
+      for (const r of rows) {
+        if (!r || r.owner.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('That is not in your box.');
+        if (r.pet) {
+          if (C.petRoom(p.ch) < 1) { left++; continue; }
+          const pet = JSON.parse(r.pet);
+          if (r.item === 'companion_new') C.receivePet(p.ch, pet, 'b' + r.id + '_' + this.now().toString(36));
+          else { const where = C.roomForPet(p.ch); if (where === 'party') { p.ch.pets.push(pet); if (!p.ch.activePet) p.ch.activePet = pet.uid; } else p.ch.stable.push(pet); }
+        } else if (!ITEMS[r.item] || !C.addItem(p.ch, r.item, r.qty)) { left++; continue; }
+        this.store.q.deleteBox.run(r.id);
+        got++;
+      }
+      this.save(p);
+    });
+    if (!got && left) throw new C.GameError('No room: your bag or stable is full.');
+    p.send({ t: 'toast', message: `Took ${got} ${got === 1 ? 'thing' : 'things'} from your box.` + (left ? ` ${left} did not fit.` : '') });
     HANDLERS['market.browse'].call(this, p);
   },
 
@@ -604,7 +994,7 @@ const HANDLERS = {
   },
   'trade.list'(p) {
     const rows = this.store.q.tradesFor.all(p.ch.name, p.ch.name).map(r => ({ ...r, give: JSON.parse(r.give), want: JSON.parse(r.want) }));
-    p.send({ t: 'trades', trades: rows });
+    p.send({ t: 'trades', trades: rows, defs: defsFor(rows.flatMap(r => [...Object.keys(r.give.items || {}), ...Object.keys(r.want.items || {})])) });
     return false;
   },
   'trade.offer'(p, { to, give, want }) {
@@ -664,6 +1054,183 @@ const HANDLERS = {
     HANDLERS['trade.list'].call(this, p);
   },
 
+  // ---- breeding and hatching orders (step J4) ----
+  // Only Breeders breed and hatch, so everyone else hires one. The owner posts an order with a
+  // fee, to a named Breeder or to any Breeder. The fee (and, for a hatching order, the egg) is
+  // held by the order; companions stay with the owner but are promised to it. When a Breeder
+  // accepts, they pay the pen costs, get the fee, and the egg goes into their pen; the baby
+  // goes to the owner when the Breeder hatches it.
+  'order.list'(p) {
+    const B = require('./breeder');
+    const rows = this.store.q.ordersFor.all(p.ch.name, p.ch.name, p.ch.job ? p.ch.job.id : '-')
+      .map(r => ({ id: r.id, kind: r.kind, job: r.job || 'breeder', owner: r.owner, worker: r.worker, fee: r.fee, created: r.created, info: JSON.parse(r.data).info }));
+    p.send({ t: 'orders', orders: rows });
+    return false;
+  },
+  'order.post'(p, { kind, a, b, eid, fee, worker, recipe, item, gem }) {
+    const B = require('./breeder');
+    const JOB_OF = { breed: 'breeder', hatch: 'breeder', gemset: 'smithing', restore: 'smithing', craft: Smith.RECIPES[recipe] ? 'smithing' : Brew.RECIPES[recipe] ? 'brewing' : null };
+    const job = JOB_OF[kind];
+    if (!job) throw new C.GameError(kind === 'craft' ? 'Unknown recipe.' : 'Unknown order.');
+    const noun = Jobs.JOBS[job].noun;
+    if (p.ch.job && p.ch.job.id === job) throw new C.GameError(`You are a ${noun}: do it yourself.`);
+    if (this.store.q.ordersByOwner.get(p.ch.name).n >= MAX_ORDERS) throw new C.GameError(`You can have ${MAX_ORDERS} orders posted at once.`);
+    fee = int(fee, 1, 1000000, 'The fee');
+    worker = String(worker || '').trim();
+    if (worker) {
+      const row = this.store.q.charByName.get(worker);
+      const live = [...this.online.values()].find(o => o.ch && o.ch.name.toLowerCase() === worker.toLowerCase());
+      const w = live ? live.ch : row && C.load(row.data);
+      if (!w) throw new C.GameError('No such player.');
+      if (!w.job || w.job.id !== job) throw new C.GameError(`${w.name} is not a ${noun}.`);
+      worker = w.name;
+    }
+    if (p.ch.gold < fee) throw new C.GameError(`You need ${fee} gold for the fee.`);
+    const mon = id => (MONSTERS[id] ? MONSTERS[id].name : id);
+    const insert = data => Number(this.store.q.insertOrder.run(kind, p.ch.name, worker, fee, JSON.stringify(data), this.now(), job).lastInsertRowid);
+    let data;
+    if (kind === 'breed') {
+      const [pa, pb] = C.breedPair(p.ch, a, b, this.now());
+      data = { a, b, info: `Breed ${pa.nickname} and ${pb.nickname} (${mon(pa.id)}, ${pa.quality} and ${pb.quality})` };
+      p.ch.gold -= fee;
+      const id = insert(data);
+      pa.order = id; pb.order = id;
+    } else if (kind === 'hatch') {
+      const i = (p.ch.eggs || []).findIndex(e => e.eid === eid);
+      if (i < 0) throw new C.GameError('No such egg.');
+      data = { egg: p.ch.eggs[i], info: `Hatch a ${mon(p.ch.eggs[i].id)} egg` };
+      p.ch.eggs.splice(i, 1);
+      p.ch.gold -= fee;
+      insert(data);
+    } else if (kind === 'craft') {
+      // the customer hands over every material; they are held by the order
+      const r = Smith.RECIPES[recipe] || Brew.RECIPES[recipe];
+      for (const [id, n] of Object.entries(r.needs)) if ((p.ch.inventory[id] || 0) < n) throw new C.GameError('Bring all the materials: the order holds them for the crafter.');
+      const makes = r.makes || Gear.gearId(r.tier, r.kind, 'common');
+      data = { recipe, items: { ...r.needs }, info: `${job === 'smithing' ? 'Forge' : 'Brew'} ${ITEMS[makes].name.replace(/^Common /, '')} (needs ${Jobs.JOBS[job].name} level ${r.level})` };
+      for (const [id, n] of Object.entries(r.needs)) C.removeItem(p.ch, id, n);
+      p.ch.gold -= fee;
+      insert(data);
+    } else if (kind === 'gemset') {
+      const it = ITEMS[item], gm = Smith.parseGem(gem);
+      if (!it || !['weapon', 'armor', 'charm'].includes(it.type) || !it.stats) throw new C.GameError('Gems go into gear.');
+      if ((it.plus || 0) >= 10) throw new C.GameError('That gear is at +10 already.');
+      if (!(p.ch.inventory[item] > 0)) throw new C.GameError('Put the gear in your bag first.');
+      if (!gm || !(p.ch.inventory[gem] > 0)) throw new C.GameError('You have no such gem.');
+      data = { item, gem, info: `Set a ${ITEMS[gem].name} in ${it.name} (+${(it.plus || 0) + 1})` };
+      C.removeItem(p.ch, item, 1); C.removeItem(p.ch, gem, 1);
+      p.ch.gold -= fee;
+      insert(data);
+    }
+    else if (kind === 'restore') {
+      // the order holds the broken relic, the shards, the trophy and the restoring gold
+      const it = ITEMS[item];
+      if (!it || !it.broken || !(p.ch.inventory[item] > 0)) throw new C.GameError('Put the broken One of One in your bag first.');
+      const boss = MW.OO_BOSS[Smith.parse(item).base.replace(/^oo_/, '')], R = MW.MW.restore;
+      const items = { [item]: 1, [MW.shardId(boss)]: R.shards, [MW.trophyId(boss)]: R.trophies };
+      for (const [id, n] of Object.entries(items)) if ((p.ch.inventory[id] || 0) < n) throw new C.GameError(`Bring ${R.shards} ${MONSTERS[boss] ? MONSTERS[boss].name : boss} shards and its trophy.`);
+      if (p.ch.gold < fee + R.gold) throw new C.GameError(`You need ${R.gold} gold for the restoring plus the fee.`);
+      data = { item, items, cost: R.gold, info: `Restore ${it.name} (needs Smithing level 100)` };
+      for (const [id, n] of Object.entries(items)) C.removeItem(p.ch, id, n);
+      p.ch.gold -= fee + R.gold;
+      insert(data);
+    }
+    if (worker) this.notify(worker, `${p.ch.name} posted an order for you: ${data.info} for ${fee} gold.`);
+    p.send({ t: 'toast', message: `Order posted. ${fee} gold is held until a ${noun} takes it.` });
+    HANDLERS['order.list'].call(this, p);
+  },
+  'order.accept'(p, { id }) {
+    const B = require('./breeder');
+    const o = this.store.q.orderById.get(Number(id));
+    if (!o) throw new C.GameError('That order is gone.');
+    const job = o.job || 'breeder', noun = Jobs.JOBS[job].noun;
+    if (!p.ch.job || p.ch.job.id !== job) throw new C.GameError(`Only a ${noun} can take that order.`);
+    if (o.worker && o.worker.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError(`That order is for another ${noun}.`);
+    if (o.owner.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError('That is your own order.');
+    const data = JSON.parse(o.data);
+    let msg, xp = 0, ownerMsg;
+    this.store.tx(() => {
+      if (o.kind === 'breed') {
+        const found = this.withCharByName(o.owner, owner => {
+          const r = C.breedPets(p.ch, data.a, data.b, this.now(), Math.random, owner, o.id);
+          xp = r.xp;
+          msg = `${r.eggs.length > 1 ? 'Twin eggs are' : 'An egg is'} in your pen for ${o.owner}.`;
+        });
+        if (!found) throw new C.GameError('That player is gone.');
+        ownerMsg = `${p.ch.name} took your order: ${data.info}. The baby comes to you when it hatches.`;
+      } else if (o.kind === 'hatch') {
+        const pens = B.BREEDER.pens(p.ch.job.level);
+        if (p.ch.eggs.length >= pens) throw new C.GameError('Your pens are full. Hatch an egg first.');
+        p.ch.eggs.push({ ...data.egg, for: o.owner });
+        msg = `${o.owner}'s egg is in your pen.`;
+        ownerMsg = `${p.ch.name} took your order: ${data.info}. The baby comes to you when it hatches.`;
+      } else {
+        // The crafter works on the customer's held materials (never their own bag). They pay
+        // any station or setting fee; what comes out goes to the customer's trading post box.
+        const v = Object.assign({}, p.ch, { inventory: o.kind === 'gemset' ? { [data.item]: 1, [data.gem]: 1 } : { ...data.items } });
+        if (o.kind === 'restore') v.gold = data.cost; // the customer paid for the restoring
+        const out = [];
+        if (o.kind === 'restore') {
+          const r = smithCall(() => MW.restore(v, data.item, ITEMS, C.addItem, C.removeItem));
+          out.push([r.item, 1]); xp = r.xp;
+          this.systemChat(`${p.ch.name} restored ${ITEMS[r.item].name} for ${o.owner}. The One of One is whole again.`);
+        } else if (o.kind === 'craft') {
+          const isSmith = !!Smith.RECIPES[data.recipe];
+          if (isSmith) {
+            const g = smithCall(() => Smith.startForge(v, data.recipe, this.now(), this.rng));
+            const r = smithCall(() => Smith.finishForge(v, g, false, C.removeItem, this.rng));
+            out.push([r.item, 1]); xp = r.xp;
+          } else {
+            let g;
+            try { g = Brew.start(v, data.recipe, this.now(), this.rng); } catch (e) { if (e instanceof Brew.BrewError) throw new C.GameError(e.message); throw e; }
+            const r = Brew.finish(v, g, false, C.removeItem);
+            out.push([r.item, r.qty]); xp = r.xp;
+          }
+        } else {
+          const r = smithCall(() => Smith.setGem(v, data.item, data.gem, ITEMS, C.addItem, C.removeItem, this.rng));
+          for (const [iid, n] of Object.entries(v.inventory)) if (n > 0) out.push([iid, n]);
+          xp = r.xp;
+          ownerMsg = `${p.ch.name} worked your order: ${r.ok ? `the gem took, ${ITEMS[r.item].name}` : r.shattered ? `the gear shattered into ${r.fragments} Forge Fragments` : r.broken ? 'your One of One broke into a relic' : `the gem failed and the gear cracked (${r.cracks} of ${Smith.MAX_CRACKS})`}. It is in your trading post box.`;
+          msg = r.ok ? `The gem takes: ${ITEMS[r.item].name}.` : 'The gem fails.';
+        }
+        if (o.kind !== 'restore') p.ch.gold = v.gold; // fees the crafter paid
+        for (const [iid, n] of out) this.store.q.insertBox.run(o.owner, iid, n, null, `From ${p.ch.name}'s order`, this.now());
+        msg = msg || `Made ${out.map(([iid, n]) => `${n} × ${ITEMS[iid].name}`).join(', ')} for ${o.owner}.`;
+        ownerMsg = ownerMsg || `${p.ch.name} finished your order: ${out.map(([iid, n]) => `${n} × ${ITEMS[iid].name}`).join(', ')}. It is in your trading post box.`;
+      }
+      p.ch.gold += o.fee;
+      this.store.q.deleteOrder.run(o.id);
+      this.save(p);
+    });
+    const log = xp ? C.gainJobXp(p.ch, xp) : [];
+    this.notify(o.owner, ownerMsg);
+    p.send({ t: 'toast', message: `${msg} You earned ${o.fee} gold.` + (xp ? ` +${xp} ${Jobs.JOBS[job].name} XP.` : '') + (log.length ? ' ' + log.join(' ') : '') });
+    HANDLERS['order.list'].call(this, p);
+  },
+  'order.cancel'(p, { id }) {
+    const o = this.store.q.orderById.get(Number(id));
+    if (!o) throw new C.GameError('That order is gone.');
+    const me = p.ch.name.toLowerCase();
+    if (o.owner.toLowerCase() !== me && o.worker.toLowerCase() !== me) throw new C.GameError('Not your order.');
+    const data = JSON.parse(o.data);
+    this.store.tx(() => {
+      const found = this.withCharByName(o.owner, owner => {
+        owner.gold += o.fee + (data.cost || 0);
+        if (o.kind === 'breed') for (const uid of [data.a, data.b]) { const pet = C.findPet(owner, uid); if (pet && pet.order === o.id) delete pet.order; }
+        else if (o.kind === 'hatch') owner.eggs.push(data.egg);
+      });
+      if (!found) throw new C.GameError('That player is gone.');
+      // held materials, gear and gems go back through the trading post box
+      const held = o.kind === 'craft' || o.kind === 'restore' ? Object.entries(data.items) : o.kind === 'gemset' ? [[data.item, 1], [data.gem, 1]] : [];
+      for (const [iid, n] of held) this.store.q.insertBox.run(o.owner, iid, n, null, 'Returned from a cancelled order', this.now());
+      this.store.q.deleteOrder.run(o.id);
+    });
+    const back = ['craft', 'gemset', 'restore'].includes(o.kind) ? ' Your gold is back, and your items are in your trading post box.' : ' Your gold is back.';
+    if (o.owner.toLowerCase() !== me) this.notify(o.owner, `${p.ch.name} turned down your order.${back}`);
+    else p.send({ t: 'toast', message: `Order cancelled.${back}` });
+    HANDLERS['order.list'].call(this, p);
+  },
+
   // ---- clans: see clans.js ----
   ...Clans.HANDLERS,
 };
@@ -683,6 +1250,12 @@ World.prototype.clanSystem = function (clanId, text) {
   this.broadcast({ t: 'chat', channel: ch, message: { ts: t, name: '*', text } }, o => o.clanId === clanId);
   for (const o of this.online.values()) if (o.clanId === clanId) this.sendState(o);
 };
+// Everyone online gets fresh content (a hidden recipe was found, so it shows in lists).
+World.prototype.broadcastContent = function () {
+  const content = this.staticContent();
+  for (const p of this.online.values()) if (p.ch) p.send({ t: 'content', content });
+};
+
 World.prototype.notify = function (name, message) {
   for (const p of this.online.values()) if (p.ch && p.ch.name.toLowerCase() === name.toLowerCase()) p.send({ t: 'toast', message });
 };
