@@ -136,7 +136,7 @@ test('losing a fight costs gold and XP and wakes you at your rest spot', () => {
   ch.hp = 1;
   Combat.act(ch, b, { type: 'attack' }, () => 0.99); // no crit, no dodge; the monster hits back
   assert.equal(b.result, 'defeat');
-  assert.equal(ch.gold, 90);
+  assert.equal(ch.gold, 80); // 20% of carried gold (Logan, 2026-12-19)
   assert.equal(ch.xp, 10 - Math.floor(C.xpForLevel(1) * 0.05));
   assert.equal(ch.level, 1);
   assert.equal(ch.hp, C.stats(ch).hp);
@@ -482,7 +482,7 @@ test('clans: donations fund the castle, earn Merit, and wings give bonuses', () 
   assert.equal(st.wings.training, 2);
   a.do({ t: 'clan.build', target: 'training' });
   assert.match(a.err(), /Upgrade the castle/);
-  assert.equal(a.last('state').clan.me.bonuses.xp, 0.04);
+  assert.equal(a.last('state').clan.me.bonuses.xp, 0.02); // Training Yard Lv 2: small (perks scale small to mild)
   // shop: Merit buys clan items, which can't go on the market
   b.do({ t: 'clan.shop.buy', item: 'clantonic' });
   assert.equal(b.last('state').me.inventory.clantonic, 1);
@@ -1302,7 +1302,7 @@ test('clans: castle rest point, shared vault with a daily limit, and the Worksho
   b.do({ t: 'clan.donate', item: 'hide', qty: 20 });
   a.do({ t: 'clan.build', target: 'workshop' });
   const bon = a.last('state').clan.me.bonuses;
-  assert.equal(bon.workshop, 0.1);
+  assert.equal(bon.workshop, 0.03); // Workshop Lv 1: 3% off, up to 10% at Lv 5
   assert.equal(bon.listings, 1);
   assert.ok(world);
 });

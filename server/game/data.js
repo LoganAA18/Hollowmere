@@ -130,7 +130,8 @@ const PATH_LEVEL = 25;   // pick a path
 
 // What a lost fight costs. XP loss is a share of the XP needed for your next
 // level, and never takes you below the start of your current level.
-const DEFEAT = { goldLoss: 0.10, xpLoss: 0.05 };
+// Losing a fight takes 20% of the gold you carry (Logan, 2026-12-19; was 10%). Gold in the bank is safe.
+const DEFEAT = { goldLoss: 0.20, xpLoss: 0.05 };
 
 // Places where you can rest. You wake at the last one you used after losing a fight.
 const REST_SPOTS = {
@@ -276,7 +277,8 @@ const BASE_ITEMS = {
   tonic: { name: 'Marsh Tonic', type: 'consumable', heal: 30, price: 12, desc: 'Restores 30 HP.' },
   ether: { name: 'Glow Draught', type: 'consumable', mana: 15, price: 18, desc: 'Restores 15 MP.' },
   wakesalve: { name: 'Wakeroot Salve', type: 'consumable', revive: 0.3, price: 60, desc: 'Party fights: wakes a fallen friend with 30% HP.' },
-  lure: { name: 'Bait Lure', type: 'consumable', tame: 0.2, price: 25, desc: 'Raises the tame chance in a fight.' },
+  // Weakened 2026-12-19 (Logan): was +20% and stacked; now +10% and only your best lure counts per monster.
+  lure: { name: 'Bait Lure', type: 'consumable', tame: 0.1, price: 25, desc: 'Toss it at a monster in a fight: +10% tame chance. Lures don\'t stack: only your best one counts.' },
   beasttreat: { name: 'Beast Treat', type: 'consumable', treat: 5, price: 40, desc: 'Feed it to a companion outside a fight to raise its bond.' },
   wildessence: { name: 'Wild Essence', type: 'material', price: 15, desc: 'What a released companion leaves behind. Used in breeding later.' },
   // materials

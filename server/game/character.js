@@ -30,7 +30,7 @@ function createCharacter(name, raceId) {
   if (!RACES[raceId]) throw new GameError('Unknown race.');
   const ch = {
     name, race: raceId, cls: null, path: null,
-    level: 1, xp: 0, gold: 25,
+    level: 1, xp: 0, gold: 25, bank: 0, // bank: gold kept safe at the bank (never lost on defeat)
     hp: 0, mp: 0,
     alloc: zeroStats(), points: 0, freeReset: false,
     inventory: { tonic: 3 },
@@ -584,6 +584,7 @@ function load(json) {
   for (const pet of [...ch.pets, ...ch.stable]) fixPet(ch, pet);
   J.fixJob(ch);
   if (!ch.spots || typeof ch.spots !== 'object') ch.spots = {};
+  if (!Number.isInteger(ch.bank) || ch.bank < 0) ch.bank = 0;
   clampVitals(ch);
   return ch;
 }

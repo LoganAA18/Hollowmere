@@ -40,6 +40,12 @@ function open(file) {
   try { db.exec('ALTER TABLE market ADD COLUMN expires INTEGER'); } catch { /* already there */ }
   // crafting orders (J7): which job an open order is for (older rows were all breeding orders)
   try { db.exec("ALTER TABLE job_orders ADD COLUMN job TEXT NOT NULL DEFAULT 'breeder'"); } catch { /* already there */ }
+  // several characters per account (added 2026-12-19): characters.user_id is now the
+  // character's own id; account_id says which account owns it. Older rows were one
+  // character per account, keyed by the account id, so they keep it.
+  try { db.exec('ALTER TABLE characters ADD COLUMN account_id INTEGER'); } catch { /* already there */ }
+  db.exec('UPDATE characters SET account_id = user_id WHERE account_id IS NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS characters_account ON characters (account_id)');
   db.exec(`
     CREATE TABLE IF NOT EXISTS bids (
       id INTEGER PRIMARY KEY, listing INTEGER NOT NULL, bidder TEXT NOT NULL, amount INTEGER NOT NULL, created INTEGER NOT NULL);
@@ -58,7 +64,10 @@ function open(file) {
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
     charByUser: db.prepare('SELECT * FROM characters WHERE user_id = ?'),
     charByName: db.prepare('SELECT * FROM characters WHERE name = ?'),
-    insertChar: db.prepare('INSERT INTO characters (user_id, name, data, updated) VALUES (?, ?, ?, ?)'),
+    insertChar: db.prepare('INSERT INTO characters (user_id, account_id, name, data, updated) VALUES (?, ?, ?, ?, ?)'),
+    insertNewChar: db.prepare('INSERT INTO characters (account_id, name, data, updated) VALUES (?, ?, ?, ?)'),
+    charsByAccount: db.prepare('SELECT user_id, name, data, updated FROM characters WHERE account_id = ? ORDER BY user_id'),
+    accountOfName: db.prepare('SELECT account_id FROM characters WHERE name = ?'),
     saveChar: db.prepare('UPDATE characters SET data = ?, clan_id = ?, updated = ? WHERE user_id = ?'),
     insertChat: db.prepare('INSERT INTO chat (ts, channel, name, text) VALUES (?, ?, ?, ?)'),
     recentChat: db.prepare('SELECT ts, channel, name, text FROM chat WHERE channel = ? ORDER BY id DESC LIMIT ?'),

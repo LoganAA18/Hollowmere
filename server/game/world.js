@@ -25,6 +25,7 @@ const CHAT_HISTORY = 40;
 const CHAT_COOLDOWN_MS = 800;
 const MAX_LISTINGS = 10;
 const MAX_TRADES = 5;
+const MAX_CHARS = 3; // characters per account (Logan, 2026-12-19)
 const MAX_ORDERS = 3; // breeding and hatching orders a player can have posted at once
 
 // One side of a trade: { pets: [uid], items: { id: qty }, gold }.
@@ -77,6 +78,7 @@ function withEnergy(world, p, action, fn) {
 class World {
   constructor(store, { rng = Math.random, now = Date.now, maps = new Maps() } = {}) {
     this.store = store;
+    this.maxChars = MAX_CHARS;
     // One of One items: only one copy ever, recorded in the database
     if (store.q.uniqueOwner) Gear.setRegistry({
       isClaimed: id => !!store.q.uniqueOwner.get(id),
@@ -95,11 +97,19 @@ class World {
   }
 
   // ---- connection lifecycle ----
-  connect(userId, send) {
-    const old = this.online.get(userId);
-    if (old) { this.pubs.leave(old, true); old.send({ t: 'kicked', reason: 'You signed in somewhere else.' }); old.close && old.close(); }
+  // userId is the character's id (older saves: the account's id, one character each).
+  // accountId is the account that owns it; one account plays one character at a time.
+  connect(userId, send, { accountId } = {}) {
     const row = this.store.q.charByUser.get(userId);
-    const p = { userId, send, ch: null, clanId: null, battle: null, lastChat: 0, pub: null, stepTokens: STEP_BURST, stepAt: 0 };
+    if (accountId == null) accountId = row && row.account_id != null ? row.account_id : userId;
+    for (const o of [...this.online.values()]) {
+      if (o.userId !== userId && o.accountId !== accountId) continue;
+      this.pubs.leave(o, true);
+      o.send({ t: 'kicked', reason: 'You signed in somewhere else.' });
+      o.close && o.close();
+      if (o.userId !== userId) this.disconnect(o.userId, o.send); // another character on this account
+    }
+    const p = { userId, accountId, send, ch: null, clanId: null, battle: null, lastChat: 0, pub: null, stepTokens: STEP_BURST, stepAt: 0 };
     if (row) { p.ch = C.load(row.data); p.clanId = row.clan_id; this.ensurePos(p); }
     this.online.set(userId, p);
     this.sendState(p);
@@ -209,6 +219,33 @@ class World {
   }
 
   clanTag(id) { const c = this.store.q.clanById.get(id); return c ? c.tag : null; }
+
+  // ---- accounts: up to MAX_CHARS characters each, nothing moves between them ----
+  accountChars(accountId) {
+    return this.store.q.charsByAccount.all(accountId).map(r => {
+      return { id: r.user_id, ...C.publicView(C.load(r.data)), online: this.online.has(r.user_id) };
+    });
+  }
+  // Makes a new character on an account and returns its id.
+  newCharacter(accountId, name, race) {
+    if (this.store.q.charsByAccount.all(accountId).length >= MAX_CHARS) throw new C.GameError(`An account can hold ${MAX_CHARS} characters.`);
+    const ch = C.createCharacter(String(name || '').trim(), race);
+    if (this.store.q.charByName.get(ch.name)) throw new C.GameError('That name is taken.');
+    const r = this.store.q.insertNewChar.run(accountId, ch.name, JSON.stringify(ch), this.now());
+    this.systemChat(`${ch.name} the ${RACES[race].name} has arrived in ${TOWN.name}.`);
+    return Number(r.lastInsertRowid);
+  }
+  // The bank is open anywhere in town: not in a fight, not out where monsters roam.
+  atBank(p) {
+    const map = this.ensurePos(p);
+    if (map.encounterAt(p.ch.pos.x, p.ch.pos.y)) throw new C.GameError('The bank is back in town.');
+  }
+  accountOf(name) { const r = this.store.q.accountOfName && this.store.q.accountOfName.get(name); return r ? r.account_id : null; }
+  // Blocks trading, buying, bidding and orders between two characters of one account.
+  noSelfDeal(p, otherName) {
+    if (!otherName || p.accountId == null) return;
+    if (this.accountOf(otherName) === p.accountId) throw new C.GameError("Your own characters can't trade with each other.");
+  }
 
   // Run fn against a character by name, whether they are online or not.
   withCharByName(name, fn) {
@@ -348,7 +385,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'bank.deposit', 'bank.withdraw', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take', 'clan.armory.give', 'clan.armory.borrow', 'clan.armory.return', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
@@ -385,7 +422,7 @@ const HANDLERS = {
     if (this.store.q.charByName.get(ch.name)) throw new C.GameError('That name is taken.');
     p.ch = ch;
     this.ensurePos(p);
-    this.store.q.insertChar.run(p.userId, ch.name, JSON.stringify(ch), this.now());
+    this.store.q.insertChar.run(p.userId, p.accountId ?? p.userId, ch.name, JSON.stringify(ch), this.now());
     p.send({ t: 'content', content: this.staticContent() });
     p.send({ t: 'chat.history', channel: 'global', messages: this.chatHistory('global') });
     this.broadcastOnline();
@@ -445,6 +482,7 @@ const HANDLERS = {
     if (this.pubs.isPub(place.action)) this.pubs.enter(p, p.ch.pos.map, place);
     // remember which shop the player walked into: shop.buy only sells that shop's stock
     const shop = place.action === 'smithy' ? 'smithy' : place.action === 'shop' ? (extra.shop || 'trader') : null;
+    if (shop === 'bank') { p.send({ t: 'map.use', action: 'bank', name: place.name, target: null, shop: null, hall: null }); return false; }
     if (shop) p.atShop = { id: SHOPS[shop] ? shop : 'trader', map: p.ch.pos.map };
     p.send({ t: 'map.use', action: place.action, name: place.name, target: extra.target || null, shop, hall: extra.hall || null });
     return false;
@@ -487,6 +525,26 @@ const HANDLERS = {
     p.ch.restSpot = 'reedhaven_inn';
     const got = paid ? Energy.innBonus(p.ch, now) : 0; // a free patch-up after a loss gives no bonus
     p.send({ t: 'toast', message: got ? `You wake refreshed and well rested: +${got} energy.` : 'You wake refreshed.' });
+  },
+
+  // ---- bank: gold kept here is never lost when you fall (Logan, 2026-12-19) ----
+  // Only the gold you carry is at risk (20% of it on a defeat). Banking is free, works
+  // anywhere monsters can't find you (towns, not the wild), and never during a fight.
+  'bank.deposit'(p, { gold }) {
+    this.atBank(p);
+    gold = gold === 'all' ? p.ch.gold : int(gold, 1, 1_000_000_000, 'Gold');
+    if (!gold) throw new C.GameError("You aren't carrying any gold.");
+    if (p.ch.gold < gold) throw new C.GameError(`You only carry ${p.ch.gold} gold.`);
+    p.ch.gold -= gold; p.ch.bank += gold;
+    p.send({ t: 'toast', message: `Banked ${gold} gold. ${p.ch.bank} gold is safe in the bank.` });
+  },
+  'bank.withdraw'(p, { gold }) {
+    this.atBank(p);
+    gold = gold === 'all' ? p.ch.bank : int(gold, 1, 1_000_000_000, 'Gold');
+    if (!gold) throw new C.GameError('Your bank is empty.');
+    if (p.ch.bank < gold) throw new C.GameError(`You only have ${p.ch.bank} gold in the bank.`);
+    p.ch.bank -= gold; p.ch.gold += gold;
+    p.send({ t: 'toast', message: `Took out ${gold} gold. ${p.ch.bank} gold stays in the bank.` });
   },
 
   // ---- growth: stat points, class and path ----
@@ -877,6 +935,7 @@ const HANDLERS = {
     const l = this.store.q.listingById.get(Number(id));
     if (!l || (l.expires && l.expires <= this.now())) throw new C.GameError('That listing is gone.');
     if (l.seller.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("That's your own listing.");
+    this.noSelfDeal(p, l.seller);
     // a bid of your own on it comes back to you first
     const own = this.store.q.bidByBidder.get(l.id, p.ch.name);
     if (p.ch.gold + (own ? own.amount : 0) < l.price) throw new C.GameError('Not enough gold.');
@@ -904,6 +963,7 @@ const HANDLERS = {
     const l = this.store.q.listingById.get(Number(id));
     if (!l || (l.expires && l.expires <= this.now())) throw new C.GameError('That listing is gone.');
     if (l.seller.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("You can't bid on your own listing.");
+    this.noSelfDeal(p, l.seller);
     amount = int(amount, 1, 10_000_000, 'Your bid');
     if (amount >= l.price) throw new C.GameError(`That is the asking price or more: just buy it for ${l.price} gold.`);
     const old = this.store.q.bidByBidder.get(l.id, p.ch.name);
@@ -981,6 +1041,7 @@ const HANDLERS = {
     const o = this.store.q.supplyById.get(Number(id));
     if (!o) throw new C.GameError('That supply order is gone.');
     if (o.owner.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError('That is your own order.');
+    this.noSelfDeal(p, o.owner);
     const left = o.want - o.filled;
     qty = int(qty, 1, left, 'Amount');
     if ((p.ch.inventory[o.item] || 0) < qty) throw new C.GameError(`You don't have ${qty} × ${ITEMS[o.item].name}.`);
@@ -1047,6 +1108,7 @@ const HANDLERS = {
     to = String(to || '');
     if (to.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("You can't trade with yourself.");
     if (!this.store.q.charByName.get(to)) throw new C.GameError('No such player.');
+    this.noSelfDeal(p, to);
     if (this.store.q.tradesBySender.get(p.ch.name).n >= MAX_TRADES) throw new C.GameError(`You can have ${MAX_TRADES} offers out at once.`);
     give = cleanSide(give); want = cleanSide(want);
     if (!give.pets.length && !give.gold && !Object.keys(give.items).length) throw new C.GameError('Offer something.');
@@ -1067,6 +1129,7 @@ const HANDLERS = {
   'trade.accept'(p, { id }) {
     const t = this.store.q.tradeById.get(Number(id));
     if (!t || t.recipient.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('That offer is gone.');
+    this.noSelfDeal(p, t.sender);
     const give = JSON.parse(t.give), want = JSON.parse(t.want);
     checkSide(p.ch, want, 'You');
     const stamp = this.now().toString(36);
@@ -1124,6 +1187,7 @@ const HANDLERS = {
     fee = int(fee, 1, 1000000, 'The fee');
     worker = String(worker || '').trim();
     if (worker) {
+      this.noSelfDeal(p, worker);
       const row = this.store.q.charByName.get(worker);
       const live = [...this.online.values()].find(o => o.ch && o.ch.name.toLowerCase() === worker.toLowerCase());
       const w = live ? live.ch : row && C.load(row.data);
@@ -1193,6 +1257,7 @@ const HANDLERS = {
     if (!p.ch.job || p.ch.job.id !== job) throw new C.GameError(`Only a ${noun} can take that order.`);
     if (o.worker && o.worker.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError(`That order is for another ${noun}.`);
     if (o.owner.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError('That is your own order.');
+    this.noSelfDeal(p, o.owner);
     const data = JSON.parse(o.data);
     let msg, xp = 0, ownerMsg;
     this.store.tx(() => {

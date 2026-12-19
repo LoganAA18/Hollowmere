@@ -373,7 +373,7 @@ test('clan Stable: the taming bonus helps the clan member in a party fight, not 
   const t = b.foes[0];
   t.hp = Math.floor(t.maxHp * 0.2); // low HP so neither chance sits at 0
   const diff = Combat.tameChance(a.p().ch, b, t) - Combat.tameChance(z.p().ch, b, t);
-  assert.ok(Math.abs(diff - 0.04) < 1e-9, `Stable level 2 gives Ash +4% (got ${diff})`);
+  assert.ok(Math.abs(diff - 0.015) < 1e-9, `Stable level 2 gives Ash +1.5% (got ${diff})`);
 });
 
 test('clan Stable: solo fights still get the taming bonus', () => {
@@ -385,16 +385,16 @@ test('clan Stable: solo fights still get the taming bonus', () => {
   t.hp = Math.floor(t.maxHp * 0.2);
   const withBonus = Combat.tameChance(a.p().ch, b, t);
   b.allies[0].clanTame = 0;
-  assert.ok(Math.abs(withBonus - Combat.tameChance(a.p().ch, b, t) - 0.02) < 1e-9);
+  assert.ok(Math.abs(withBonus - Combat.tameChance(a.p().ch, b, t) - 0.01) < 1e-9);
 });
 
-test('clan Workshop: 10% off the job trainer and the cauldron fee', () => {
+test('clan Workshop: 10% off the job trainer and the cauldron fee at wing level 5', () => {
   const Jobs = require('../server/game/jobs');
   const Brew = require('../server/game/brew');
   const Fees = require('../server/game/fees');
   const { world, mk } = worldWith();
   const a = mk('Ash'), z = mk('Zed');
-  clanWith(world, { workshop: 1 }, { id: a.id, name: 'Ash' });
+  clanWith(world, { workshop: 5 }, { id: a.id, name: 'Ash' });
   for (const c of [a, z]) {
     const ch = c.p().ch; ch.level = 10; C.chooseJob(ch, 'brewing'); C.gainJobXp(ch, 1e7); ch.gold = 5000;
   }

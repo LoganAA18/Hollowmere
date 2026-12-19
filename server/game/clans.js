@@ -48,15 +48,28 @@ const TIERS = [
 const MAX_TIER = TIERS.length - 1;
 
 // Wings: what the leaders choose to build. Each level costs more.
+// Perk strength by wing level (Logan, 2026-12-19): small at level 1, mild at the top
+// (level 5 needs a Citadel), never game-breaking. Index = wing level.
+const PERKS = {
+  training:  [0, 0.01, 0.02, 0.03, 0.045, 0.06],   // extra XP from fights
+  treasury:  [0, 0.01, 0.02, 0.03, 0.045, 0.06],   // extra gold from fights
+  stable:    [0, 0.01, 0.015, 0.02, 0.03, 0.04],   // added to the tame chance
+  infirmary: [0, 0.05, 0.10, 0.15, 0.20, 0.25],    // share of the gold lost on a defeat given back
+  workshop:  [0, 0.03, 0.05, 0.07, 0.09, 0.10],    // off job station and trainer fees
+};
+const perk = (id, level) => PERKS[id][Math.max(0, Math.min(PERKS[id].length - 1, level || 0))];
+const pct = v => `${Math.round(v * 1000) / 10}%`;
+const ladder = id => PERKS[id].slice(1).map(pct).join(' / ');
+
 const WINGS = {
-  training: { name: 'Training Yard', mat: 'hide', desc: '+2% XP from fights per level' },
-  treasury: { name: 'Treasury', mat: 'shard', desc: '+2% gold from fights per level' },
-  infirmary: { name: 'Infirmary', mat: 'reed', desc: 'Gives back 10% of gold lost when you fall, per level' },
-  stable: { name: 'Stable', mat: 'fang', desc: '+2% taming chance per level' },
+  training: { name: 'Training Yard', mat: 'hide', desc: `More XP from fights: ${ladder('training')} by level` },
+  treasury: { name: 'Treasury', mat: 'shard', desc: `More gold from fights: ${ladder('treasury')} by level` },
+  infirmary: { name: 'Infirmary', mat: 'reed', desc: `Gives back part of the gold lost when you fall: ${ladder('infirmary')} by level` },
+  stable: { name: 'Stable', mat: 'fang', desc: `Better taming chance: +${ladder('stable')} by level` },
   barracks: { name: 'Barracks', mat: 'ore', desc: '+3 member slots per level' },
   store: { name: 'Merit Store', mat: 'ore', desc: 'Unlocks better items in the clan shop' },
   vault: { name: 'Vault', mat: 'ore', desc: 'Shared item storage: +10 slots per level' },
-  workshop: { name: 'Workshop', mat: 'hide', desc: '10% off job station and trainer fees, +1 market listing per level' },
+  workshop: { name: 'Workshop', mat: 'hide', desc: `Off job station and trainer fees: ${ladder('workshop')} by level, +1 market listing per level` },
 };
 const VAULT_BASE = 20;      // item stacks the vault holds before any Vault wing
 const VAULT_DAILY = 10;     // items a Member may take out per day (Officers and the Leader: no limit)
@@ -70,7 +83,7 @@ function wingCost(level) { // cost to reach `level`
 // Clan-only items, bought with Merit. They can't be sold on the market.
 const CLAN_ITEMS = {
   clantonic: { name: 'Clan Field Tonic', type: 'consumable', heal: 60, price: 1, merit: 8, store: 0, clanBound: true, desc: 'Restores 60 HP. Clan issue.' },
-  clanlure: { name: 'Clan Bait Lure', type: 'consumable', tame: 0.35, price: 1, merit: 15, store: 0, clanBound: true, desc: 'A strong lure. Clan issue.' },
+  clanlure: { name: 'Clan Bait Lure', type: 'consumable', tame: 0.15, price: 1, merit: 15, store: 0, clanBound: true, desc: 'A stronger lure, clan issue: +15% tame chance. Lures don\'t stack: only your best one counts.' },
   clanether: { name: 'Clan Glow Draught', type: 'consumable', mana: 35, price: 1, merit: 10, store: 1, clanBound: true, desc: 'Restores 35 MP. Clan issue.' },
   clanblade: { name: 'Banner Blade', type: 'weapon', stats: { str: 5, agi: 1 }, price: 1, merit: 120, store: 2, clanBound: true, desc: '+5 STR, +1 AGI' },
   clanwand: { name: 'Banner Wand', type: 'weapon', stats: { int: 6 }, price: 1, merit: 140, store: 2, clanBound: true, desc: '+6 INT' },
@@ -128,6 +141,7 @@ class Clans {
       putState: db.prepare('INSERT INTO clan_state (clan_id, data) VALUES (?, ?) ON CONFLICT(clan_id) DO UPDATE SET data = excluded.data'),
       delState: db.prepare('DELETE FROM clan_state WHERE clan_id = ?'),
       member: db.prepare('SELECT * FROM clan_members WHERE user_id = ?'),
+      siblingInClan: db.prepare('SELECT name FROM characters WHERE account_id = ? AND clan_id = ? AND user_id != ?'),
       members: db.prepare(`SELECT m.*, c.updated FROM clan_members m JOIN characters c ON c.user_id = m.user_id
         WHERE m.clan_id = ? AND c.clan_id = m.clan_id ORDER BY m.name`),
       addMember: db.prepare(`INSERT INTO clan_members (user_id, clan_id, name, rank, joined, week) VALUES (?, ?, ?, ?, ?, ?)
@@ -199,6 +213,13 @@ class Clans {
     if (p && p.ch) return p.ch;
     const row = this.world.store.q.charByUser.get(userId);
     return row ? C.load(row.data) : null;
+  }
+  // Two characters of one account can't share a clan (they could pass items and gold
+  // through the vault, armory and donations; Logan: nothing moves between your characters).
+  noSibling(p, clanId) {
+    if (p.accountId == null) return;
+    const r = this.q.siblingInClan.get(p.accountId, clanId, p.userId);
+    if (r) throw new C.GameError(`Your character ${r.name} is already in that clan. Your characters can't share one.`);
   }
   onlineByUser(userId) { const p = this.world.online.get(userId); return p && p.ch ? p : null; }
 
@@ -273,9 +294,9 @@ class Clans {
     const m = this.memberRow(p.userId, p.clanId);
     if (this.inTrial(m) || st.paused) return none;
     const w = st.wings;
-    return { xp: 0.02 * (w.training || 0), gold: 0.02 * (w.treasury || 0), tame: 0.02 * (w.stable || 0),
-      infirmary: Math.min(0.5, 0.1 * (w.infirmary || 0)),
-      workshop: w.workshop ? 0.1 : 0, listings: w.workshop || 0, active: true };
+    return { xp: perk('training', w.training), gold: perk('treasury', w.treasury), tame: perk('stable', w.stable),
+      infirmary: perk('infirmary', w.infirmary),
+      workshop: perk('workshop', w.workshop), listings: w.workshop || 0, active: true };
   }
 
   // ---- views ----
@@ -582,6 +603,7 @@ const HANDLERS = {
     if (c.founder_user === p.userId) throw new C.GameError("You can't sign your own charter.");
     let signers = JSON.parse(c.signers);
     if (signers.some(s => s.userId === p.userId)) throw new C.GameError("You've already signed it.");
+    for (const n of [c.founder_name, ...signers.map(s => s.name)]) if (this.accountOf(n) === p.accountId) throw new C.GameError("You can't sign a charter with your own characters.");
     signers.push({ userId: p.userId, name: p.ch.name });
     // Drop anyone who joined another clan since signing.
     signers = signers.filter(s => { const r = this.store.q.charByUser.get(s.userId); return r && !r.clan_id; });
@@ -610,6 +632,7 @@ const HANDLERS = {
     const st = K.tick(c.id);
     const key = p.ch.name.toLowerCase();
     if (!st.open && !st.invites[key]) throw new C.GameError('That clan is invite only.');
+    K.noSibling(p, c.id);
     if (K.q.countMembers.get(c.id).n >= memberCap(st)) throw new C.GameError('That clan is full.');
     delete st.invites[key];
     K.log(st, `${p.ch.name} joined as a Recruit.`);
@@ -914,4 +937,4 @@ const HANDLERS = {
   },
 };
 
-module.exports = { Clans, HANDLERS, RULES, RANKS, RANK_NAMES, ARMORY_LOAN_MAX, TIERS, WINGS, CLAN_ITEMS, WEEK, DAY, VAULT_BASE, VAULT_DAILY, xpForClanLevel };
+module.exports = { PERKS, Clans, HANDLERS, RULES, RANKS, RANK_NAMES, ARMORY_LOAN_MAX, TIERS, WINGS, CLAN_ITEMS, WEEK, DAY, VAULT_BASE, VAULT_DAILY, xpForClanLevel };
