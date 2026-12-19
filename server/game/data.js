@@ -218,7 +218,7 @@ const CLASSES = {
     mods: { hp: 1.25, mp: 0.8 },
     focus: { vit: 0.35, dex: 0.25, str: 0.4 },
     paths: {
-      guardian: { name: 'Guardian', blurb: 'An unbreakable wall for the party.', focus: { vit: 0.4, dex: 0.4, str: 0.2 },
+      guardian: { name: 'Guardian', blurb: 'An unbreakable wall for the party.', focus: { vit: 0.4, dex: 0.3, spi: 0.1, str: 0.2 },
         forms: ['Bulwark', 'Bastion', 'Aegis', 'Last Wall'],
         raceForms: { elf: ['Rootguard', 'Thornwall', 'Elderbark', 'Worldroot'], dwarf: ['Stoneguard', 'Granitewall', 'Mountainheart', 'Everstone'] } },
       warbringer: { name: 'Warbringer', blurb: 'Heavy armor, heavier blows.', focus: { str: 0.5, vit: 0.3, dex: 0.2 },

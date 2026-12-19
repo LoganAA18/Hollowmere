@@ -226,7 +226,7 @@
         bar('hp', m.hp, m.stats.hp, 'HP'), bar('mp', m.mp, m.stats.mp, 'MP'), energyBar(m.energy)));
   }
 
-  // Energy: one bar for fights and job actions, refilling over time (Spirit makes it bigger and faster).
+  // Energy: one bar for fights and job actions, refilling over time (Vitality makes it bigger, Dexterity refills it faster).
   function energyBar(e) {
     if (!e) return null;
     const label = e.free ? `Energy (free until level ${e.freeBelow})` : e.fullInMin ? `Energy · +${e.perHour}/h, full in ${e.fullInMin >= 60 ? `${Math.floor(e.fullInMin / 60)}h ${e.fullInMin % 60}m` : `${e.fullInMin}m`}` : 'Energy';
@@ -918,7 +918,7 @@
         h('button', { class: 'btn primary', onclick: () => { send({ t: 'job.choose', job: id }); close(); } }, `Yes, become ${a} ${x.noun}`)));
   }
 
-  const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health', dex: 'defense and magic defense', spi: 'energy, healing, mana', luk: 'drops, taming, crits' };
+  const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, energy cap', dex: 'defense, energy refill', spi: 'mana, magic defense, healing', luk: 'drops, taming, crits' };
   const focusText = f => Object.entries(f).sort((a, b) => b[1] - a[1]).map(([k]) => S.content.rules.stats.names[k]).join(', ');
   function growthCards() {
     const m = S.me;

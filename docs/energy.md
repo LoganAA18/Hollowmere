@@ -1,12 +1,13 @@
 # Energy
 
-Logan, 2026-12-19: add energy as an extra layer, used by fights and job actions, and base it on a stat.
+Logan, 2026-12-19: add energy as an extra layer, used by fights and job actions, and base it on stats.
+Logan's stat split: Vitality = HP + energy cap, Dexterity = Defense + energy refill, Spirit = MP + magic defense.
 
 ## How it works
 - One shared bar for hunting and jobs. It refills over time, online or offline.
-- **Spirit** sets the size of the bar and how fast it refills.
-  - Bar: 500 + 2 per Spirit (about 510 at the start, 800 at Spirit 150).
-  - Refill: 1 a minute, +1% per 3 Spirit (1.5 a minute at Spirit 150). Spirit past 150 adds nothing more.
+- **Vitality** sets the size of the bar: 500 + 2 per Vitality (about 510 at the start, 800 at Vitality 150).
+- **Dexterity** sets how fast it refills: 1 a minute, +1% per 3 Dexterity (1.5 a minute at Dexterity 150).
+- Points past 150 (from promotions or gear) add nothing more to energy.
 - Costs: a hunt or a wandering monster 5, one mining/fishing try 1, one brew/forge/refine 1, a breeding pair 10.
   An hour of hunting (about 80 fights) and an hour of job work cost about the same, ~400.
 - Novices (below level 10) use no energy while they learn the game.
@@ -19,7 +20,7 @@ Logan, 2026-12-19: add energy as an extra layer, used by fights and job actions,
   At most 300 energy from potions in any 24 hours, so gold alone can't buy endless grinding.
 
 ## Pacing (tools/balance/energy.js)
-| Spirit | Bar | Action hours a day (refill only / with inn + potions) | Days to Lv100 if only fighting |
+| Vit & Dex | Bar | Action hours a day (refill only / with inn + potions) | Days to Lv100 if only fighting |
 |---|---|---|---|
 | 5 | 512 | 3.7 / 4.9 | 82 / 61 |
 | 60 | 622 | 4.3 / 5.6 | 69 / 54 |
@@ -29,7 +30,6 @@ A player who plays 1 to 3 hours a day rarely runs dry; energy only slows the 10-
 Jobs share the bar, so someone leveling a job and fighting splits the same daily energy.
 
 ## Open questions for Logan
-- Spirit or Vitality (or a new 7th stat)? Spirit was picked because only casters used it before.
 - Daily action hours: is ~4 to 5 hours of non-stop action a day right, or tighter/looser?
 - Should jobs share the bar with fights, or have their own?
-- Clan perk for faster refill? Energy gear (charms with +Spirit already help)?
+- Clan perk for faster refill? Energy gear (Vitality/Dexterity lines on gear already help)?

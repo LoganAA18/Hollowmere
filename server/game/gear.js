@@ -30,7 +30,7 @@ const KINDS = {
   totem:   { slot: 'weapon', noun: 'Totem',  base: { matk: lin(2, 0.15), spi: lin(1, 0.06), luk: lin(1, 0.06) }, extras: ['spi', 'luk', 'hp', 'mdef', 'crit'] },
   plate:   { slot: 'armor',  noun: 'Plate',  base: { def: lin(2, 0.15), hp: lin(6, 1.2) },           extras: ['dex', 'vit', 'hp', 'mdef', 'def'] },
   leather: { slot: 'armor',  noun: 'Jerkin', base: { def: lin(1.5, 0.1), dodge: lin(0.01, 0.0002) },  extras: ['agi', 'dodge', 'dex', 'spd', 'hp'] },
-  robe:    { slot: 'armor',  noun: 'Robe',   base: { mdef: lin(2, 0.15), def: lin(0.5, 0.05), mp: lin(5, 0.5) }, extras: ['int', 'spi', 'mp', 'mdef', 'dex'] },
+  robe:    { slot: 'armor',  noun: 'Robe',   base: { mdef: lin(2, 0.15), def: lin(0.5, 0.05), mp: lin(5, 0.5) }, extras: ['int', 'spi', 'mp', 'mdef', 'dodge'] },
   ring:    { slot: 'charm',  noun: 'Ring',   base: { crit: lin(0.01, 0.0002), luk: lin(1, 0.05) },    extras: ['luk', 'crit', 'str', 'int', 'agi'] },
   amulet:  { slot: 'charm',  noun: 'Amulet', base: { dodge: lin(0.01, 0.0002), hp: lin(4, 0.8) },    extras: ['vit', 'dex', 'spi', 'hp', 'mdef'] },
 };

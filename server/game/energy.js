@@ -1,19 +1,19 @@
 'use strict';
 // Energy (Logan 2026-12-19): one shared bar paid by fights and job actions. It refills slowly
 // over time, online or not, so the game is paced by days instead of by how long you can sit
-// and grind. Spirit decides how big the bar is and how fast it refills.
+// and grind. Vitality sets how big the bar is; Dexterity sets how fast it refills (Logan).
 //
 // Numbers are a first draft, tuned with tools/balance/energy.js. At 80 fights an hour a fight
 // costs 5 and a job action about 1, so an hour of hunting and an hour of mining or brewing
 // cost about the same (~400). Base refill is 1 a minute (1,440 a day, about 3.6 hours of
-// non-stop action); at Spirit 150 it is 1.5 a minute (about 5.4 hours).
+// non-stop action); at Dexterity 150 it is 1.5 a minute (about 5.4 hours).
 
 const ENERGY = {
-  baseMax: 500,        // bar size before Spirit
-  maxPerSpirit: 2,     // +2 bar per point of Spirit (Spirit 150: 800)
+  baseMax: 500,        // bar size before Vitality
+  maxPerVit: 2,        // +2 bar per point of Vitality (Vitality 150: 800)
   perMinute: 1,        // base refill
-  regenPerSpirit: 1 / 300, // +1% refill speed per 3 Spirit (Spirit 150: +50%)
-  spiritCap: 150,      // Spirit past this (from promotions or gear) adds nothing more to energy
+  regenPerDex: 1 / 300, // +1% refill speed per 3 Dexterity (Dexterity 150: +50%)
+  statCap: 150,        // points past this (from promotions or gear) add nothing more to energy
   freeBelow: 10,       // Novices (below level 10) don't use energy while they learn the game
   cost: {
     fight: 5,          // starting a hunt, or a wandering monster on the map
@@ -27,12 +27,9 @@ const ENERGY = {
   drinkCap: { amount: 300, perMs: 24 * 3600e3 }, // energy from potions, per rolling day
 };
 
-const spiritOf = ch => {
-  const s = require('./character').baseStats(ch).spi;
-  return Math.max(0, Math.min(ENERGY.spiritCap, s));
-};
-const maxEnergy = ch => Math.round(ENERGY.baseMax + ENERGY.maxPerSpirit * spiritOf(ch));
-const perMinute = ch => ENERGY.perMinute * (1 + ENERGY.regenPerSpirit * spiritOf(ch));
+const statOf = (ch, k) => Math.max(0, Math.min(ENERGY.statCap, require('./character').baseStats(ch)[k] || 0));
+const maxEnergy = ch => Math.round(ENERGY.baseMax + ENERGY.maxPerVit * statOf(ch, 'vit'));
+const perMinute = ch => ENERGY.perMinute * (1 + ENERGY.regenPerDex * statOf(ch, 'dex'));
 const isFree = ch => ch.level < ENERGY.freeBelow;
 
 // Brings the bar up to date. Older saves without energy start full.

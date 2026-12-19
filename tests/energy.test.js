@@ -21,14 +21,16 @@ function setup() {
   return { world, mk, tick: ms => { clock += ms; }, now: () => clock };
 }
 
-test('energy: bar size and refill grow with Spirit', () => {
+test('energy: Vitality grows the bar, Dexterity speeds the refill', () => {
   const ch = C.createCharacter('Ashe', 'human');
   const base = E.maxEnergy(ch), rate = E.perMinute(ch);
-  ch.alloc.spi = 100;
+  ch.alloc.vit = 100;
   assert.equal(E.maxEnergy(ch), base + 200);
+  assert.equal(E.perMinute(ch), rate);
+  ch.alloc.dex = 100;
   assert.ok(E.perMinute(ch) > rate * 1.3);
-  ch.alloc.spi = 400; // past the cap counts for nothing more
-  assert.equal(E.maxEnergy(ch), E.ENERGY.baseMax + E.ENERGY.maxPerSpirit * E.ENERGY.spiritCap);
+  ch.alloc.vit = 400; // past the cap counts for nothing more
+  assert.equal(E.maxEnergy(ch), E.ENERGY.baseMax + E.ENERGY.maxPerVit * E.ENERGY.statCap);
 });
 
 test('energy: refills over time and never past the bar', () => {
