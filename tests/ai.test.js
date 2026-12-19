@@ -1,4 +1,4 @@
-// Monster battle AI: the brain (smart choices) and the referee (fair-fight rules).
+// Monster battle AI: monsters play to win (Logan 2026-12-19). No caps: damage comes from stats.
 const test = require('node:test');
 const assert = require('node:assert');
 const C = require('../server/game/character');
@@ -9,117 +9,69 @@ const MAI = require('../server/game/monster-ai');
 const hero = (name = 'Ash', race = 'human') => { const ch = C.createCharacter(name, race); ch.alloc.vit = 20; C.rest(ch); return ch; };
 // A practice monster with chosen numbers (no zone, so no rewards and no calling for help).
 const brute = (key, extra = {}) => Combat.foeUnit({ id: 'gnarlboar', name: 'Test Brute', level: 30, hp: 5000, str: 500, def: 1, agi: 1, moves: [], ...extra }, key);
+const withMove = (id, patch, fn) => { const old = { ...B.MOVES[id] }; Object.assign(B.MOVES[id], patch); try { fn(); } finally { B.MOVES[id] = old; } };
 
-test('ai: one monster turn takes at most a third-ish of your HP (burst cap)', () => {
+test('ai: no damage caps, a hard hitter vs a fragile player lands in full', () => {
   const ch = hero();
-  const max = C.stats(ch).hp;
-  // the monster is much faster, so it acts first and its hit would be lethal many times over
   const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units: [brute('f0', { agi: 999 })] });
-  assert.ok(ch.hp > 0, 'still standing');
-  assert.ok(max - ch.hp <= Math.floor(max * MAI.AI.burstCap.normal) + 1, `lost ${max - ch.hp} of ${max}`);
-  assert.ok(b.turn, 'and it is your turn');
+  assert.equal(b.result, 'defeat');
 });
 
-test('ai: all monsters together cannot knock you out between two of your turns from full HP (window cap)', () => {
-  const ch = hero();
-  const max = C.stats(ch).hp;
-  const units = ['f0', 'f1', 'f2', 'f3'].map(k => brute(k, { agi: 999 }));
-  const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units });
-  assert.ok(ch.hp > 0, 'four huge hits in a row, still standing');
-  assert.ok(max - ch.hp <= Math.floor(max * MAI.AI.windowCap.normal) + 4, `lost ${max - ch.hp} of ${max}`);
-  assert.equal(b.allies[0].lastWindow, max - ch.hp, 'the window is tracked for balance tools');
+test('ai: a hurt monster heals instead of attacking', () => {
+  withMove('lick', { chance: 1 }, () => {
+    const ch = hero();
+    const m = brute('f0', { str: 2, moves: ['lick'] }); m.hp = 1000; // 20% HP
+    const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units: [m] });
+    Combat.act(ch, b, { type: 'guard' }, () => 0.5);
+    assert.ok(b.log.some(l => /uses Lick Wounds/.test(l)), b.log.join('\n'));
+  });
 });
 
-test('ai: bosses hit harder than the normal cap (raids stay dangerous)', () => {
-  const ch = hero();
-  const max = C.stats(ch).hp;
-  Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units: [brute('f0', { agi: 999, boss: true })] });
-  assert.ok(max - ch.hp > max * MAI.AI.burstCap.normal, 'a boss can go past the normal burst cap');
-  assert.ok(max - ch.hp <= Math.floor(max * MAI.AI.burstCap.boss) + 1);
-});
-
-test('ai: the pack uses one special move a round, not one each', () => {
-  const rend = B.MOVES.rend.chance, cd = B.MOVES.rend.cd;
-  B.MOVES.rend.chance = 1; B.MOVES.rend.cd = 0;
-  try {
+test('ai: no wind-up into a raised guard', () => {
+  withMove('slam', { chance: 1, cd: 0 }, () => {
     const ch = hero(); ch.alloc.vit = 200; C.rest(ch);
-    const units = ['f0', 'f1', 'f2'].map(k => brute(k, { str: 2, agi: 999, moves: ['rend'] }));
-    const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units });
-    for (let r = 0; r < 4 && !b.over; r++) Combat.act(ch, b, { type: 'guard' }, () => 0.5);
-    const perRound = []; let n = 0;
-    for (const line of b.log) {
-      if (/^You brace/.test(line)) { perRound.push(n); n = 0; }
-      if (/uses Rending Bite/.test(line)) n++;
-    }
-    perRound.push(n);
-    assert.ok(perRound.every(x => x <= 1), `specials per round: ${perRound}`);
-    assert.ok(perRound.some(x => x === 1), 'but they do use them');
-  } finally { B.MOVES.rend.chance = rend; B.MOVES.rend.cd = cd; }
-});
-
-test('ai: a normal monster will not add a second poison/bleed/burn on top of one', () => {
-  const rend = B.MOVES.rend.chance;
-  B.MOVES.rend.chance = 1;
-  try {
-    const ch = hero(); ch.alloc.vit = 200; C.rest(ch);
-    // a slow monster, so you act first and can be poisoned before it ever moves
-    const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units: [brute('f0', { str: 2, agi: 1, moves: ['rend'] })] });
-    assert.ok(b.turn, 'your turn first');
-    b.allies[0].effects.push({ id: 'poison', turns: 9, power: 1 });
-    for (let r = 0; r < 3 && !b.over; r++) Combat.act(ch, b, { type: 'guard' }, () => 0.5);
-    assert.ok(b.log.some(l => /The Test Brute hits you/.test(l)), 'it attacks');
-    assert.ok(!b.log.some(l => /uses Rending Bite/.test(l)), 'no bleed on top of poison');
-  } finally { B.MOVES.rend.chance = rend; }
+    const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units: [brute('f0', { str: 2, moves: ['slam'] })] });
+    Combat.act(ch, b, { type: 'guard' }, () => 0.5);
+    const after = b.log.slice(b.log.findIndex(l => /^You brace/.test(l)));
+    assert.ok(!after.some(l => /winds up/.test(l)), after.join('\n'));
+  });
 });
 
 test('ai: a wound-up blow lands on the player it warned', () => {
-  const a = hero('Ash'), z = hero('Zed', 'dwarf');
-  const slam = B.MOVES.slam.chance;
-  B.MOVES.slam.chance = 1;
-  try {
+  withMove('slam', { chance: 1 }, () => {
+    const a = hero('Ash'), z = hero('Zed', 'dwarf');
     const b = Combat.startGroupBattle([a, z], 'mossbarrow', () => 0.5, { units: [brute('f0', { str: 3, agi: 999, moves: ['slam'] })] });
     const wind = b.foes[0].effects.find(e => e.id === 'windup');
     assert.ok(wind && wind.at, 'the wind-up remembers its target');
     const warned = b.allies.find(u => u.key === wind.at);
     assert.ok(b.log.some(l => l.includes(`at ${warned.name}`)), 'the log names who it is aimed at');
-  } finally { B.MOVES.slam.chance = slam; }
+  });
 });
 
-test('ai: the mood eases off when you are losing and pushes when you are winning', () => {
-  assert.deepEqual(MAI.mood(0.6, 0.6, false), { ease: 0, push: 0 }, 'an even fight changes nothing');
-  const losing = MAI.mood(0.2, 0.9, false);
-  assert.ok(losing.ease > 0.4 && losing.push === 0);
-  const winning = MAI.mood(1, 0.2, false);
-  assert.ok(winning.push > 0.25 && winning.ease === 0);
-  assert.ok(MAI.mood(0.2, 0.9, true).ease < losing.ease, 'bosses feel it less');
+test('ai: the pack focuses the weakest link in a party', () => {
+  const a = hero('Ash'), z = hero('Zed', 'dwarf');
+  z.hp = Math.round(C.stats(z).hp * 0.3); // Zed is hurt
+  const units = ['f0', 'f1', 'f2'].map(k => brute(k, { str: 1, agi: 999 }));
+  let s = 3; const rng = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const b = Combat.startGroupBattle([a, z], 'mossbarrow', rng, { units });
+  assert.equal(b.focus, 'p:Zed');
+  const hits = b.log.filter(l => / hits (Ash|Zed) /.test(l));
+  assert.ok(hits.filter(l => /Zed/.test(l)).length > hits.length / 2, hits.join('\n'));
 });
 
-test('ai: the brain heals when hurt, never shields twice, and skips a hex you already have', () => {
+test('ai: desperation only kicks in when the monsters are losing', () => {
+  assert.equal(MAI.desperation(0.5, 0.6), 0, 'even or ahead: no change');
+  assert.ok(MAI.desperation(1, 0.2) > 0.4, 'losing badly: fights much harder');
+});
+
+test('ai: scoring prefers the kill, skips a hex you already have', () => {
   const has = (u, id) => (u.fx || []).includes(id);
   const frac = u => u.f;
-  const base = { foe: { f: 0.2 }, target: { fx: ['bleed'] }, frac, has, allies: [{ f: 0.2 }], playerSide: [{}], hitHard: false, powered: false, steady: false };
-  assert.ok(MAI.score({ ...base, mv: B.MOVES.lick }) > 2, 'heal is worth a lot at 20% HP');
-  assert.ok(MAI.score({ ...base, foe: { f: 0.45 }, mv: B.MOVES.lick }) < MAI.score({ ...base, mv: B.MOVES.lick }));
+  const base = { foe: { f: 1 }, target: { f: 1, fx: ['bleed'] }, frac, has, allies: [{ f: 1 }], playerSide: [{}], hitHard: false, powered: false };
   assert.ok(MAI.score({ ...base, mv: B.MOVES.rend }) < 1, 'bleeding you again is worth less than a plain hit');
-  assert.ok(MAI.score({ ...base, target: { fx: ['guard'] }, mv: B.MOVES.slam }) < 1, 'no big wind-up into a raised guard');
-  // choose: the best option when sharp
-  const opts = [{ id: null, value: 1 }, { id: 'x', value: 3 }];
-  assert.equal(MAI.choose(opts, 1, () => 0.5).id, 'x');
-});
-
-test('ai: monsters above your level are rarer', () => {
-  let s = 7; const rng = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  const count = {};
-  for (let i = 0; i < 3000; i++) for (const f of B.encounter('mossbarrow', 1, rng, { boss: false, elite: false })) count[f.level] = (count[f.level] || 0) + 1;
-  assert.ok(count[1] > count[2] && count[2] > count[3], JSON.stringify(count));
-  assert.ok(count[3] > 0, 'but they still show up');
-});
-
-test('ai: AI=0 switch turns the referee off (balance tools compare both)', () => {
-  MAI.AI.enabled = false;
-  try {
-    const ch = hero();
-    const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units: [brute('f0', { agi: 999 })] });
-    assert.equal(b.result, 'defeat', 'without the referee the huge hit lands in full');
-  } finally { MAI.AI.enabled = true; }
+  assert.ok(MAI.score({ ...base, target: { f: 0.2 } }) > MAI.score(base), 'a player in reach is worth more');
+  assert.ok(MAI.score({ ...base, foe: { f: 0.2 }, mv: B.MOVES.lick }) > 2, 'heal is worth a lot at 20% HP');
+  assert.equal(MAI.choose([{ id: null, value: 1 }, { id: 'x', value: 3 }], 1, () => 0.5).id, 'x');
+  const w = MAI.weakest([{ key: 'tank', f: 0.5 }, { key: 'healer', f: 0.6 }], { frac, toughness: u => (u.key === 'tank' ? 300 : 100), healer: u => u.key === 'healer' });
+  assert.equal(w.key, 'healer', 'the squishy healer goes first');
 });

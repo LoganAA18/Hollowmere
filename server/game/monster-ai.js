@@ -1,107 +1,77 @@
-// Monster battle AI ("the brain") and the fair-fight rules ("the referee").
+// Monster battle AI ("the brain"). Logan (2026-12-19): monsters don't fight fairly; they
+// play to win against players if they can. No stat boosts or cheating: the same monster,
+// just used well.
 //
-// The brain: each monster turn, a monster looks at the fight and scores what it could do
-// (attack, or one of its ready moves) by how useful it is right now: heal when hurt, shield
-// after a heavy hit, hex you only if you don't already have that ailment, call help when
-// outnumbered, never wind up a big blow into a raised guard. Sharper monsters (elites,
-// bosses, higher levels) pick the best option more often; the rest mix it up, so fights
-// don't play out the same way every time. Very young monsters sometimes hesitate.
+// Each monster turn, a monster looks at the fight and scores what it could do (attack, or
+// one of its ready moves) by how much it helps it win right now:
+//   - goes for the kill: a hurt player draws the pack, and big hits are worth more on them
+//   - heals when hurt, mends the friend about to fall, shields after a heavy hit
+//   - hexes you only with an ailment you don't already have; happily stacks poison on bleed
+//   - calls for help when outnumbered or losing
+//   - never winds up a big blow into a raised guard; uses it when you're open
+// Party fights: the pack focuses one player, the weakest link (low HP, low toughness, or a
+// healer), and brutes still punish whoever hurts them. A taunt always wins.
+// Desperation: the more a monster's side is losing, the harder it fights (more special moves,
+// sharper picks). Sharper monsters (elites, bosses, higher levels) pick the best option more often.
 //
-// The referee: rules that stop a fight from turning one-sided in a single bad moment.
-//   - burst cap:   one monster turn can't take more than a share of a player's max HP
-//   - window cap:  all monsters together can't take more than a share of your max HP between
-//                  two of your turns (so you never go from healthy to knocked out unseen)
-//   - pack rule:   a pack uses one special move a round (more in big party fights), so
-//                  three monsters never all hex or slam you at once
-//   - steady:      after a stun or freeze wears off you can't be stunned or frozen again
-//                  for a couple of rounds (no stun-lock)
-//   - fair aim:    a wound-up blow lands on the player it warned, so they can brace
-//   - one sore at a time: a normal monster won't add a second poison/bleed/burn on top of one
-//                  you already have (elites and bosses will)
-//
-// The mood (tempo): monsters read who is winning. When you're losing badly they get cocky and
-// ease off (fewer special moves, no calling for help while you're under half HP), so a bad start
-// can still be turned around. When you're stomping them they get desperate and play their
-// best moves, so an easy fight still has some bite. Bosses feel it only half as much.
-// Damage over time (poison, bleed, burn) is not capped: you can see it coming and cure it.
-//
-// Every number is a draft. AI=0 in the environment turns the brain and referee off
-// (balance tools compare both: node tools/balance/ai.js).
+// Every number is a draft. AI=0 in the environment turns the brain off (old logic), so the
+// balance tool can compare: node tools/balance/ai.js.
 
 const AI = {
   enabled: process.env.AI !== '0',
   // how often a monster picks its best option (else a weighted pick among good ones)
-  smarts: { normal: 0.4, elite: 0.65, boss: 0.85 },
+  smarts: { normal: 0.6, elite: 0.8, boss: 0.95 },
   smartsPerLevel: 1 / 400,      // +0.25 by level 100
-  // a young normal monster may hesitate: 15% at Lv 1, gone by Lv 15
-  hesitate: L => Math.max(0, 0.15 - 0.01 * (L - 1)),
-  // most of a player's max HP one monster turn can take, by the monster's rank
-  burstCap: { normal: 0.35, elite: 0.45, boss: 0.6 },
-  // most of a player's max HP all monsters can take between two of that player's turns,
-  // by the toughest monster still standing (null = no cap)
-  windowCap: { normal: 0.55, elite: 0.65, boss: 0.8 },
-  // offensive specials a pack may use per round (bosses don't count and aren't limited)
-  packSpecials: nPlayers => 1 + Math.floor((nPlayers - 1) / 2),
-  offensive: ['slam', 'flurry', 'hex', 'drain', 'call', 'rally'],
-  steadyRounds: 2,
+  // desperation: when its side is losing, up to this many more special moves and sharper picks
+  pushMax: 0.5,
+  pushDeadZone: 0.1,            // within 10% HP share it's an even fight
+  // party fights: how often a monster goes after the pack's focus instead of spreading out
+  focus: 0.75,
+  killBelow: 0.35,              // a player under this HP share is "in reach": hits on them are worth more
   // what an ailment on a player is worth to a monster, in "basic attacks"
-  // the mood: how far monsters ease off when you're losing, and push when you're winning
-  easeMax: 0.5,                 // up to half as many special moves, and a bit less sharp
-  pushMax: 0.3,                 // up to 30% more special moves, and sharper
-  moodDeadZone: 0.15,           // an even-ish fight (within 15% HP share) changes nothing
-  callBelow: 0.5,               // a normal monster won't call for help while you're under half HP
-  dots: ['poison', 'bleed', 'burn'],
-  hexValue: { poison: 0.9, bleed: 0.9, burn: 0.9, slow: 0.4, weaken: 0.8, daze: 0.6, freeze: 1.2, stun: 1.0, sunder: 0.8 },
+  hexValue: { poison: 0.9, bleed: 0.9, burn: 0.9, slow: 0.5, weaken: 0.8, daze: 0.6, freeze: 1.4, stun: 1.2, sunder: 0.9 },
 };
 
-const RANK_ORDER = { normal: 0, elite: 1, boss: 2 };
 const rankOf = f => (f.boss ? 'boss' : f.rank === 'elite' ? 'elite' : 'normal');
 
 function smartsOf(foe) {
-  return Math.min(0.97, AI.smarts[rankOf(foe)] + (foe.level || 1) * AI.smartsPerLevel);
+  return Math.min(0.98, AI.smarts[rankOf(foe)] + (foe.level || 1) * AI.smartsPerLevel);
 }
 
-// The toughest rank among the monsters still standing (for the window cap).
-function topRank(foes) {
-  let r = 'normal';
-  for (const f of foes) if (f.hp > 0 && RANK_ORDER[rankOf(f)] > RANK_ORDER[r]) r = rankOf(f);
-  return r;
-}
-
-// The mood from how the fight is going. playerShare / foeShare: average HP share left on each side.
-// Returns { ease, push }, each 0..max.
-function mood(playerShare, foeShare, boss) {
-  const p = playerShare - foeShare;
-  const k = boss ? 0.5 : 1;
-  const ramp = x => Math.max(0, Math.min(1, (x - AI.moodDeadZone) / 0.5));
-  return { ease: ramp(-p) * AI.easeMax * k, push: ramp(p) * AI.pushMax * k };
+// Desperation from how the fight is going: playerShare / foeShare are each side's average HP
+// share left. Returns 0..pushMax (0 while the monsters are even or ahead).
+function desperation(playerShare, foeShare) {
+  const behind = playerShare - foeShare;
+  return Math.max(0, Math.min(1, (behind - AI.pushDeadZone) / 0.5)) * AI.pushMax;
 }
 
 // Scores one option. ctx: { foe, target, mv, frac(u), has(u, id), allies (live foes),
 // playerSide (live ally units), hitHard (foe lost a big chunk since its last turn),
-// powered (target is buffed up), steady (target can't be stunned/frozen now) }
+// powered (target is buffed up) }
 function score(ctx) {
   const { foe, target, mv, frac, has } = ctx;
-  if (!mv) return 1; // basic attack
+  // killer instinct: damage is worth more on a player who is almost down
+  const reach = frac(target) < AI.killBelow ? 1.5 : 1;
+  if (!mv) return reach; // basic attack
   const missing = 1 - frac(foe);
   switch (mv.kind) {
-    case 'heal': return 0.6 + 3 * missing;
+    case 'heal': return 0.5 + 3 * missing;
     case 'mend': {
       const worst = ctx.allies.reduce((a, f) => (frac(f) < frac(a) ? f : a), ctx.allies[0]);
-      return 0.6 + 3.2 * (1 - frac(worst));
+      return 0.5 + 3.5 * (1 - frac(worst));
     }
-    case 'shield': return 0.5 + (ctx.hitHard ? 0.7 : 0) + (ctx.powered ? 0.5 : 0);
+    case 'shield': return 0.4 + (ctx.hitHard ? 0.8 : 0) + (ctx.powered ? 0.6 : 0);
     case 'enrage': return 3;
-    case 'call': return 0.7 + 0.35 * Math.max(0, ctx.playerSide.length - ctx.allies.length + 1) + (frac(foe) < 0.5 ? 0.4 : 0);
-    case 'rally': return 0.3 + 0.35 * ctx.allies.filter(f => !mv.effects.every(e => has(f, e.id))).length;
-    case 'slam': return 2.2 * 0.75 * (has(target, 'guard') || has(target, 'ward') ? 0.3 : 1) * (has(target, 'evade') ? 0.6 : 1);
-    case 'flurry': return mv.power * mv.hits * (has(target, 'evade') ? 0.6 : 1);
+    case 'call': return 0.8 + 0.4 * Math.max(0, ctx.playerSide.length - ctx.allies.length + 1) + (frac(foe) < 0.5 ? 0.5 : 0);
+    case 'rally': return 0.3 + 0.4 * ctx.allies.filter(f => !mv.effects.every(e => has(f, e.id))).length;
+    // a wind-up lands next turn: great on an open target, poor into a guard or a dodge
+    case 'slam': return 2.2 * 0.8 * reach * (has(target, 'guard') || has(target, 'ward') ? 0.25 : 1) * (has(target, 'evade') ? 0.6 : 1);
+    case 'flurry': return mv.power * mv.hits * reach * (has(target, 'evade') ? 0.6 : 1) * (has(target, 'guard') ? 1.15 : 1);
     case 'hex': {
       if (has(target, mv.effect.id)) return 0.2;
-      if ((mv.effect.id === 'freeze' || mv.effect.id === 'stun') && ctx.steady) return mv.power;
-      return mv.power + (AI.hexValue[mv.effect.id] || 0.4);
+      return mv.power * reach + (AI.hexValue[mv.effect.id] || 0.4);
     }
-    case 'drain': return mv.power + mv.power * mv.heal * 2 * missing;
+    case 'drain': return mv.power * reach + mv.power * mv.heal * 2 * missing;
     default: return 0.5;
   }
 }
@@ -118,42 +88,28 @@ function choose(options, smarts, rng) {
   return options[options.length - 1];
 }
 
-// Who a monster goes after in a party fight, by its role. `live` are the players standing.
-// brute/tank: whoever last hurt it (often); skirmisher: a hurt player (sometimes);
-// caster: someone its hex would work on; support and the rest: anyone.
-function pickTarget(foe, live, { role, aggroKey, frac, has, hexId, smarts }, rng) {
+// The weakest link in a party: the player easiest to knock out, counting how hurt they are,
+// how tough they are (toughness(u) ~ max HP x defence), and healers first.
+function weakest(live, { frac, toughness, healer }) {
+  const worth = u => frac(u) * toughness(u) * (healer(u) ? 0.7 : 1);
+  return live.reduce((a, u) => (worth(u) < worth(a) ? u : a));
+}
+
+// Who a monster goes after in a party fight. `live` are the players standing; `focusKey` is
+// the pack's focus. brute/tank: sometimes whoever last hurt it; caster: someone its hex works
+// on if the focus already has it; otherwise mostly the focus.
+function pickTarget(foe, live, { role, aggroKey, focusKey, has, hexId, smarts }, rng) {
   if (live.length <= 1) return live[0];
+  const focus = live.find(u => u.key === focusKey);
   const ag = live.find(u => u.key === aggroKey);
-  if ((role === 'brute' || role === 'tank') && ag && rng() < 0.65) return ag;
-  if (role === 'skirmisher' && rng() < smarts * 0.5) {
-    const hurtOne = live.reduce((a, u) => (frac(u) < frac(a) ? u : a));
-    if (frac(hurtOne) < 0.6) return hurtOne;
-  }
-  if (role === 'caster' && hexId && rng() < smarts) {
+  if ((role === 'brute' || role === 'tank') && ag && ag !== focus && rng() < 0.35) return ag;
+  if (role === 'caster' && hexId && focus && has(focus, hexId) && rng() < smarts) {
     const open = live.filter(u => !has(u, hexId));
     if (open.length) return open[Math.floor(rng() * open.length)];
   }
+  if (focus && rng() < AI.focus) return focus;
   if (ag && rng() < 0.5) return ag;
   return live[Math.floor(rng() * live.length)];
 }
 
-// How much of `dmg` a monster hit may really deal to a player, under the burst and window caps.
-// turnDealt: what this monster turn already dealt to the player; windowTaken: what all monsters
-// dealt since the player's last turn.
-function capHit(dmg, { maxHp, rank, top, turnDealt, windowTaken }) {
-  let room = AI.burstCap[rank] * maxHp - turnDealt;
-  const wc = AI.windowCap[top];
-  if (wc != null) room = Math.min(room, wc * maxHp - windowTaken);
-  return Math.max(1, Math.min(dmg, Math.floor(room)));
-}
-
-const hesitateLine = (name, role) => ({
-  swarm: `The ${name} sniffs around, distracted.`,
-  skirmisher: `The ${name} circles, looking for an opening.`,
-  tank: `The ${name} hunkers down and watches.`,
-  brute: `The ${name} paws the ground, working up its nerve.`,
-  caster: `The ${name}'s spell fizzles out.`,
-  support: `The ${name} hangs back nervously.`,
-}[role] || `The ${name} hesitates.`);
-
-module.exports = { AI, mood, smartsOf, topRank, rankOf, score, choose, pickTarget, capHit, hesitateLine };
+module.exports = { AI, desperation, smartsOf, rankOf, score, choose, weakest, pickTarget };

@@ -1,4 +1,4 @@
-// Monster AI check: the same fights with the old monster logic and with the new brain + referee
+// Monster AI check: the same fights with the old monster logic and with the new brain
 // (server/game/monster-ai.js). Every race x class (x path) at each zone's low, middle and top level.
 //
 //   node tools/balance/ai.js                 markdown report
@@ -9,8 +9,6 @@
 //   spike    share of fights where the monsters took 50%+ of your max HP between two of your turns
 //   sudden   share of LOST fights where you were above half HP on your last turn (knocked out unseen)
 //   boss     zone boss fights won (top level only)
-// "old" also uses flat monster levels (before this change a monster 2 levels above you was as
-// common as one at your level).
 const path = require('node:path');
 const G = path.join(__dirname, '..', '..', 'server', 'game');
 const D = require(path.join(G, 'data'));
@@ -50,12 +48,8 @@ function fight(race, cls, p, L, zoneId, opts, seed) {
   return { won, hpLost: won ? 1 - ch.hp / max : 1, spike, sudden: !won && b.result === 'defeat' && lastTurnHp > 0.5 * max, rounds: b.round };
 }
 
-// "old" = the logic before this change: no brain/referee and flat monster levels
-function setMode(enabled) {
-  MAI.AI.enabled = enabled;
-  B.ABOVE_WEIGHT.splice(0, 3, ...(enabled ? NEW_WEIGHT : [1, 1, 1]));
-}
-const NEW_WEIGHT = [...B.ABOVE_WEIGHT];
+// "old" = the monster logic before this change
+function setMode(enabled) { MAI.AI.enabled = enabled; }
 
 // A party of 3 (mixed classes) against a zone's group encounter. Simple party play: hit the
 // weakest monster, brace when a blow is wound up at you. Measures spikes per player.
@@ -107,7 +101,7 @@ function side(enabled, zoneId, L, boss) {
 
 if (require.main === module) {
   const pct = x => (x == null ? '-' : `${Math.round(x * 100)}%`);
-  const out = ['# Monster AI: old logic vs new brain + referee', '', `${N} fights per race/class/path at each level. Cells are old → new.`, '',
+  const out = ['# Monster AI: old logic vs new brain (plays to win)', '', `${N} fights per race/class/path at each level. Cells are old → new.`, '',
     '| Zone | Lv | Normal win | HP lost | Spike fights | Sudden KOs | Rounds | Boss win |', '| --- | --- | --- | --- | --- | --- | --- | --- |'];
   for (const [id, z] of Object.entries(B.ZONE_DEFS)) {
     if (ONLY && !ONLY.includes(id)) continue;

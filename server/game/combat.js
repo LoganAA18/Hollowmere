@@ -245,11 +245,6 @@ function addEffect(ch, b, target, eff, source) {
     b.log.push(`${Your(target)} plating shrugs off ${EFFECTS[eff.id].name.toLowerCase()}.`);
     return false;
   }
-  // steady: no stun-lock (see monster-ai.js)
-  if (AI.enabled && target.kind === 'player' && (eff.id === 'stun' || eff.id === 'freeze') && (target.steadyUntil || 0) >= b.round) {
-    b.log.push(`${label(target)} ${verb(target, 'hold', 'holds')} steady.`);
-    return false;
-  }
   let turns = eff.turns;
   if (target.kind === 'player' && EFFECTS[eff.id].bad) turns -= kit(ch).twist.shorterBad || 0;
   if (turns <= 0) return false;
@@ -305,7 +300,6 @@ function tickEffects(ch, b, u) {
   for (const e of u.effects) e.turns -= 1;
   const ending = u.effects.filter(e => e.turns <= 0).map(e => e.id);
   u.effects = u.effects.filter(e => e.turns > 0);
-  if (u.kind === 'player' && (ending.includes('stun') || ending.includes('freeze'))) u.steadyUntil = b.round + AI.steadyRounds;
   if (ending.includes('overclock')) { addEffect(ch, b, u, { id: 'slow', turns: 2 }); b.log.push(`${Your(u)} gears overheat: slowed.`); }
   return canAct && alive(ch, u);
 }
@@ -366,13 +360,9 @@ function strike(ch, b, attacker, target, opts, rng) {
 
   const g = target.effects.find(e => e.id === 'guard');
   if (g) { dmg = Math.max(1, Math.floor(dmg / 2)); target.effects = target.effects.filter(e => e !== g); }
-  // the referee (monster-ai.js): no single monster turn, and no stretch between your turns, takes too much
-  const ft = attacker.kind === 'foe' && target.kind === 'player' && b.foeTurn && b.foeTurn.key === attacker.key ? b.foeTurn : null;
-  if (attacker.kind === 'foe' && target.kind === 'player' && AI.enabled) {
-    dmg = MAI.capHit(dmg, { maxHp: C.stats(tc).hp, rank: MAI.rankOf(attacker), top: MAI.topRank(b.foes),
-      turnDealt: ft ? ft.dealt[target.key] || 0 : 0, windowTaken: target.window || 0 });
-  }
   hurt(ch, b, target, dmg);
+  // balance tools: what each monster turn, and all monsters between your turns, took from you
+  const ft = attacker.kind === 'foe' && target.kind === 'player' && b.foeTurn && b.foeTurn.key === attacker.key ? b.foeTurn : null;
   if (attacker.kind === 'foe' && target.kind === 'player') {
     target.window = (target.window || 0) + dmg;
     if (ft) ft.dealt[target.key] = (ft.dealt[target.key] || 0) + dmg;
@@ -601,11 +591,11 @@ function foeTurn(ch, b, foe, rng) {
 }
 
 // A basic attack. It sometimes goes at the companion (more often if it's a tank or on Protect).
-function foeAttack(ch, b, foe, player, rng) {
+function foeAttack(ch, b, foe, player, rng, ignorePet = false) {
   const magic = foe.st.magic && rng() < 0.5;
   const pet = petOf(b, player);
   let target = player;
-  if (pet && alive(ch, pet)) {
+  if (pet && alive(ch, pet) && !ignorePet) {
     const pc = own(ch, pet);
     const role = MONSTERS[pet.id] && MONSTERS[pet.id].role;
     const owned = pc.pets.find(x => x.uid === pet.uid);
@@ -619,57 +609,47 @@ function foeAttack(ch, b, foe, player, rng) {
 const roleOf = foe => (B.MONSTER_DEFS[foe.id] || MONSTERS[foe.id] || {}).role || null;
 const POWERED = ['empower', 'fury', 'focus', 'surecrit', 'overclock'];
 
-// The monster brain (monster-ai.js): look at the fight, score every option, pick one.
+// The monster brain (monster-ai.js): look at the fight, score every option, pick the one
+// most likely to win.
 function smartFoeTurn(ch, b, foe, rng) {
   const role = roleOf(foe);
-  if (foe.rank === 'normal' && !foe.boss && !foe.hesitated && rng() < AI.hesitate(foe.level || 1)) {
-    foe.hesitated = true; // never two turns in a row
-    b.log.push(MAI.hesitateLine(foe.name, role));
-    return;
-  }
-  foe.hesitated = false;
   const live = players(b).filter(u => alive(ch, u));
   const frac = u => getHp(ch, u) / unitStats(ch, u).maxHp;
-  const smarts = MAI.smartsOf(foe);
   const hexMove = (foe.moves || []).map(id => B.MOVES[id]).find(mv => mv && mv.kind === 'hex');
+  // party fights: the pack picks one player to focus each round, the weakest link
+  if (live.length > 1 && b.focusRound !== b.round) {
+    b.focusRound = b.round;
+    const toughness = u => { const st = C.stats(own(ch, u)); return st.hp * (1 + (st.def + st.mdef) / 200); };
+    const healer = u => C.skills(own(ch, u)).some(id => SKILLS[id] && SKILLS[id].heal);
+    b.focus = MAI.weakest(live, { frac, toughness, healer }).key;
+  }
+  // desperation: the more the monsters are losing, the harder they fight
+  const share = list => list.reduce((a, u) => a + Math.max(0, frac(u)), 0) / Math.max(1, list.length);
+  const push = MAI.desperation(share(players(b).filter(inFight)), share(b.foes));
+  const smarts = Math.min(0.98, MAI.smartsOf(foe) + push);
   let player;
   const taunted = foe.taunt && foe.taunt.until >= b.round && live.find(u => u.key === foe.taunt.key);
   if (taunted) player = taunted;
-  else if (live.length > 1) player = MAI.pickTarget(foe, live, { role, aggroKey: foe.aggro, frac, has: hasEffect, hexId: hexMove && hexMove.effect.id, smarts }, rng);
+  else if (live.length > 1) player = MAI.pickTarget(foe, live, { role, aggroKey: foe.aggro, focusKey: b.focus, has: hasEffect, hexId: hexMove && hexMove.effect.id, smarts }, rng);
   else player = live[0] || players(b)[0];
 
-  // the pack rule: only so many offensive specials per round from the whole pack
-  if (b.packRound !== b.round) { b.packRound = b.round; b.packUsed = 0; }
-  const packFull = !foe.boss && b.packUsed >= AI.packSpecials(players(b).filter(inFight).length);
   const before = foe.hpAtTurn ?? foe.maxHp;
   const ctx = {
     foe, target: player, frac, has: hasEffect, allies: liveFoes(b), playerSide: b.allies.filter(u => alive(ch, u)),
     hitHard: (before - foe.hp) / foe.maxHp > 0.2, powered: POWERED.some(id => hasEffect(player, id)),
-    steady: (player.steadyUntil || 0) >= b.round,
   };
-  // the mood: who is winning? (both sides' average HP share)
-  const share = list => list.reduce((a, u) => a + Math.max(0, frac(u)), 0) / Math.max(1, list.length);
-  const { ease, push } = MAI.mood(share(players(b).filter(inFight)), share(b.foes), foe.boss);
-  const sharp = Math.max(0.1, Math.min(0.97, smarts - ease * 0.5 + push));
-  const plain = foe.rank === 'normal' && !foe.boss;
-  const sore = AI.dots.some(id => hasEffect(player, id));
-  const options = [{ id: null, mv: null, value: 1 }];
+  const options = [{ id: null, mv: null, value: MAI.score(ctx) }];
   for (const id of foe.moves || []) {
     const mv = B.MOVES[id];
     if (!moveReady(ch, b, foe, id, player)) continue;
-    if (packFull && AI.offensive.includes(mv.kind)) continue;
-    if (mv.kind === 'call' && !foe.boss && (ease > 0 || frac(player) < AI.callBelow)) continue;
-    if (mv.kind === 'hex' && plain && sore && AI.dots.includes(mv.effect.id)) continue; // one sore at a time
-    // a move isn't always at hand; the mood makes them more or less likely
-    if (mv.kind !== 'enrage' && rng() >= (mv.chance ?? 1) * (1 - ease) * (1 + push)) continue;
+    // a move isn't always at hand; desperation makes it more likely
+    if (mv.kind !== 'enrage' && rng() >= (mv.chance ?? 1) * (1 + push)) continue;
     options.push({ id, mv, value: MAI.score({ ...ctx, mv }) });
   }
-  const pick = MAI.choose(options, sharp, rng);
-  if (pick.id && doMove(ch, b, foe, pick.id, rng, player)) {
-    if (!foe.boss && AI.offensive.includes(pick.mv.kind)) b.packUsed += 1;
-    return;
-  }
-  foeAttack(ch, b, foe, player, rng);
+  const pick = MAI.choose(options, smarts, rng);
+  if (pick.id && doMove(ch, b, foe, pick.id, rng, player)) return;
+  // killer instinct: a player in reach gets hit, not their companion
+  foeAttack(ch, b, foe, player, rng, frac(player) < AI.killBelow && rng() < smarts);
 }
 
 // Monster moves (see bestiary.js MOVES). Returns true if the monster used its turn.
