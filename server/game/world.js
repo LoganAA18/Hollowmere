@@ -654,7 +654,7 @@ const HANDLERS = {
       try { p.battle = Combat.startBattle(p.ch, g.zone, this.rng); p.ch.zone = g.zone; ambush = p.battle.foes.map(f => f.name).join(', '); } catch (e) { if (!(e instanceof C.GameError)) throw e; }
     }
     if (res.finds.length) this.systemChat(`${p.ch.name} found ${res.finds.join(' and ')} while ${g.kind === 'mining' ? 'mining' : 'fishing'} in ${ZONES[g.zone].name}!`);
-    p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, hit, got, lost, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log, finds: res.finds, ambush });
+    p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, hit, got, lost, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log, finds: res.finds, ambush });
   },
 
   // ---- brewing ----
@@ -677,7 +677,7 @@ const HANDLERS = {
     catch (e) { if (e instanceof Brew.BrewError) throw new C.GameError(e.message); throw e; }
     const got = C.addItem(p.ch, res.item, res.qty);
     const log = C.gainJobXp(p.ch, res.xp);
-    p.send({ t: 'brew.done', recipe: g.recipe, hit, item: res.item, qty: res.qty, kept: got, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+    p.send({ t: 'brew.done', recipe: g.recipe, hit, item: res.item, qty: res.qty, kept: got, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log });
   },
 
   'job.train'(p) {
@@ -714,13 +714,13 @@ const HANDLERS = {
         + ' The materials are spent, but you keep the scroll.';
     }
     p.send({ t: 'masterwork.done', ok: res.ok, rank: res.rank, near: res.near || null, item, def: item ? defOf(item) : null, message,
-      xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+      xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log });
   },
   'masterwork.restore'(p, { item }) {
     const res = smithCall(() => MW.restore(p.ch, item, ITEMS, C.addItem, C.removeItem));
     const log = C.gainJobXp(p.ch, res.xp);
     this.systemChat(`${p.ch.name} restored ${ITEMS[res.item].name}. The One of One is whole again.`);
-    p.send({ t: 'masterwork.done', ok: true, restored: true, item: res.item, def: defOf(res.item), message: `${ITEMS[res.item].name} is whole again, back at +0.`, xp: res.xp, log });
+    p.send({ t: 'masterwork.done', ok: true, restored: true, item: res.item, def: defOf(res.item), message: `${ITEMS[res.item].name} is whole again, back at +0.`, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log });
   },
   'forge.salvage'(p, { item }) {
     if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
@@ -743,7 +743,7 @@ const HANDLERS = {
     const log = C.gainJobXp(p.ch, res.xp);
     const it = ITEMS[res.item];
     if (it.rarity === 'notable') this.systemChat(`${p.ch.name} forged a Notable ${it.name}!`);
-    p.send({ t: 'forge.done', recipe: g.recipe, hit, item: res.item, def: defOf(res.item), kept, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+    p.send({ t: 'forge.done', recipe: g.recipe, hit, item: res.item, def: defOf(res.item), kept, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log });
   },
   'refine.start'(p, { gem }) {
     p.refining = smithCall(() => Smith.startRefine(p.ch, gem, this.now(), this.rng));
@@ -757,7 +757,7 @@ const HANDLERS = {
     const res = smithCall(() => Smith.finishRefine(p.ch, g, hit, C.addItem, C.removeItem, this.rng));
     const log = C.gainJobXp(p.ch, res.xp);
     if (hit && g.grade === Smith.GRADES.length - 1) this.systemChat(`${p.ch.name} refined a ${ITEMS[res.item].name}!`);
-    p.send({ t: 'refine.done', gem: g.gem, hit, item: res.item, shards: res.shards || 0, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+    p.send({ t: 'refine.done', gem: g.gem, hit, item: res.item, shards: res.shards || 0, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log });
   },
   'gem.fuse'(p, { tier }) {
     const gem = smithCall(() => Smith.fuseShards(p.ch, tier, C.addItem, C.removeItem));
@@ -1221,7 +1221,7 @@ const HANDLERS = {
     });
     const log = xp ? C.gainJobXp(p.ch, xp) : [];
     this.notify(o.owner, ownerMsg);
-    p.send({ t: 'toast', message: `${msg} You earned ${o.fee} gold.` + (xp ? ` +${xp} ${Jobs.JOBS[job].name} XP.` : '') + (log.length ? ' ' + log.join(' ') : '') });
+    p.send({ t: 'toast', message: `${msg} You earned ${o.fee} gold.` + (xp ? ` +${Math.round(xp * Jobs.xpFactor(p.ch))} ${Jobs.JOBS[job].name} XP.` : '') + (log.length ? ' ' + log.join(' ') : '') });
     HANDLERS['order.list'].call(this, p);
   },
   'order.cancel'(p, { id }) {
