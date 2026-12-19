@@ -490,6 +490,16 @@
           m.activePet === p.uid ? null : h('button', { class: 'btn sm', onclick: () => send({ t: 'pet.active', uid: p.uid }) }, 'Bring'),
           h('button', { class: 'btn sm', onclick: () => { S.sheet = { pet: p.uid }; render(); } }, 'More')))))
         : h('p', { class: 'muted small' }, 'Weaken a creature in a fight, then choose Tame. Lower HP means a better chance.'),
+      h('div', { class: 'section-title' }, `Stable (${(m.stable || []).length}/${m.stableSlots || 2})`),
+      (m.stable || []).length ? h('div', { class: 'list' }, m.stable.map(p => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, `Lv ${p.level} ${p.quality ? p.quality[0].toUpperCase() + p.quality.slice(1) + ' ' : ''}${S.content.monsters[p.id].name}`)),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn sm', disabled: m.pets.length >= (m.maxPets || 6), onclick: () => send({ t: 'stable.take', uid: p.uid }) }, 'Take'),
+          h('button', { class: 'btn sm', onclick: () => { S.sheet = { pet: p.uid }; render(); } }, 'More')))))
+        : h('p', { class: 'muted small' }, 'Companions you store here wait safely in town.'),
+      m.nextStableCost != null
+        ? h('button', { class: 'btn block', style: 'margin-top:8px', disabled: m.gold < m.nextStableCost, onclick: () => send({ t: 'stable.buy' }) }, `Buy a stable space (${m.nextStableCost} gold)`)
+        : h('p', { class: 'muted small' }, 'Your stable is as big as it gets.'),
       h('button', { class: 'btn block', style: 'margin-top:24px', onclick: logout }, 'Sign out'));
   }
 
@@ -701,7 +711,8 @@
   }
 
   function petSheet(uid, close) {
-    const p = S.me.pets.find(x => x.uid === uid);
+    const p = S.me.pets.find(x => x.uid === uid) || (S.me.stable || []).find(x => x.uid === uid);
+    const stabled = !S.me.pets.some(x => x.uid === uid);
     if (!p) { setTimeout(close); return h('div'); }
     const nick = h('input', { value: p.nickname, maxlength: 16 });
     const ps = p.stats || {};
@@ -719,6 +730,9 @@
       h('label', null, 'Rename'), nick,
       h('button', { class: 'btn block', style: 'margin-top:10px', onclick: () => send({ t: 'pet.rename', uid, nickname: nick.value }) }, 'Save name'),
       S.me.activePet === uid ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => send({ t: 'pet.active', uid: null }) }, 'Leave at camp') : null,
+      stabled
+        ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { send({ t: 'stable.take', uid }); close(); } }, 'Take from the stable')
+        : h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { send({ t: 'stable.store', uid }); close(); } }, 'Store in the stable'),
       h('button', { class: 'btn danger block', style: 'margin-top:8px', onclick: () => { send({ t: 'pet.release', uid }); close(); } }, 'Release into the wild'));
   }
 

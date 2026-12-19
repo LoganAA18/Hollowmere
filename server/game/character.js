@@ -30,7 +30,7 @@ function createCharacter(name, raceId) {
     alloc: zeroStats(), points: 0, freeReset: false,
     inventory: { tonic: 3 },
     equipment: { weapon: null, armor: null, charm: null },
-    pets: [], activePet: null,
+    pets: [], activePet: null, stable: [], stableSlots: 2,
     zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
   };
@@ -161,6 +161,45 @@ function petStats(ch, pet) {
   out.dodge = Math.min(R.statDodgeMax, R.dodgePerAgi * e.agi + R.dodgePerLuk * e.luk);
   out.crit = Math.min(R.maxCrit, 0.03 + 0.0015 * e.agi + 0.002 * e.luk);
   return out;
+}
+
+// ---------- stable ----------
+const stableSlots = ch => ch.stableSlots || T.stable.start;
+function nextStableCost(ch) {
+  const n = stableSlots(ch) + 1;
+  return n > T.stable.max ? null : T.stable.priceBase * (n - 2) ** 2;
+}
+function buyStableSlot(ch) {
+  const cost = nextStableCost(ch);
+  if (cost == null) throw new GameError(`Your stable is as big as it gets (${T.stable.max} spaces).`);
+  if (ch.gold < cost) throw new GameError(`The next stable space costs ${cost} gold.`);
+  ch.gold -= cost;
+  ch.stableSlots = stableSlots(ch) + 1;
+  return cost;
+}
+function stablePet(ch, uid) {
+  const i = ch.pets.findIndex(x => x.uid === uid);
+  if (i < 0) throw new GameError('No such companion with you.');
+  if (ch.stable.length >= stableSlots(ch)) throw new GameError('Your stable is full. Buy another space first.');
+  const [pet] = ch.pets.splice(i, 1);
+  if (ch.activePet === uid) ch.activePet = ch.pets[0]?.uid ?? null;
+  ch.stable.push(pet);
+  return pet;
+}
+function unstablePet(ch, uid) {
+  const i = ch.stable.findIndex(x => x.uid === uid);
+  if (i < 0) throw new GameError('No such companion in your stable.');
+  if (ch.pets.length >= MAX_PETS) throw new GameError(`You can only take ${MAX_PETS} companions with you.`);
+  const [pet] = ch.stable.splice(i, 1);
+  ch.pets.push(pet);
+  if (!ch.activePet) ch.activePet = pet.uid;
+  return pet;
+}
+// Where a newly tamed companion goes: with you, else the stable, else nowhere (null).
+function roomForPet(ch) {
+  if (ch.pets.length < MAX_PETS) return 'party';
+  if ((ch.stable || []).length < stableSlots(ch)) return 'stable';
+  return null;
 }
 
 // Moves a companion knows: the first of its wild moves now; bond unlocks more later (step 5).
@@ -348,7 +387,7 @@ function clampVitals(ch) {
 function rest(ch) {
   const s = stats(ch);
   ch.hp = s.hp; ch.mp = s.mp;
-  for (const pet of ch.pets || []) if (pet.level) pet.hp = petStats(ch, pet).hp;
+  for (const pet of [...(ch.pets || []), ...(ch.stable || [])]) if (pet.level) pet.hp = petStats(ch, pet).hp;
 }
 
 // Loads a saved character and upgrades older saves to the current rules.
@@ -366,7 +405,9 @@ function load(json) {
   ch.equipment = { weapon: null, armor: null, charm: null, ...(ch.equipment || {}) };
   if (!ch.restSpot || !D.REST_SPOTS[ch.restSpot]) ch.restSpot = D.DEFAULT_REST_SPOT;
   if (!Array.isArray(ch.pets)) ch.pets = [];
-  for (const pet of ch.pets) fixPet(ch, pet);
+  if (!Array.isArray(ch.stable)) ch.stable = [];
+  if (!ch.stableSlots) ch.stableSlots = T.stable.start;
+  for (const pet of [...ch.pets, ...ch.stable]) fixPet(ch, pet);
   clampVitals(ch);
   return ch;
 }
@@ -396,6 +437,8 @@ function selfView(ch) {
     canChoosePath: !!ch.cls && !ch.path && ch.level >= D.PATH_LEVEL,
     restSpotName: D.REST_SPOTS[ch.restSpot].name,
     pets: (ch.pets || []).map(pet => petView(ch, pet)),
+    stable: (ch.stable || []).map(pet => petView(ch, pet)),
+    stableSlots: stableSlots(ch), nextStableCost: nextStableCost(ch), maxPets: MAX_PETS,
   };
 }
 
@@ -428,5 +471,5 @@ module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
-  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, makePet, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
+  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
 };

@@ -52,6 +52,8 @@ const TAME = {
   targetChance: { tank: 0.5, default: 0.25 }, // chance a monster's basic attack goes at your companion
   protectDraw: 0.25,         // Protect stance: this much more often the monster goes for your companion instead of you
   stances: ['attack', 'follow', 'protect'],
+  // Town stable (step 4): a gold sink. Starts with 2 spaces; each extra space costs more.
+  stable: { start: 2, max: 30, priceBase: 250 }, // space n (3rd and up) costs priceBase x (n - 2)^2
   movesAtStart: 1,           // wild moves a new companion knows (bond adds more in step 5)
   // How each role spreads its stat points (shares add up to 1).
   roleSpread: {

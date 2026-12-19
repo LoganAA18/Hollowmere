@@ -245,7 +245,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'market.list', 'market.buy', 'market.cancel']);
+  'pet.active', 'pet.release', 'pet.stance', 'stable.store', 'stable.take', 'stable.buy', 'market.list', 'market.buy', 'market.cancel']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -402,6 +402,12 @@ const HANDLERS = {
     p.ch.activePet = uid;
   },
   'pet.release'(p, { uid }) {
+    const inStable = (p.ch.stable || []).findIndex(x => x.uid === uid);
+    if (inStable >= 0) {
+      const [gone] = p.ch.stable.splice(inStable, 1);
+      p.send({ t: 'toast', message: `${gone.nickname} wanders back into the wild.` });
+      return;
+    }
     const i = p.ch.pets.findIndex(x => x.uid === uid);
     if (i < 0) throw new C.GameError('No such companion.');
     const [pet] = p.ch.pets.splice(i, 1);
@@ -415,6 +421,10 @@ const HANDLERS = {
     if (!/^[A-Za-z][A-Za-z ']{1,15}$/.test(nickname)) throw new C.GameError('Use 2 to 16 letters.');
     pet.nickname = nickname;
   },
+  // ---- stable (a gold sink: 2 spaces to start, each extra one costs more) ----
+  'stable.store'(p, { uid }) { const pet = C.stablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} settles into the stable.` }); },
+  'stable.take'(p, { uid }) { const pet = C.unstablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} trots over to you.` }); },
+  'stable.buy'(p) { const cost = C.buyStableSlot(p.ch); p.send({ t: 'toast', message: `The stablehand builds another stall for ${cost} gold.` }); },
   'pet.stance'(p, { uid, stance }) {
     const pet = p.ch.pets.find(x => x.uid === uid);
     if (!pet) throw new C.GameError('No such companion.');

@@ -613,17 +613,18 @@ function act(ch, b, action, rng = Math.random) {
       break;
     }
     case 'tame': {
-      if (ch.pets.length >= C.MAX_PETS) throw new C.GameError(`You can keep at most ${C.MAX_PETS} companions.`);
+      if (!C.roomForPet(ch)) throw new C.GameError('Your companions and your stable are full. Make room in the stable first.');
       const t = pick();
       if (!MONSTERS[t.id] || t.boss) throw new C.GameError("That can't be tamed.");
       if (!t.quality) t.quality = rollQuality(ch, rng); // hidden until it joins you
       if (rng() < tameChance(ch, b, t)) {
         const uid = Date.now().toString(36) + Math.floor(rng() * 1e6).toString(36);
         const pet = C.makePet(ch, t.id, t.level, t.quality, uid);
-        ch.pets.push(pet);
-        if (!ch.activePet) ch.activePet = uid;
+        const where = C.roomForPet(ch);
+        if (where === 'party') { ch.pets.push(pet); if (!ch.activePet) ch.activePet = uid; }
+        else { if (!ch.stable) ch.stable = []; ch.stable.push(pet); }
         const q = qualityDef(t.quality);
-        b.log.push(`The ${t.name} bows its head. It joins you! (${q.name}, Lv ${pet.level})`);
+        b.log.push(`The ${t.name} bows its head. It joins you! (${q.name}, Lv ${pet.level})` + (where === 'stable' ? ' Your hands are full, so it heads to your stable.' : ''));
         b.foes = b.foes.filter(f => f !== t);
         b.tamed = (b.tamed || 0) + 1;
       } else if (rng() < fleeChance(t)) {
