@@ -717,21 +717,23 @@ const HANDLERS = {
     }
   },
   // ---- gathering (Mining, Fishing) ----
-  'gather.start'(p, { zone }) {
-    try { p.gathering = withEnergy(this, p, 'gather', () => Gather.start(p.ch, zone, this.now(), this.rng)); }
+  'gather.start'(p, { zone, quick }) {
+    try { p.gathering = withEnergy(this, p, 'gather', () => Gather.start(p.ch, zone, this.now(), this.rng, { quick: !!quick })); }
     catch (e) { if (e instanceof Gather.GatherError) throw new C.GameError(e.message); throw e; }
     const g = p.gathering;
-    p.send({ t: 'gather', game: { zone: g.zone, kind: g.kind, tier: g.tier, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    const { startedAt, spot, ...game } = g; // the client gets the whole game layout (cracks, fish waves, mark)
+    p.send({ t: 'gather', game });
     return false;
   },
-  'gather.finish'(p, { tap }) {
+  'gather.finish'(p, msg) {
     const g = p.gathering;
     if (!g) throw new C.GameError('Start gathering first.');
     const now = this.now();
-    if (now - g.startedAt < g.durationMs - Gather.GATHER.earlyMs) throw new C.GameError('Not done yet.');
+    if (now - g.startedAt < Gather.endMs(g, msg) - Gather.GATHER.earlyMs) throw new C.GameError('Not done yet.');
     p.gathering = null;
-    const hit = Gather.hitMark(g, tap, now);
-    const res = Gather.roll(p.ch, g, hit, this.rng);
+    const { bonus, report } = Gather.score(g, msg, now);
+    const hit = report.hit;
+    const res = Gather.roll(p.ch, g, bonus, this.rng);
     Gather.useSpot(p.ch, g, now);
     const got = [], lost = [];
     for (const [id, n] of Object.entries(res.items)) (C.addItem(p.ch, id, n) ? got : lost).push(`${n} × ${ITEMS[id].name}`);
@@ -741,7 +743,7 @@ const HANDLERS = {
       try { p.battle = Combat.startBattle(p.ch, g.zone, this.rng); p.ch.zone = g.zone; this.clans.onBattleStart(p); ambush = p.battle.foes.map(f => f.name).join(', '); } catch (e) { if (!(e instanceof C.GameError)) throw e; }
     }
     if (res.finds.length) this.systemChat(`${p.ch.name} found ${res.finds.join(' and ')} while ${g.kind === 'mining' ? 'mining' : 'fishing'} in ${ZONES[g.zone].name}!`);
-    p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, hit, got, lost, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log, finds: res.finds, ambush });
+    p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, style: g.style, ...report, hit, got, lost, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log, finds: res.finds, ambush });
   },
 
   // ---- brewing ----
