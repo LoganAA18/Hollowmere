@@ -89,6 +89,9 @@ class World {
     this.rng = rng;
     this.now = now;
     this.online = new Map(); // userId -> { userId, ch, clanId, send, battle, lastChat, pub, partyId }
+    // Dropped out mid-fight (Logan, 2026-12-19): the fight waits where it is. Solo fights pause;
+    // in a party fight the others play on and you brace on your turns. Signing back in picks it up.
+    this.away = new Map(); // userId -> the player record, kept with its live character and fight
     this.clans = new Clans.Clans(this);
     this.pubs = new Pubs(this);
     this.parties = new Map(); // party id -> { id, leader: userId, members: [userId] } (memory only)
@@ -111,6 +114,17 @@ class World {
       o.close && o.close();
       if (o.userId !== userId) this.disconnect(o.userId, o.send); // another character on this account
     }
+    const back = this.away.get(userId);
+    if (back) { // back to a fight that waited for you
+      this.away.delete(userId);
+      Object.assign(back, { send, accountId, away: false, awayAt: null, stepTokens: STEP_BURST, stepAt: 0 });
+      back.role = this.staff.roleOf(accountId);
+      this.online.set(userId, back);
+      this.sendState(back);
+      this.broadcastOnline(); this.mapJoin(back);
+      if (back.battle && back.battle.group) this.syncBattle(back.battle, back);
+      return back;
+    }
     const p = { userId, accountId, send, ch: null, clanId: null, battle: null, lastChat: 0, pub: null, stepTokens: STEP_BURST, stepAt: 0 };
     p.role = this.staff.roleOf(accountId);
     if (row) { p.ch = C.load(row.data); p.clanId = row.clan_id; this.ensurePos(p); }
@@ -123,15 +137,19 @@ class World {
   disconnect(userId, send) {
     const p = this.online.get(userId);
     if (!p || p.send !== send) return;
-    // walking away from a fight just ends it; in a group fight the others fight on
-    if (p.battle && p.battle.group && !p.battle.over && p.ch && !Combat.doneFor(p.ch, p.battle)) {
-      const b = p.battle;
-      Combat.dropPlayer(p.ch, b, this.rng);
-      p.battle = null;
-      this.syncBattle(b);
+    if (p.partyId) this.leaveParty(p, 'signed out');
+    // dropping out of a fight leaves it where it is: it waits for you (party fights play on)
+    if (p.battle && !p.battle.over && p.ch && !Combat.doneFor(p.ch, p.battle)) {
+      this.pubs.leave(p, true);
+      this.save(p);
+      this.online.delete(userId);
+      Object.assign(p, { away: true, awayAt: this.now(), send: () => {}, close: null });
+      this.away.set(userId, p);
+      if (p.battle.group) { const b = p.battle; this.groupBattles.add(b); if (Combat.isTurn(p.ch, b)) { Combat.autoAct(b, this.rng); this.syncBattle(b); } }
+      this.broadcastOnline(); this.mapBroadcast(p, { t: 'map.left', name: p.ch.name });
+      return;
     }
     p.battle = null;
-    if (p.partyId) this.leaveParty(p, 'signed out');
     this.pubs.leave(p, true);
     this.save(p);
     this.online.delete(userId);
@@ -140,7 +158,7 @@ class World {
 
   // Save everyone and stop writing (used on shutdown).
   shutdown() {
-    for (const p of this.online.values()) this.save(p);
+    for (const p of [...this.online.values(), ...this.away.values()]) this.save(p);
     this.closed = true;
   }
 
@@ -253,7 +271,7 @@ class World {
 
   // Run fn against a character by name, whether they are online or not.
   withCharByName(name, fn) {
-    for (const p of this.online.values()) {
+    for (const p of [...this.online.values(), ...this.away.values()]) {
       if (p.ch && p.ch.name.toLowerCase() === name.toLowerCase()) { fn(p.ch); this.save(p); this.sendState(p); return true; }
     }
     const row = this.store.q.charByName.get(name);

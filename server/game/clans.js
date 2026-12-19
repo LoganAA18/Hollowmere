@@ -209,7 +209,7 @@ class Clans {
   saveMember(m) { this.q.saveMember.run(m.merit, m.donated, m.week, m.donated_week, m.wins_week, m.taken || 0, m.taken_day || 0, m.user_id); }
 
   charOf(userId) {
-    const p = this.world.online.get(userId);
+    const p = this.world.online.get(userId) || this.world.away.get(userId);
     if (p && p.ch) return p.ch;
     const row = this.world.store.q.charByUser.get(userId);
     return row ? C.load(row.data) : null;
@@ -221,7 +221,8 @@ class Clans {
     const r = this.q.siblingInClan.get(p.accountId, clanId, p.userId);
     if (r) throw new C.GameError(`Your character ${r.name} is already in that clan. Your characters can't share one.`);
   }
-  onlineByUser(userId) { const p = this.world.online.get(userId); return p && p.ch ? p : null; }
+  // also a player who dropped out mid-fight (world.away): their live character is the one to change
+  onlineByUser(userId) { const p = this.world.online.get(userId) || this.world.away.get(userId); return p && p.ch ? p : null; }
 
   inTrial(m) { return this.now() - m.joined < RULES.trialMs; }
 

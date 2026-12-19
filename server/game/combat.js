@@ -17,7 +17,8 @@ const G = require('./gear');
 const MAX_FOES = 4;
 // Group battle tuning (see docs/group-battles.md).
 const GROUP = {
-  maxPlayers: 4,
+  maxPlayers: 2,        // Logan, 2026-12-19: parties of two (was 4)
+  getUpAt: 0.05,       // the fallen get back up with 5% of max HP after a win (Logan; was 1 HP)
   maxFoes: 6,          // a party can face up to six monsters
   bossHpPerExtra: 0.8, // a boss gets +80% HP for each player past the first
   rewardBonusPerExtra: 0.1, // the reward pool grows 10% per extra player; gold splits evenly, XP by level
@@ -873,7 +874,12 @@ function act(ch, b, action, rng = Math.random) {
       const p = Math.min(0.9, Math.max(0.1, 0.5 + (s.spd - fastest) * 0.05));
       if (rng() < p) {
         b.log.push(`${Me} ${v('slip', 'slips')} away into the reeds.`);
-        if (b.group) { leave(ch, b, self, 'fled'); b.turn = null; if (checkEnd(ch, b, rng)) return b; return advance(ch, b, rng); }
+        // Logan, 2026-12-19: the whole party runs together; nobody is left behind
+        if (b.group) {
+          b.log.push('The party runs for it together.');
+          for (const u of players(b).filter(x => !x.left)) { const c = own(ch, u); if (c.hp <= 0) getUp(b, u, c); leave(ch, b, u, 'fled'); }
+          b.turn = null; checkEnd(ch, b, rng); return b;
+        }
         b.over = true; b.result = 'fled'; b.turn = null; petAfterFight(ch, b); return b;
       }
       b.log.push(`${Me} can't get away!`);
@@ -1153,14 +1159,17 @@ function award(ch, b, rewards, rng, share, say, totals, xpShare = share) {
   return { gold, xp, loot, lootText };
 }
 
+// A fallen player gets back up with a little HP (5% of max) once the fight ends in a win or a party flight.
+function getUp(b, u, c) { c.hp = Math.max(1, Math.floor(C.stats(c).hp * GROUP.getUpAt)); b.log.push(`${u.name} gets back up.`); }
+
 // Group: every player still in the fight shares the win, even those who fell (they get up
-// with 1 HP). Each sees their own rewards; the shared log gets a one-line summary per player.
+// with 5% HP). Each sees their own rewards; the shared log gets a one-line summary per player.
 function groupWin(ch, b, rng) {
   b.over = true; b.turn = null;
   b.result = b.defeated.length ? 'victory' : b.tamed ? 'tamed' : 'escaped';
   petAfterFight(ch, b);
   const team = players(b).filter(u => !u.left);
-  for (const u of team) if (own(ch, u).hp <= 0) { own(ch, u).hp = 1; b.log.push(`${u.name} gets back up.`); }
+  for (const u of team) if (own(ch, u).hp <= 0) getUp(b, u, own(ch, u));
   const rewards = b.defeated.map(f => f.reward).filter(Boolean);
   if (!rewards.length) return;
   const n = team.length;
@@ -1266,6 +1275,7 @@ function startGroupEncounter(chars, monsterId, level, placeName, rng = Math.rand
 
 // Is the fight over for this player? (In a group fight you can flee while the others fight on.)
 function doneFor(ch, b) { if (!b || b.over) return true; const u = playerOf(b, ch); return !u || !!u.left; }
+function isTurn(ch, b) { const u = b && playerOf(b, ch); return !!(u && b.turn === u.key); }
 function leftFight(ch, b) { const u = b && playerOf(b, ch); return !!(u && u.left); }
 
-module.exports = { __petTurn: petTurn, startEncounter, startBattle, startGroupBattle, startGroupEncounter, autoAct, dropPlayer, doneFor, leftFight, GROUP, act, tameChance, fleeChance, rollQuality, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };
+module.exports = { __petTurn: petTurn, startEncounter, startBattle, startGroupBattle, startGroupEncounter, autoAct, dropPlayer, doneFor, leftFight, isTurn, GROUP, act, tameChance, fleeChance, rollQuality, pickWeighted, view, unitStats, foeUnit, MAX_RESOLVE, MAX_COMBO };

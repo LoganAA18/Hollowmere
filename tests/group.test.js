@@ -70,19 +70,19 @@ test('group: XP is split by level so a high level cannot carry a beginner', () =
   assert.equal(hi.gold - goldHi, lo.gold - goldLo, 'gold stays even');
 });
 
-test('group: zone hunts bring extra monsters for extra players, up to six', () => {
-  const chars = ['Ash', 'Bob', 'Cyd', 'Dia'].map(n => { const ch = strong(n); ch.level = 6; return ch; });
+test('group: parties of two at most (Logan, Dec 19)', () => {
+  const chars = ['Ash', 'Bob'].map(n => { const ch = strong(n); ch.level = 6; return ch; });
   let i = 0; const rng = () => [0.9, 0.1, 0.3, 0.7][i++ % 4];
   const b = Combat.startGroupBattle(chars, 'gloamwood', rng);
   assert.ok(b.foes.length >= 2 && b.foes.length <= Combat.GROUP.maxFoes, `${b.foes.length} foes`);
-  assert.throws(() => Combat.startGroupBattle([...chars, strong('Edd')], 'gloamwood', rng), /at most 4/);
+  assert.throws(() => Combat.startGroupBattle([...chars, strong('Edd')], 'gloamwood', rng), /at most 2/);
   assert.throws(() => Combat.startGroupBattle([chars[0], chars[0]], 'gloamwood', rng), /only join once/);
 });
 
 test('group: bosses get more HP for each extra player', () => {
   const solo = Combat.startBattle(strong('Sol'), 'mossbarrow', () => 0.5, { foes: ['mudjaw'] });
-  const trio = Combat.startGroupBattle([strong('Abe'), strong('Bea'), strong('Cal')], 'mossbarrow', () => 0.5, { foes: ['mudjaw'] });
-  assert.equal(trio.foes[0].maxHp, Math.round(solo.foes[0].maxHp * (1 + 2 * Combat.GROUP.bossHpPerExtra)));
+  const duo = Combat.startGroupBattle([strong('Abe'), strong('Bea')], 'mossbarrow', () => 0.5, { foes: ['mudjaw'] });
+  assert.equal(duo.foes[0].maxHp, Math.round(solo.foes[0].maxHp * (1 + Combat.GROUP.bossHpPerExtra)));
 });
 
 test('group: a fallen player is down, the others fight on, and they get back up on a win', () => {
@@ -95,7 +95,7 @@ test('group: a fallen player is down, the others fight on, and they get back up 
   fightOut([a, z], b);
   assert.equal(b.result, 'victory');
   assert.ok(b.log.some(l => l === 'Zed falls! The others fight on.'));
-  assert.equal(z.hp, 1, 'back up with 1 HP');
+  assert.equal(z.hp, Math.max(1, Math.floor(C.stats(z).hp * 0.05)), 'back up with 5% HP');
   assert.ok(z.xp > 0, 'still shares the win');
 });
 
@@ -113,21 +113,19 @@ test('group: when everyone is down the party loses and each pays the defeat cost
   assert.ok(Combat.view(z, b).log.some(l => l.startsWith('You wake at')));
 });
 
-test('group: fleeing takes only you out; the rest fight on', () => {
+test('group: fleeing takes the whole party out together (Logan, Dec 19)', () => {
   const a = strong('Ash'), z = strong('Zed');
   a.alloc.agi = 60; C.rest(a);
   const b = Combat.startGroupBattle([a, z], 'mossbarrow', () => 0.1, { foes: ['sludgepup', 'sludgepup', 'sludgepup'] });
   while (b.turn !== 'p:Ash' && !b.over) Combat.act(byName([a, z], b), b, { type: 'guard' }, () => 0.1);
+  z.hp = 0; // a fallen partner is carried out too
   Combat.act(a, b, { type: 'flee' }, () => 0.1);
-  assert.equal(b.over, false, 'the fight goes on for Zed');
-  assert.equal(Combat.doneFor(a, b), true);
-  assert.equal(Combat.view(a, b).result, 'fled');
-  assert.equal(Combat.view(z, b).over, false);
-  assert.throws(() => Combat.act(a, b, { type: 'attack' }, () => 0.5), /over/);
-  fightOut([a, z], b);
-  assert.equal(b.result, 'victory');
-  assert.equal(a.xp, 0, 'no reward for leaving');
-  assert.ok(z.xp > 0);
+  assert.equal(b.over, true, 'nobody is left behind');
+  assert.equal(b.result, 'fled');
+  assert.ok(b.log.includes('The party runs for it together.'));
+  assert.ok(z.hp > 0, 'the fallen partner gets up');
+  assert.equal(a.xp, 0, 'no reward for running');
+  assert.equal(z.xp, 0);
 });
 
 test('group: a slow player braces automatically, and a dropped player leaves the fight', () => {
@@ -244,7 +242,7 @@ test('world: members on another map or already fighting stay out', () => {
   assert.equal(z.p().battle, null);
 });
 
-test('world: the turn timer braces for a player who is away, and signing out leaves fight and party', () => {
+test('world: the turn timer braces for a slow player, and signing out leaves the party but the fight waits', () => {
   const { world, mk, clock } = worldWith();
   const a = mk('Ash'), z = mk('Zed');
   a.do({ t: 'party.invite', name: 'Zed' });
@@ -259,11 +257,47 @@ test('world: the turn timer braces for a player who is away, and signing out lea
   assert.ok(b.over || b.turnNo !== turnNo, 'the fight moved on');
   assert.ok(b.log.some(l => l.endsWith('hesitates...')));
   if (!b.over) {
+    const zch = z.p().ch;
     world.disconnect(z.id, z.p().send);
-    assert.equal(Combat.leftFight(world.online.get(a.id).ch, b), false);
-    assert.ok(b.log.some(l => l === 'Zed has left the fight.'));
     assert.equal(a.last('state').party, null, 'a party of one breaks up');
+    assert.ok(world.away.has(z.id), 'Zed waits in the fight while away');
+    assert.equal(Combat.leftFight(zch, b), false, 'Zed is still in the fight');
+    // On Zed's turns the fight braces for him right away, no 30s wait.
+    let n = 0;
+    while (!b.over && b.turn !== 'p:Zed' && n++ < 20) {
+      if (b.turn === 'p:Ash') a.do({ t: 'fight.act', action: { type: 'guard' } });
+      else { clock.t += Combat.GROUP.turnMs; world.tick(); }
+    }
+    if (!b.over && b.turn === 'p:Zed') {
+      const before = b.turnNo;
+      world.tick();
+      assert.ok(b.over || b.turnNo !== before, 'away player braces at once');
+    }
+    if (!b.over) {
+      const back = world.connect(z.id, m => z.inbox.push(m));
+      assert.equal(world.away.has(z.id), false, 'coming back picks the fight up again');
+      assert.equal(back.battle, b);
+      assert.equal(back.ch, zch);
+    }
   }
+});
+
+test('world: a solo fight waits for you when you sign out and picks up when you come back', () => {
+  const { world, mk } = worldWith();
+  const a = mk('Ash');
+  a.do({ t: 'fight.start', zone: 'mossbarrow' });
+  const b = a.p().battle;
+  assert.ok(b && !b.over);
+  const hp = a.p().ch.hp;
+  world.disconnect(a.id, a.p().send);
+  assert.equal(world.online.has(a.id), false);
+  assert.ok(world.away.has(a.id));
+  world.tick();
+  const back = world.connect(a.id, m => a.inbox.push(m));
+  assert.equal(back.battle, b, 'same fight, right where it was');
+  assert.equal(back.ch.hp, hp);
+  assert.equal(a.last('state').battle != null, true, 'the fight shows again');
+  assert.equal(b.over, false);
 });
 
 // ---- party support: heals, revives, taunts ----
