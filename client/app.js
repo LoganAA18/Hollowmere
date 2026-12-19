@@ -142,12 +142,12 @@
         break;
       case 'pub.left': S.pub = null; if (S.sheet === 'pub') { S.sheet = null; render(); } break;
       case 'map.travel': startTravel(m); break;
-      case 'gather': S.gather = { game: m.game, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
+      case 'gather': S.gather = newGame(m.game); S.sheet = 'gather'; render(); runGather(); break;
       case 'gather.done': onGatherDone(m); break;
-      case 'brew': S.gather = { game: { ...m.game, brew: true }, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
+      case 'brew': S.gather = newGame({ ...m.game, brew: true }); S.sheet = 'gather'; render(); runGather(); break;
       case 'brew.done': if (S.gather) S.gather.result = m; for (const line of m.log || []) toast(line); render(); break;
-      case 'forge': S.gather = { game: { ...m.game, smith: 'forge' }, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
-      case 'refine': S.gather = { game: { ...m.game, smith: 'refine' }, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
+      case 'forge': S.gather = newGame({ ...m.game, smith: 'forge' }); S.sheet = 'gather'; render(); runGather(); break;
+      case 'refine': S.gather = newGame({ ...m.game, smith: 'refine' }); S.sheet = 'gather'; render(); runGather(); break;
       case 'forge.done': case 'refine.done': if (S.gather) S.gather.result = m; for (const line of m.log || []) toast(line); render(); break;
       case 'masterwork.done': toast(m.message, !m.ok); for (const line of m.log || []) toast(line); render(); break;
       case 'gem.done': S.gemResult = m; toast(m.message, !m.ok); for (const line of m.log || []) toast(line); if (m.ok) S.setPick = { ...(S.setPick || {}), item: m.item }; else if (m.item) S.setPick = { ...(S.setPick || {}), item: m.item }; else S.setPick = {}; render(); break;
@@ -505,33 +505,143 @@
   function gatherButton(z, locked) {
     const g = gatherHere(z);
     if (!g) return null;
-    return h('button', { class: 'btn sm', disabled: locked || S.me.hp <= 0 || S.me.job.level < g.jobLevel, onclick: () => send({ t: 'gather.start', zone: z.id }) }, GATHER_KIND[g.kind].verb);
+    const off = locked || S.me.hp <= 0 || S.me.job.level < g.jobLevel;
+    return h('span', { class: 'btnrow', style: 'display:inline-flex;gap:6px' },
+      h('button', { class: 'btn sm', disabled: off, onclick: () => send({ t: 'gather.start', zone: z.id }) }, GATHER_KIND[g.kind].verb),
+      h('button', { class: 'btn sm', disabled: off, title: 'Quick mode: the simple tap bar, with a smaller bonus', onclick: () => send({ t: 'gather.start', zone: z.id, quick: true }) }, 'Quick'));
   }
-  // Minigames, by style. Each one draws its own view and reports `tap` (0..1 or null) when done.
-  // Only 'tapbar' exists for now; another style can be added here later and picked by the server.
+  // Minigames, by style. Each draws its own view, animates in tick(g, ms) and says what to send when done.
+  //   tapbar: quick mode (and smithing/brewing). strike: Mining. reel: Fishing.
+  // The server replays what we report (clicks, hook time, hold times) and decides the result.
+  const gNow = g => performance.now() - g.startedAt;
   const GATHER_GAMES = {
     tapbar: {
-      view: g => h('div', { class: 'tapbar', role: 'button', 'aria-label': 'Tap when the bar crosses the bright mark', onpointerdown: e => { e.preventDefault(); gatherTap(); } },
+      view: g => h('div', { class: 'tapbar', role: 'button', 'aria-label': 'Click or press Space when the bar crosses the bright mark', onpointerdown: e => { e.preventDefault(); gatherTap(); } },
         h('div', { class: 'tapbar-track' },
           h('i', { class: 'tapbar-mark', style: `left:${g.game.mark[0] * 100}%;width:${(g.game.mark[1] - g.game.mark[0]) * 100}%` }),
           h('i', { class: 'tapbar-fill', id: 'tapbar-fill' }),
           g.tap != null ? h('i', { class: 'tapbar-tap', style: `left:${g.tap * 100}%` }) : null),
-        h('p', { class: 'muted small', style: 'margin-top:8px;text-align:center' }, g.tap == null ? 'Tap anywhere here when the bar crosses the bright mark.' : 'Tapped!')),
+        h('p', { class: 'muted small', style: 'margin-top:8px;text-align:center' }, g.tap == null ? 'Click here or press Space when the bar crosses the bright mark.' : 'Tapped!')),
+      key: () => gatherTap(),
+      tick: (g, ms) => { const el = document.getElementById('tapbar-fill'); if (el) el.style.width = `${Math.min(1, ms / g.game.durationMs) * 100}%`; return ms >= g.game.durationMs; },
+      finish: g => ({ tap: g.tap }),
+    },
+    // Sweet spot strike: click each crack while it glows.
+    strike: {
+      view: g => h('div', null,
+        h('div', { class: 'rock', id: 'rock', onpointerdown: e => { e.preventDefault(); strikeClick(g, e); } },
+          g.game.cracks.map((k, i) => h('i', { class: 'crack' + (k.gold ? ' gold' : ''), id: `crack${i}`,
+            style: `left:${k.x * 100}%;top:${k.y * 100}%;width:${k.r * 200}%;height:${k.r * 200}%` }))),
+        h('p', { class: 'muted small', id: 'strike-note', style: 'margin-top:8px;text-align:center' }, 'Click each crack while it glows. Hit all three for bonus ore. A gold crack hides a gem.')),
+      tick: (g, ms) => {
+        g.game.cracks.forEach((k, i) => {
+          const el = document.getElementById(`crack${i}`); if (!el) return;
+          const on = ms >= k.at && ms <= k.at + k.life;
+          el.classList.toggle('on', on && !g.hits.has(i));
+          el.classList.toggle('done', g.hits.has(i));
+        });
+        return ms >= g.game.durationMs;
+      },
+      finish: g => ({ clicks: g.clicks }),
+    },
+    // Tension reel: hook on the bite, then hold to lift the green zone and keep the fish in it.
+    reel: {
+      view: g => h('div', { class: 'reel', onpointerdown: e => { e.preventDefault(); reelDown(g); }, onpointerup: () => reelUp(g), onpointerleave: () => reelUp(g) },
+        h('div', { class: 'reel-water' }, h('i', { class: 'float', id: 'float' })),
+        h('div', { class: 'reel-bar' }, h('i', { class: 'reel-zone', id: 'reel-zone', style: `height:${g.game.zoneH * 100}%` }), h('i', { class: 'reel-fish', id: 'reel-fish' })),
+        h('div', { class: 'reel-meter' }, h('i', { id: 'reel-meter' })),
+        h('p', { class: 'muted small', id: 'reel-note', style: 'margin-top:8px;text-align:center' }, 'Wait for the float to dip, then click or press Space to hook.')),
+      key: (g, down) => (down ? reelDown(g) : reelUp(g)),
+      tick: (g, ms) => {
+        const G = g.game, note = document.getElementById('reel-note'), fl = document.getElementById('float');
+        if (g.hook == null) {
+          const bite = ms >= G.biteAt;
+          if (fl) fl.classList.toggle('bite', bite);
+          if (note && bite) note.textContent = 'Bite! Hook it now: click or press Space.';
+          return ms >= G.biteAt + G.hookMs; // missed the hook: the normal catch
+        }
+        // replay the same physics as the server, one step at a time
+        const end = g.hook + G.reelMs, upTo = Math.min(ms, end), dt = G.stepMs / 1000;
+        while (g.simT + G.stepMs <= upTo) {
+          // held at step t exactly as the server will replay it from the press times
+          const t = g.simT, down = (g.held != null && t >= g.held) || g.presses.some(([a, b]) => t >= a && t < b);
+          g.v += (down ? G.lift : -G.fall) * dt; g.pos += g.v * dt;
+          if (g.pos < 0) { g.pos = 0; g.v = 0; }
+          if (g.pos > 1 - G.zoneH) { g.pos = 1 - G.zoneH; g.v = 0; }
+          const f = fishAt(G.fish, (t - g.hook) / 1000);
+          if (f >= g.pos && f <= g.pos + G.zoneH) g.inside += 1;
+          g.steps += 1; g.fish = f; g.simT += G.stepMs;
+        }
+        const z = document.getElementById('reel-zone'), fi = document.getElementById('reel-fish'), m = document.getElementById('reel-meter');
+        if (z) z.style.bottom = `${g.pos * 100}%`;
+        if (fi) { fi.style.bottom = `${g.fish * 100}%`; fi.classList.toggle('in', g.fish >= g.pos && g.fish <= g.pos + G.zoneH); }
+        if (m) m.style.width = `${(g.steps ? g.inside / g.steps : 0) * 100}%`;
+        if (note) note.textContent = 'Hold the mouse button or Space to lift the green zone. Let go to drop it. Keep the fish inside.';
+        return ms >= end;
+      },
+      finish: g => { if (g.held != null) g.presses.push([g.held, null]); return { hook: g.hook, presses: g.presses }; },
     },
   };
-  const gatherFill = g => Math.min(1, (performance.now() - g.startedAt) / g.game.durationMs);
+  const fishAt = (f, s) => Math.max(0.04, Math.min(0.96, 0.5 + f.a1 * Math.sin(f.w1 * s + f.p1) + f.a2 * Math.sin(f.w2 * s + f.p2)));
+  function strikeClick(g, e) {
+    if (g.sent) return;
+    const r = document.getElementById('rock').getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, t = Math.round(gNow(g));
+    // the crack glowing now (or the next one), so one click is spent per crack
+    const i = g.game.cracks.findIndex(k => t >= k.at - 150 && t <= k.at + k.life + 150);
+    if (i < 0 || g.tried.has(i)) return;
+    g.tried.add(i);
+    g.clicks.push({ i, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, t });
+    const k = g.game.cracks[i];
+    if (Math.hypot(x - k.x, y - k.y) <= k.r * 1.2) g.hits.add(i);
+    const note = document.getElementById('strike-note');
+    if (note) note.textContent = `${g.hits.size} of ${g.game.cracks.length} cracks struck${g.hits.has(i) && k.gold ? ', and a glint of gem!' : '.'}`;
+  }
+  function reelDown(g) {
+    if (g.sent) return;
+    const t = Math.round(gNow(g));
+    if (g.hook == null) {
+      if (t >= g.game.biteAt && t <= g.game.biteAt + g.game.hookMs) { g.hook = t; g.simT = t; }
+      return; // clicking before the bite does nothing
+    }
+    if (g.held == null) g.held = t;
+  }
+  function reelUp(g) {
+    if (g.held == null) return;
+    g.presses.push([g.held, Math.round(gNow(g))]); g.held = null;
+  }
+  function newGame(game) {
+    return { game, startedAt: performance.now(), tap: null, sent: false, result: null,
+      clicks: [], hits: new Set(), tried: new Set(), // strike
+      hook: null, held: null, presses: [], pos: 0.5 - (game.zoneH || 0) / 2, v: 0, simT: 0, inside: 0, steps: 0, fish: 0.5 }; // reel
+  }
+  const gameOf = g => GATHER_GAMES[g.game.style] || GATHER_GAMES.tapbar;
   function gatherTap() {
     const g = S.gather;
     if (!g || g.tap != null || g.sent) return;
-    g.tap = Math.round(gatherFill(g) * 1000) / 1000;
+    g.tap = Math.round(Math.min(1, gNow(g) / g.game.durationMs) * 1000) / 1000;
     render();
   }
+  // Space plays the minigame on PC (and doesn't scroll the page)
+  function gatherKey(e, down) {
+    const g = S.gather;
+    if (e.code !== 'Space' || !g || g.sent || g.result || S.sheet !== 'gather') return;
+    e.preventDefault();
+    if (e.repeat) return;
+    const game = gameOf(g);
+    if (game.key) game.key(g, down);
+  }
+  addEventListener('keydown', e => gatherKey(e, true));
+  addEventListener('keyup', e => { const g = S.gather; if (e.code === 'Space' && g && gameOf(g) === GATHER_GAMES.reel) gatherKey(e, false); });
   function runGather() {
     const g = S.gather;
     if (!g || g.sent || S.sheet !== 'gather') return;
-    const f = gatherFill(g), el = document.getElementById('tapbar-fill');
-    if (el) el.style.width = `${f * 100}%`;
-    if (f >= 1) { g.sent = true; send({ t: g.game.smith ? `${g.game.smith}.finish` : g.game.brew ? 'brew.finish' : 'gather.finish', tap: g.tap }); return; }
+    const game = gameOf(g);
+    if (game.tick(g, gNow(g))) {
+      g.sent = true;
+      send({ t: g.game.smith ? `${g.game.smith}.finish` : g.game.brew ? 'brew.finish' : 'gather.finish', ...game.finish(g) });
+      return;
+    }
     requestAnimationFrame(runGather);
   }
   function onGatherDone(m) {
@@ -551,7 +661,7 @@
     if (!r) return h('div', null, h('h3', null, `${K.doing} in ${zone.name}`), (GATHER_GAMES[g.game.style] || GATHER_GAMES.tapbar).view(g));
     return h('div', null,
       h('h3', null, `${K.doing} in ${zone.name}`),
-      h('p', null, r.hit ? h('b', { class: 'gold' }, 'Right on the mark! ') : null, r.got.length ? `You got ${r.got.join(', ')}.` : 'Nothing this time.'),
+      h('p', null, gatherVerdict(r), r.got.length ? `You got ${r.got.join(', ')}.` : 'Nothing this time.'),
       r.lost.length ? h('p', { class: 'muted small' }, `Your bag is full, so you left behind ${r.lost.join(', ')}.`) : null,
       r.finds.length ? h('p', { class: 'gold' }, `Rare find: ${r.finds.join(' and ')}!`) : null,
       h('p', { class: 'muted small' }, `+${r.xp} ${S.me.job ? S.me.job.name : ''} XP`),
@@ -559,7 +669,14 @@
       h('p', { class: 'muted small' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
       h('div', { class: 'btnrow', style: 'margin-top:12px' },
         h('button', { class: 'btn', onclick: () => { S.gather = null; close(); } }, 'Done'),
+        h('button', { class: 'btn', onclick: () => send({ t: 'gather.start', zone: g.game.zone, quick: true }) }, 'Quick'),
         h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again`)));
+  }
+  function gatherVerdict(r) {
+    const b = t => h('b', { class: 'gold' }, t + ' ');
+    if (r.style === 'strike') return r.hits === r.of ? b('All three cracks struck!') : h('span', null, `${r.hits} of ${r.of} cracks struck. `);
+    if (r.style === 'reel') return !r.hooked ? h('span', null, 'It nibbled and got away from the hook, but you still landed one. ') : b(`Kept it in the zone ${Math.round(r.score * 100)}% of the time${r.score >= 0.8 ? ': a great catch!' : r.hit ? ': a good catch.' : '.'}`);
+    return r.hit ? b('Right on the mark!') : null;
   }
 
   // ---------- brewing ----------

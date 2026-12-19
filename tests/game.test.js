@@ -55,9 +55,9 @@ test('leveling gives 5 stat points per level; points respect the cap', () => {
   assert.equal(C.baseStats(ch).str, 5 + 15 + 4);
   assert.throws(() => C.spendPoints(ch, { str: 1 }), /only have 0/);
   ch.points = 500;
-  assert.throws(() => C.spendPoints(ch, { str: 200 }), /can only reach 150/);
-  C.spendPoints(ch, { str: 130 }); // 5 start + 145 own = 150, allowed
-  assert.equal(ch.alloc.str, 145);
+  assert.throws(() => C.spendPoints(ch, { str: 200 }), /can only reach 200/);
+  C.spendPoints(ch, { str: 180 }); // 5 start + 195 own = 200, allowed (cap raised from 150, Logan Dec 19)
+  assert.equal(ch.alloc.str, 195);
 });
 
 test('soft cap: points past 100 count for half', () => {
@@ -1555,7 +1555,7 @@ test('gathering: only Miners mine and only Fishers fish, with a tool', () => {
   m.send({ t: 'gather.start', zone: 'mossbarrow' });
   assert.match(m.last('error').message, /need a pickaxe/);
   m.p.ch.inventory.pickaxe = 1;
-  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  m.send({ t: 'gather.start', zone: 'mossbarrow', quick: true });
   const g = m.last('gather').game;
   assert.equal(g.style, 'tapbar');
   assert.equal(g.kind, 'mining');
@@ -1569,7 +1569,7 @@ test('gathering: only Miners mine and only Fishers fish, with a tool', () => {
 test('gathering: finishing gives ore and job XP; hitting the mark gives a bonus', () => {
   const m = gatherSetup('mining', 'human', { rng: () => 0.9 }); // 0.9: no extra ore, no gem, relic, or ambush
   m.p.ch.inventory.pickaxe = 1;
-  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  m.send({ t: 'gather.start', zone: 'mossbarrow', quick: true });
   m.send({ t: 'gather.finish', tap: null });
   assert.match(m.last('error').message, /Not done yet/);
   m.clock.t += 3000;
@@ -1578,7 +1578,7 @@ test('gathering: finishing gives ore and job XP; hitting the mark gives a bonus'
   assert.equal(d.hit, false);
   assert.equal(m.p.ch.inventory.ore_t0, 1);
   assert.equal(m.p.ch.job.xp, Gather.GATHER.xp(0));
-  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  m.send({ t: 'gather.start', zone: 'mossbarrow', quick: true });
   const g = m.last('gather').game;
   m.clock.t += 3000;
   m.send({ t: 'gather.finish', tap: (g.mark[0] + g.mark[1]) / 2 });
@@ -1598,7 +1598,7 @@ test('gathering: a tap outside the mark or too late does not count', () => {
 test('gathering: spots empty after 3 gathers each and refill after 2 minutes', () => {
   const m = gatherSetup('mining', 'human', { rng: () => 0.9 });
   m.p.ch.inventory.pickaxe = 1;
-  for (let i = 0; i < 9; i++) { m.send({ t: 'gather.start', zone: 'mossbarrow' }); m.clock.t += 3000; m.send({ t: 'gather.finish' }); }
+  for (let i = 0; i < 9; i++) { m.send({ t: 'gather.start', zone: 'mossbarrow', quick: true }); m.clock.t += 3000; m.send({ t: 'gather.finish' }); }
   assert.equal(m.p.ch.inventory.ore_t0, 9);
   m.send({ t: 'gather.start', zone: 'mossbarrow' });
   assert.match(m.last('error').message, /empty for now/);
@@ -1621,7 +1621,7 @@ test('gathering: higher-tier spots need job level; rare finds; ambush starts a f
   assert.equal(res.items.tidepearl, 1);
   const a = gatherSetup('fishing', 'human', { rng: () => 0.01 });
   a.p.ch.inventory.rod = 1;
-  a.send({ t: 'gather.start', zone: 'mossbarrow' });
+  a.send({ t: 'gather.start', zone: 'mossbarrow', quick: true });
   a.clock.t += 3000;
   a.send({ t: 'gather.finish' });
   const d = a.last('gather.done');

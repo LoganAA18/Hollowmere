@@ -9,7 +9,7 @@ const STAT_RULES = {
   names: { str: 'Strength', agi: 'Agility', int: 'Intellect', vit: 'Vitality', dex: 'Dexterity', spi: 'Spirit', luk: 'Luck' },
   start: 5,            // every stat starts here at level 1
   pointsPerLevel: 5,   // points to spend on each level up (about 495 by Lv100)
-  cap: 150,            // most a stat can reach from its start + your own points
+  cap: 200,            // most a stat can reach from its start + your own points (Logan, 2026-12-19: was 150)
   softCap: 100,        // past this total, each point counts for less...
   softCapRate: 0.5,    // ...this much (0.5 = half)
   maxDodge: 0.40,      // dodge chance never goes above this (room for gear and abilities later)
