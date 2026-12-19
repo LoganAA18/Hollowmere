@@ -223,7 +223,14 @@
         h('span', { class: 'name' }, m.name, S.clan ? h('span', { class: 'muted small' }, ` [${S.clan.tag}]`) : null),
         h('span', { class: 'small muted' }, `Lv ${m.level} ${m.title} · `, h('span', { class: 'gold' }, `${m.gold} g`))),
       h('div', { class: 'bars' },
-        bar('hp', m.hp, m.stats.hp, 'HP'), bar('mp', m.mp, m.stats.mp, 'MP')));
+        bar('hp', m.hp, m.stats.hp, 'HP'), bar('mp', m.mp, m.stats.mp, 'MP'), energyBar(m.energy)));
+  }
+
+  // Energy: one bar for fights and job actions, refilling over time (Vitality makes it bigger, Dexterity refills it faster).
+  function energyBar(e) {
+    if (!e) return null;
+    const label = e.free ? `Energy (free until level ${e.freeBelow})` : e.fullInMin ? `Energy · +${e.perHour}/h, full in ${e.fullInMin >= 60 ? `${Math.floor(e.fullInMin / 60)}h ${e.fullInMin % 60}m` : `${e.fullInMin}m`}` : 'Energy';
+    return bar('energy', e.now, e.max, label);
   }
 
   function tabsEl() {
@@ -429,12 +436,12 @@
     if (S.battle) return battleView();
     return h('div', null,
       h('h2', null, 'Beyond the gate'),
-      h('p', { class: 'muted' }, 'Pick a place to hunt. Each search finds one creature.'),
+      h('p', { class: 'muted' }, 'Pick a place to hunt. Each search finds one creature.' + (S.me.energy && S.me.energy.cost.fight ? ` A hunt costs ${S.me.energy.cost.fight} energy; mining, fishing and crafting cost ${S.me.energy.cost.gather} per try.` : '')),
       h('div', { class: 'list' }, S.content.zones.map(z => {
         const locked = S.me.level < z.minLevel;
         return h('div', { class: 'item' },
           h('div', { class: 'meta' }, h('b', null, z.name), h('span', { class: 'muted small' }, locked ? `Requires level ${z.minLevel}` : `${z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ` : ''}${z.blurb}`), gatherInfo(z, locked)),
-          h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt')));
+          h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, title: S.me.energy && S.me.energy.cost.fight ? `Costs ${S.me.energy.cost.fight} energy` : null, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt')));
       })),
       S.me.hp <= 0 ? h('p', { class: 'muted', style: 'margin-top:12px' }, "You're knocked out. Rest at the inn first.") : null);
   }
@@ -911,7 +918,7 @@
         h('button', { class: 'btn primary', onclick: () => { send({ t: 'job.choose', job: id }); close(); } }, `Yes, become ${a} ${x.noun}`)));
   }
 
-  const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, defense', spi: 'healing, magic defense, mana', luk: 'drops, taming, crits' };
+  const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, energy cap', dex: 'defense, energy refill', spi: 'mana, magic defense, healing', luk: 'drops, taming, crits' };
   const focusText = f => Object.entries(f).sort((a, b) => b[1] - a[1]).map(([k]) => S.content.rules.stats.names[k]).join(', ');
   function growthCards() {
     const m = S.me;
@@ -1616,7 +1623,7 @@
       p.bondNext ? h('button', { class: 'btn sm', disabled: !(S.me.inventory.beasttreat > 0), onclick: () => send({ t: 'pet.feed', uid }) }, `Feed a Beast Treat (${S.me.inventory.beasttreat || 0})`) : null,
       S.me.inventory.feast > 0 ? h('button', { class: 'btn sm', style: 'margin-left:6px', onclick: () => send({ t: 'pet.feed', uid, item: 'feast' }) }, `Feed a Companion Feast (${S.me.inventory.feast})`) : null,
       h('p', { class: 'muted small' }, 'Bond 3: second move · Bond 5: +5% stats · Bond 7: third move · Bond 10: Together combo in fights'),
-      h('div', { class: 'stats' }, ['str', 'agi', 'int', 'vit', 'spi', 'luk'].map(k => h('div', { class: 'stat' }, h('b', null, String(ps[k] ?? '-')), h('span', null, k.toUpperCase())))),
+      h('div', { class: 'stats' }, ['str', 'agi', 'int', 'vit', 'dex', 'spi', 'luk'].map(k => h('div', { class: 'stat' }, h('b', null, String(ps[k] ?? '-')), h('span', null, k.toUpperCase())))),
       h('p', { class: 'muted small' }, `Attack ${ps.atk} · Spell ${ps.matk} · Defense ${ps.def} · Speed ${ps.spd}`),
       h('p', { class: 'muted small' }, 'Moves: ' + ((p.moves || []).map(mv => mv.name).join(', ') || 'none yet')),
       h('label', null, 'Stance'),

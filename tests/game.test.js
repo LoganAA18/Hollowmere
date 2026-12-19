@@ -40,7 +40,7 @@ function levelTo(ch, level) {
 test('every race starts with the same number of bonus points', () => {
   const { RACES } = require('../server/game/data');
   for (const [id, r] of Object.entries(RACES)) {
-    assert.equal(Object.values(r.bonus).reduce((a, b) => a + b, 0), 6, id);
+    assert.equal(Object.values(r.bonus).reduce((a, b) => a + b, 0), 7, id);
   }
 });
 
@@ -1010,10 +1010,10 @@ test('companions step 2: stat total follows the formula and the role spread', ()
   const pet = { uid: 'w', id: 'briarwolf', nickname: 'Wolf', quality: 'rare', level: 41, xp: 0, hp: 1 };
   ch.pets.push(pet);
   const s = C.petStats(ch, pet);
-  // 30 + 3.6 x 40 = 174, plus 10% of your Spirit + Luck (5 + 5) = 175
-  assert.equal(s.total, 175);
+  // 30 + 3.6 x 40 = 174, plus 10% of your Spirit + Luck, plus the start value of the 7th stat (Dexterity) = 180
+  assert.equal(s.total, 180);
   assert.equal(s.role, 'skirmisher');
-  assert.ok(s.agi > s.str && s.str > s.vit && s.int < s.spi);
+  assert.ok(s.agi > s.str && s.str > s.vit && s.dex > 0);
   assert.ok(s.hp > 50 && s.atk > 20);
 });
 

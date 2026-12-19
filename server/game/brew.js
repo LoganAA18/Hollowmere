@@ -26,6 +26,9 @@ const ITEMS = {
   grandtonic:   { name: 'Grand Tonic', type: 'consumable', heal: 250, price: 90, desc: 'Restores 250 HP.' },
   deepdraught:  { name: 'Deep Draught', type: 'consumable', mana: 100, price: 110, desc: 'Restores 100 MP.' },
   embertonic:   { name: 'Ember Tonic', type: 'consumable', heal: 600, price: 220, desc: 'Restores 600 HP.' },
+  // Energy potions (energy.js): Brewer-only, and you can drink at most 300 energy's worth a day.
+  vigordraught: { name: 'Vigor Draught', type: 'consumable', energy: 100, price: 60, desc: 'Restores 100 energy. Up to 300 energy a day from potions.' },
+  vigorbrew:    { name: 'Hearty Vigor Brew', type: 'consumable', energy: 250, price: 200, desc: 'Restores 250 energy. Up to 300 energy a day from potions.' },
   // Tame morsels: Brewer-only (never sold by NPCs). Toss one at a monster in a fight for a
   // small tame bonus. Only the best morsel counts per monster; they stack with lures and skills.
   morsel_wild:   { name: 'Wild Morsel', type: 'consumable', morsel: 0.03, price: 30, desc: 'Toss it at a monster in a fight: a small boost to your tame chance (+3%). Only your best morsel counts.' },
@@ -51,11 +54,13 @@ const RECIPES = {
   morsel_wild:    { level: 8,  makes: 'morsel_wild',    yield: 2, needs: { fish_t1: 1, hide: 1 } },
   brinetonic:     { level: 10, makes: 'brinetonic',     yield: 2, needs: { fish_t1: 1, brinescale: 1 } },
   tidedraught:    { level: 10, makes: 'tidedraught',    yield: 2, needs: { fish_t1: 1, coralshard: 1 } },
+  vigordraught:   { level: 15, makes: 'vigordraught',   yield: 1, needs: { fish_t1: 2, reed: 1 } },
   feast:          { level: 15, makes: 'feast',          yield: 1, needs: { fish_t1: 3, driftwood: 1 } },
   elixir_might:   { level: 20, makes: 'elixir_might',   yield: 1, needs: { fish_t2: 1, thornbranch: 1, ambersap: 1 } },
   elixir_guard:   { level: 25, makes: 'elixir_guard',   yield: 1, needs: { fish_t2: 1, coralshard: 1, ambersap: 1 } },
   elixir_swift:   { level: 30, makes: 'elixir_swift',   yield: 1, needs: { fish_t3: 1, sporedust: 1, ambersap: 1 } },
   morsel_savory:  { level: 35, makes: 'morsel_savory',  yield: 2, needs: { fish_t3: 1, sporedust: 1 } },
+  vigorbrew:      { level: 45, makes: 'vigorbrew',      yield: 1, needs: { fish_t4: 2, ambersap: 1 } },
   grandtonic:     { level: 40, makes: 'grandtonic',     yield: 2, needs: { fish_t4: 1, scarabshell: 1, sunglass: 1 } },
   deepdraught:    { level: 40, makes: 'deepdraught',    yield: 2, needs: { fish_t4: 1, dunesilk: 1, sunglass: 1 } },
   elixir_fortune: { level: 50, makes: 'elixir_fortune', yield: 1, needs: { fish_t5: 1, dunesilk: 1, gem_t1: 1 } },

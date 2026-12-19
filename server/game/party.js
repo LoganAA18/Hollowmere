@@ -1,3 +1,4 @@
+const Energy = require('./energy');
 // Parties and group battles on the world side.
 //
 // A party is 2 to 4 online players. Parties live in memory only: signing out leaves
@@ -69,6 +70,7 @@ const methods = {
       if (o === p || !o.ch || !o.ch.pos || !p.ch.pos) continue;
       if (o.ch.pos.map !== p.ch.pos.map) continue;
       if (this.fighting(o) || o.ch.hp <= 0) continue;
+      if (!Energy.has(o.ch, 'fight', this.now())) continue; // out of energy: they sit this one out
       if (zone && o.ch.level < zone.minLevel) continue;
       crew.push(o);
     }

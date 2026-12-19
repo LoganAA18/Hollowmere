@@ -15,6 +15,7 @@ const Smith = require('./smith');
 const Scrolls = require('./scrolls');
 const MW = require('./masterwork');
 const Fees = require('./fees');
+const Energy = require('./energy');
 // job actions that charge a station or trainer fee (the clan Workshop takes 10% off)
 const FEE_ACTIONS = new Set(['forge.start', 'forge.finish', 'brew.start', 'brew.finish', 'job.train']);
 const Party = require('./party');
@@ -63,6 +64,15 @@ function moveGoods(from, to, side) {
 // than about one tile every 140ms on average.
 const STEP_BURST = 4;
 const STEP_MS = 140;
+
+// Runs `fn` only if the player has the energy for `action`, then pays for it.
+function withEnergy(world, p, action, fn) {
+  const now = world.now();
+  try { Energy.need(p.ch, action, now); } catch (e) { if (e instanceof Energy.EnergyError) throw new C.GameError(e.message); throw e; }
+  const out = fn();
+  Energy.spend(p.ch, action, now);
+  return out;
+}
 
 class World {
   constructor(store, { rng = Math.random, now = Date.now, maps = new Maps() } = {}) {
@@ -126,7 +136,7 @@ class World {
     if (p.ch) this.applyFeeCut(p); // the trainer fee the client shows
     p.send({
       t: 'state',
-      me: p.ch ? C.selfView(p.ch) : null,
+      me: p.ch ? { ...C.selfView(p.ch), energy: Energy.view(p.ch, this.now()) } : null,
       clan: p.clanId ? this.clans.info(p) : null,
       battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       party: p.ch ? this.partyView(p) : null,
@@ -412,13 +422,14 @@ const HANDLERS = {
     this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
     const ev = map.rollStep(x, y, this.rng);
     if (ev && ev.kind === 'npc') { this.rareVisit(p, ev.npc); return; }
-    if (ev && ev.kind === 'monster' && p.ch.hp > 0) {
-      // party members on this map who are free jump in with you
+    // out of energy: wandering monsters leave you alone, so you can always walk home
+    if (ev && ev.kind === 'monster' && p.ch.hp > 0 && Energy.has(p.ch, 'fight', t)) {
+      // party members on this map who are free (and have the energy) jump in with you
       const crew = this.fightCrew(p);
       const b = crew.length > 1
         ? Combat.startGroupEncounter(crew.map(o => o.ch), ev.monster, ev.level, ev.zone, this.rng)
         : Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
-      if (b) { this.joinBattle(crew, b); for (const o of crew) this.clans.onBattleStart(o); if (b.group) this.syncBattle(b, p); return; }
+      if (b) { for (const o of crew) Energy.spend(o.ch, 'fight', t); this.joinBattle(crew, b); for (const o of crew) this.clans.onBattleStart(o); if (b.group) this.syncBattle(b, p); return; }
     }
     return false;
   },
@@ -465,13 +476,17 @@ const HANDLERS = {
   // ---- town ----
   'town.rest'(p) {
     const cost = 2 * p.ch.level;
-    const s = C.stats(p.ch);
-    if (p.ch.hp === s.hp && p.ch.mp === s.mp) throw new C.GameError("You're already fully rested.");
+    const s = C.stats(p.ch), now = this.now();
+    const bonusReady = !p.ch.innBonusAt || now - p.ch.innBonusAt >= Energy.ENERGY.inn.everyMs;
+    const energyFull = Energy.tick(p.ch, now) >= Energy.maxEnergy(p.ch);
+    if (p.ch.hp === s.hp && p.ch.mp === s.mp && (!bonusReady || energyFull)) throw new C.GameError("You're already fully rested.");
     if (p.ch.hp > 0 && p.ch.gold < cost) throw new C.GameError(`A bed costs ${cost} gold.`);
-    if (p.ch.hp > 0) p.ch.gold -= cost; // knocked-out players get patched up for free
+    const paid = p.ch.hp > 0;
+    if (paid) p.ch.gold -= cost; // knocked-out players get patched up for free
     C.rest(p.ch);
     p.ch.restSpot = 'reedhaven_inn';
-    p.send({ t: 'toast', message: 'You wake refreshed.' });
+    const got = paid ? Energy.innBonus(p.ch, now) : 0; // a free patch-up after a loss gives no bonus
+    p.send({ t: 'toast', message: got ? `You wake refreshed and well rested: +${got} energy.` : 'You wake refreshed.' });
   },
 
   // ---- growth: stat points, class and path ----
@@ -532,6 +547,14 @@ const HANDLERS = {
       p.send({ t: 'toast', message: `You learn a hidden recipe: ${sc.name.replace('Recipe Scroll: ', '')}.` });
       return;
     }
+    if (it && it.energy) {
+      if (this.fighting(p)) throw new C.GameError('Drink it after the fight.');
+      let got;
+      try { got = Energy.drink(p.ch, it.energy, this.now()); } catch (e) { if (e instanceof Energy.EnergyError) throw new C.GameError(e.message); throw e; }
+      C.removeItem(p.ch, item, 1);
+      p.send({ t: 'toast', message: `+${got} energy.` });
+      return;
+    }
     if (!it || it.type !== 'consumable' || it.tame || it.morsel || it.revive) throw new C.GameError("You can't use that right now.");
     if (this.fighting(p)) throw new C.GameError('Use items from the fight screen.');
     if (it.treat) throw new C.GameError('Feed it to a companion from the Hero page.');
@@ -577,7 +600,7 @@ const HANDLERS = {
   'stable.store'(p, { uid }) { const pet = C.stablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} settles into the stable.` }); },
   'stable.take'(p, { uid }) { const pet = C.unstablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} trots over to you.` }); },
   'stable.breed'(p, { a, b }) {
-    const { fee, eggs, xp } = C.breedPets(p.ch, a, b, this.now());
+    const { fee, eggs, xp } = withEnergy(this, p, 'breed', () => C.breedPets(p.ch, a, b, this.now()));
     const hrs = Math.round((eggs[0].hatchAt - this.now()) / 360e3) / 10;
     const log = C.gainJobXp(p.ch, xp);
     p.send({ t: 'toast', message: `For ${fee} gold you settle them in the pen. ${eggs.length > 1 ? 'Twin eggs! They' : 'An egg'} will be ready in ${hrs} hours. +${xp} Breeder XP.` + (log.length ? ' ' + log.join(' ') : '') });
@@ -612,7 +635,8 @@ const HANDLERS = {
   // zone's level) join the same fight.
   'fight.start'(p, { zone }) {
     const crew = this.fightCrew(p, zone);
-    const b = crew.length > 1 ? Combat.startGroupBattle(crew.map(o => o.ch), zone, this.rng) : Combat.startBattle(p.ch, zone, this.rng);
+    const b = withEnergy(this, p, 'fight', () => crew.length > 1 ? Combat.startGroupBattle(crew.map(o => o.ch), zone, this.rng) : Combat.startBattle(p.ch, zone, this.rng));
+    for (const o of crew) if (o !== p) Energy.spend(o.ch, 'fight', this.now());
     for (const o of crew) { o.ch.zone = zone; this.pubs.leave(o); }
     this.joinBattle(crew, b);
     for (const o of crew) this.clans.onBattleStart(o);
@@ -636,7 +660,7 @@ const HANDLERS = {
   },
   // ---- gathering (Mining, Fishing) ----
   'gather.start'(p, { zone }) {
-    try { p.gathering = Gather.start(p.ch, zone, this.now(), this.rng); }
+    try { p.gathering = withEnergy(this, p, 'gather', () => Gather.start(p.ch, zone, this.now(), this.rng)); }
     catch (e) { if (e instanceof Gather.GatherError) throw new C.GameError(e.message); throw e; }
     const g = p.gathering;
     p.send({ t: 'gather', game: { zone: g.zone, kind: g.kind, tier: g.tier, style: g.style, durationMs: g.durationMs, mark: g.mark } });
@@ -664,7 +688,7 @@ const HANDLERS = {
 
   // ---- brewing ----
   'brew.start'(p, { recipe }) {
-    try { p.brewing = Brew.start(p.ch, recipe, this.now(), this.rng); }
+    try { p.brewing = withEnergy(this, p, 'brew', () => Brew.start(p.ch, recipe, this.now(), this.rng)); }
     catch (e) { if (e instanceof Brew.BrewError) throw new C.GameError(e.message); throw e; }
     const g = p.brewing;
     p.send({ t: 'brew', game: { recipe: g.recipe, style: g.style, durationMs: g.durationMs, mark: g.mark } });
@@ -735,7 +759,7 @@ const HANDLERS = {
   },
   // ---- smithing (step J5) ----
   'forge.start'(p, { recipe, catalyst }) {
-    p.forging = smithCall(() => Smith.startForge(p.ch, recipe, this.now(), this.rng, catalyst || null));
+    p.forging = withEnergy(this, p, 'forge', () => smithCall(() => Smith.startForge(p.ch, recipe, this.now(), this.rng, catalyst || null)));
     const g = p.forging;
     p.send({ t: 'forge', game: { recipe: g.recipe, style: g.style, durationMs: g.durationMs, mark: g.mark } });
     return false;
@@ -751,7 +775,7 @@ const HANDLERS = {
     p.send({ t: 'forge.done', recipe: g.recipe, hit, item: res.item, def: defOf(res.item), kept, xp: Math.round(res.xp * Jobs.xpFactor(p.ch)), log });
   },
   'refine.start'(p, { gem }) {
-    p.refining = smithCall(() => Smith.startRefine(p.ch, gem, this.now(), this.rng));
+    p.refining = withEnergy(this, p, 'refine', () => smithCall(() => Smith.startRefine(p.ch, gem, this.now(), this.rng)));
     const g = p.refining;
     p.send({ t: 'refine', game: { gem: g.gem, grade: g.grade, style: g.style, durationMs: g.durationMs, mark: g.mark } });
     return false;

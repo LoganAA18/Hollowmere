@@ -5,8 +5,8 @@
 // TUNING: the numbers most likely to change while we balance the game.
 // ---------------------------------------------------------------------------
 const STAT_RULES = {
-  keys: ['str', 'agi', 'int', 'vit', 'spi', 'luk'],
-  names: { str: 'Strength', agi: 'Agility', int: 'Intellect', vit: 'Vitality', spi: 'Spirit', luk: 'Luck' },
+  keys: ['str', 'agi', 'int', 'vit', 'dex', 'spi', 'luk'],
+  names: { str: 'Strength', agi: 'Agility', int: 'Intellect', vit: 'Vitality', dex: 'Dexterity', spi: 'Spirit', luk: 'Luck' },
   start: 5,            // every stat starts here at level 1
   pointsPerLevel: 5,   // points to spend on each level up (about 495 by Lv100)
   cap: 150,            // most a stat can reach from its start + your own points
@@ -78,12 +78,12 @@ const TAME = {
   },           // wild moves a new companion knows (bond adds more in step 5)
   // How each role spreads its stat points (shares add up to 1).
   roleSpread: {
-    tank:       { str: 0.20, agi: 0.10, int: 0.05, vit: 0.35, spi: 0.20, luk: 0.10 },
-    brute:      { str: 0.40, agi: 0.10, int: 0.05, vit: 0.25, spi: 0.10, luk: 0.10 },
-    skirmisher: { str: 0.25, agi: 0.30, int: 0.05, vit: 0.15, spi: 0.10, luk: 0.15 },
-    caster:     { str: 0.05, agi: 0.15, int: 0.40, vit: 0.10, spi: 0.20, luk: 0.10 },
-    support:    { str: 0.05, agi: 0.10, int: 0.20, vit: 0.20, spi: 0.35, luk: 0.10 },
-    swarm:      { str: 0.20, agi: 0.20, int: 0.10, vit: 0.15, spi: 0.10, luk: 0.25 },
+    tank:       { str: 0.20, agi: 0.10, int: 0.05, vit: 0.25, dex: 0.20, spi: 0.10, luk: 0.10 },
+    brute:      { str: 0.40, agi: 0.10, int: 0.05, vit: 0.15, dex: 0.15, spi: 0.05, luk: 0.10 },
+    skirmisher: { str: 0.25, agi: 0.30, int: 0.05, vit: 0.10, dex: 0.10, spi: 0.05, luk: 0.15 },
+    caster:     { str: 0.05, agi: 0.15, int: 0.40, vit: 0.05, dex: 0.15, spi: 0.10, luk: 0.10 },
+    support:    { str: 0.05, agi: 0.10, int: 0.20, vit: 0.15, dex: 0.10, spi: 0.30, luk: 0.10 },
+    swarm:      { str: 0.20, agi: 0.20, int: 0.10, vit: 0.10, dex: 0.10, spi: 0.05, luk: 0.25 },
   },
   // Fight-log hints by how good the odds are (highest threshold first).
   hints: [
@@ -160,42 +160,42 @@ const RACES = {
   human: {
     name: 'Human',
     blurb: 'River-town folk who settled the marsh. Adaptable and steady in all things.',
-    bonus: { str: 1, agi: 1, int: 1, vit: 1, spi: 1, luk: 1 },
+    bonus: { str: 1, agi: 1, int: 1, vit: 1, dex: 1, spi: 1, luk: 1 },
   },
   elf: {
     name: 'Elf',
     blurb: 'Keen-eyed wanderers of the old groves. Light on their feet and quick of mind.',
-    bonus: { agi: 3, int: 2, spi: 1 },
+    bonus: { agi: 3, int: 2, spi: 1, dex: 1 },
   },
   dwarf: {
     name: 'Dwarf',
     blurb: 'Broad, bearded hill-smiths. Slow to move and slower to fall.',
-    bonus: { vit: 3, str: 2, luk: 1 },
+    bonus: { vit: 3, str: 2, dex: 1, luk: 1 },
   },
   orc: {
     name: 'Orc',
     blurb: 'Small, tusked and fierce. Orcs trust strength above all and hit hard.',
-    bonus: { str: 4, vit: 2 },
+    bonus: { str: 4, vit: 2, dex: 1 },
   },
   dragonoid: {
     name: 'Dragonoid',
     blurb: 'Scaled folk with old fire in their blood. Hardy hides and heavy claws.',
-    bonus: { str: 2, vit: 2, int: 2 },
+    bonus: { str: 2, vit: 2, int: 2, dex: 1 },
   },
   fae: {
     name: 'Fae',
     blurb: 'Winged spirits of the reeds and lamplight. Fragile, but full of magic.',
-    bonus: { int: 2, spi: 2, luk: 2 },
+    bonus: { int: 2, spi: 2, luk: 2, dex: 1 },
   },
   revenant: {
     name: 'Revenant',
     blurb: 'The drowned dead who walked back out of the mere. They feel little pain.',
-    bonus: { int: 3, spi: 2, vit: 1 },
+    bonus: { int: 3, spi: 2, vit: 1, dex: 1 },
   },
   automaton: {
     name: 'Automaton',
     blurb: 'Brass-and-oak walkers built by a forgotten guild. Sturdy as a city gate.',
-    bonus: { vit: 4, str: 1, int: 1 },
+    bonus: { vit: 3, dex: 2, str: 1, int: 1 },
   },
 };
 
@@ -216,12 +216,12 @@ const CLASSES = {
     name: 'Warden',
     blurb: 'Shield-bearer who holds the line and outlasts anything.',
     mods: { hp: 1.25, mp: 0.8 },
-    focus: { vit: 0.6, str: 0.4 },
+    focus: { vit: 0.35, dex: 0.25, str: 0.4 },
     paths: {
-      guardian: { name: 'Guardian', blurb: 'An unbreakable wall for the party.', focus: { vit: 0.6, spi: 0.2, str: 0.2 },
+      guardian: { name: 'Guardian', blurb: 'An unbreakable wall for the party.', focus: { vit: 0.4, dex: 0.3, spi: 0.1, str: 0.2 },
         forms: ['Bulwark', 'Bastion', 'Aegis', 'Last Wall'],
         raceForms: { elf: ['Rootguard', 'Thornwall', 'Elderbark', 'Worldroot'], dwarf: ['Stoneguard', 'Granitewall', 'Mountainheart', 'Everstone'] } },
-      warbringer: { name: 'Warbringer', blurb: 'Heavy armor, heavier blows.', focus: { str: 0.5, vit: 0.5 },
+      warbringer: { name: 'Warbringer', blurb: 'Heavy armor, heavier blows.', focus: { str: 0.5, vit: 0.3, dex: 0.2 },
         forms: ['Ironclad', 'Warbringer', 'Siegebreaker', 'Earthsunder'],
         raceForms: { elf: ['Silverthorn', 'Moonbreaker', 'Eclipse Knight', 'Moonfall'], dwarf: ['Hammerhand', 'Thunderforge', 'Stormanvil', 'Skyhammer'] } },
     },
@@ -249,7 +249,7 @@ const CLASSES = {
       lightbinder: { name: 'Lightbinder', blurb: 'Raw spell damage.', focus: { int: 0.8, spi: 0.2 },
         forms: ['Wispcaller', 'Lightbinder', 'Starweaver', 'Lumen Archon'],
         raceForms: { elf: ['Moonwhisper', 'Frostmoon', 'Aurora Sage', 'Starborn Oracle'], dwarf: ['Runecarver', 'Gemcaller', 'Crystalseer', 'Deepcrown'] } },
-      mender: { name: 'Mender', blurb: 'Healing and protection.', focus: { spi: 0.6, int: 0.3, vit: 0.1 },
+      mender: { name: 'Mender', blurb: 'Healing and protection.', focus: { spi: 0.6, int: 0.3, dex: 0.1 },
         forms: ['Mender', 'Lifebinder', 'Dawnsinger', 'Everbloom'],
         raceForms: { elf: ['Dewtender', 'Bloomweaver', 'Wellspring Chanter', 'Springheart'], dwarf: ['Brewmender', 'Hearthkeeper', 'Hearthsinger', 'Everhearth'] } },
     },

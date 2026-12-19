@@ -28,22 +28,22 @@ const KINDS = {
   bow:     { slot: 'weapon', noun: 'Bow',    base: { atk: lin(2.5, 0.18), crit: lin(0.01, 0.0002) }, extras: ['agi', 'spd', 'luk', 'dodge', 'crit'] },
   staff:   { slot: 'weapon', noun: 'Staff',  base: { matk: lin(3, 0.22), mp: lin(4, 0.3) },          extras: ['int', 'mdef', 'mp', 'crit', 'spi'] },
   totem:   { slot: 'weapon', noun: 'Totem',  base: { matk: lin(2, 0.15), spi: lin(1, 0.06), luk: lin(1, 0.06) }, extras: ['spi', 'luk', 'hp', 'mdef', 'crit'] },
-  plate:   { slot: 'armor',  noun: 'Plate',  base: { def: lin(2, 0.15), hp: lin(6, 1.2) },           extras: ['vit', 'hp', 'mdef', 'str', 'def'] },
-  leather: { slot: 'armor',  noun: 'Jerkin', base: { def: lin(1.5, 0.1), dodge: lin(0.01, 0.0002) },  extras: ['agi', 'dodge', 'spd', 'crit', 'hp'] },
+  plate:   { slot: 'armor',  noun: 'Plate',  base: { def: lin(2, 0.15), hp: lin(6, 1.2) },           extras: ['dex', 'vit', 'hp', 'mdef', 'def'] },
+  leather: { slot: 'armor',  noun: 'Jerkin', base: { def: lin(1.5, 0.1), dodge: lin(0.01, 0.0002) },  extras: ['agi', 'dodge', 'dex', 'spd', 'hp'] },
   robe:    { slot: 'armor',  noun: 'Robe',   base: { mdef: lin(2, 0.15), def: lin(0.5, 0.05), mp: lin(5, 0.5) }, extras: ['int', 'spi', 'mp', 'mdef', 'dodge'] },
   ring:    { slot: 'charm',  noun: 'Ring',   base: { crit: lin(0.01, 0.0002), luk: lin(1, 0.05) },    extras: ['luk', 'crit', 'str', 'int', 'agi'] },
-  amulet:  { slot: 'charm',  noun: 'Amulet', base: { dodge: lin(0.01, 0.0002), hp: lin(4, 0.8) },    extras: ['vit', 'dodge', 'spi', 'hp', 'mdef'] },
+  amulet:  { slot: 'charm',  noun: 'Amulet', base: { dodge: lin(0.01, 0.0002), hp: lin(4, 0.8) },    extras: ['vit', 'dex', 'spi', 'hp', 'mdef'] },
 };
 // One extra line per rarity step (Uncommon 1 ... Mythic 5), in the kind's `extras` order.
 const EXTRA = {
-  str: lin(1, 0.05), agi: lin(1, 0.05), int: lin(1, 0.05), vit: lin(1, 0.05), spi: lin(1, 0.05), luk: lin(1, 0.05),
+  str: lin(1, 0.05), agi: lin(1, 0.05), int: lin(1, 0.05), vit: lin(1, 0.05), dex: lin(1, 0.05), spi: lin(1, 0.05), luk: lin(1, 0.05),
   hp: lin(3, 0.5), mp: lin(2, 0.25), def: lin(1, 0.05), mdef: lin(1, 0.05), spd: lin(1, 0.04),
   crit: () => 0.01, dodge: () => 0.01,
 };
 const CHANCE = new Set(['crit', 'dodge']);
 
 const LABEL = { atk: 'Attack', matk: 'Spell power', def: 'Defense', mdef: 'Ward', hp: 'HP', mp: 'MP', spd: 'Speed',
-  crit: 'Critical', dodge: 'Dodge', str: 'STR', agi: 'AGI', int: 'INT', vit: 'VIT', spi: 'SPI', luk: 'LUK' };
+  crit: 'Critical', dodge: 'Dodge', str: 'STR', agi: 'AGI', int: 'INT', vit: 'VIT', dex: 'DEX', spi: 'SPI', luk: 'LUK' };
 
 function gearStats(tier, kind, rarity) {
   const L = TIER_LEVEL[tier], k = KINDS[kind], r = RARITY[rarity];

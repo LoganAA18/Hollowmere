@@ -781,7 +781,8 @@ const HANDLERS = {
     K.requireMember(p);
     C.rest(p.ch);
     p.ch.restSpot = 'clan_castle';
-    p.send({ t: 'toast', message: 'You rest in your clan castle. You will wake here if you fall.' });
+    const got = require('./energy').innBonus(p.ch, this.now()); // shares the inn's "well rested" timer
+    p.send({ t: 'toast', message: 'You rest in your clan castle. You will wake here if you fall.' + (got ? ` Well rested: +${got} energy.` : '') });
   },
 
   'clan.vault.put'(p, { item, qty }) {
