@@ -24,7 +24,7 @@ const GATHER = {
   xp: t => 10 + 5 * t,      // job XP per gather at tier t
   markXp: 1.2,              // hitting the mark gives 20% more job XP
   // Until Smithing makes better tools (step J5), any tool works at every tier.
-  requireToolTier: false,
+  requireToolTier: true, // tiered pickaxes and rods come from Smiths (step J5)
 };
 
 // Which zones have water to fish in (mining works everywhere).
@@ -63,7 +63,7 @@ class GatherError extends Error {}
 const bestTool = (ch, kind) => {
   let best = null;
   for (const [id, n] of Object.entries(ch.inventory || {})) {
-    const it = ITEMS[id];
+    const it = ITEMS[id] || require('./smith').ITEMS[id];
     if (n > 0 && it && it.type === 'tool' && it.tool === kind && (!best || it.tier > best.tier)) best = it;
   }
   return best;
@@ -93,7 +93,7 @@ function start(ch, zoneId, now, rng = Math.random) {
   if (ch.job.level < TIER_LEVEL[tier]) throw new GatherError(`These ${KIND[kind].spot}s need ${J.JOBS[kind].name} level ${TIER_LEVEL[tier]}.`);
   const tool = bestTool(ch, kind);
   if (!tool) throw new GatherError(`You need a ${kind === 'mining' ? 'pickaxe' : 'fishing rod'}. The trader sells one.`);
-  if (GATHER.requireToolTier && tool.tier < tier) throw new GatherError(`Your ${tool.name} is too weak for these ${KIND[kind].spot}s.`);
+  if (GATHER.requireToolTier && tool.tier < tier) throw new GatherError(`Your ${tool.name} is too weak for these ${KIND[kind].spot}s. A Smith can forge a better one.`);
   const spots = spotsFor(ch, zoneId, kind, now);
   const spot = spots.findIndex(s => s.left > 0);
   if (spot < 0) throw new GatherError(`Every ${KIND[kind].spot} here is empty for now. They come back in ${Math.ceil((Math.min(...spots.map(s => s.refillAt)) - now) / 1000)} seconds.`);

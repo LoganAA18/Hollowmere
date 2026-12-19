@@ -148,6 +148,7 @@ const B = require('./bestiary');
 const G = require('./gear');
 const GA = require('./gather');
 const BR = require('./brew');
+const SM = require('./smith');
 
 // ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
@@ -268,7 +269,7 @@ const CLASSES = {
   },
 };
 
-const ITEMS = {
+const BASE_ITEMS = {
   // consumables
   tonic: { name: 'Marsh Tonic', type: 'consumable', heal: 30, price: 12, desc: 'Restores 30 HP.' },
   ether: { name: 'Glow Draught', type: 'consumable', mana: 15, price: 18, desc: 'Restores 15 MP.' },
@@ -300,7 +301,14 @@ const ITEMS = {
   ...GA.ITEMS,
   // brewing: potions, elixirs, companion feasts (brew.js)
   ...BR.ITEMS,
+  // smithing: graded gems, gem shards, forge fragments, tiered tools (smith.js)
+  ...SM.ITEMS,
 };
+// Gear with a maker, set gems or cracks has its own id (<base>~<maker>~<gems>~<cracks>, see
+// smith.js). ITEMS looks those up on demand, so they work everywhere a normal item id does.
+const ITEMS = new Proxy(BASE_ITEMS, {
+  get(t, k) { if (typeof k === 'string' && !(k in t) && k.includes('~')) return SM.dynamicItem(t, k); return t[k]; },
+});
 
 // Monsters. tameRate is the base chance at 0% HP; it scales down as HP rises.
 // Monsters, zones and loot live in bestiary.js. MONSTERS is a plain table of every monster

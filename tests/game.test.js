@@ -1478,3 +1478,106 @@ test('Breeder XP from caring: fights won with a companion, its level-ups, feedin
   assert.ok(b.log.some(l => /Breeder XP for raising/.test(l)));
   assert.equal(BR.BREEDER.xp.fightWin(30), 15);
 });
+
+// ---------- smithing (J5) ----------
+function smithSetup(level = 1) {
+  const SM = require('../server/game/smith');
+  const ch = C.createCharacter('Hammer', 'dwarf'); levelTo(ch, 10);
+  ch.job = { id: 'smithing', level, xp: 0 };
+  ch.pos = { map: 'reedhaven', x: 1, y: 1 };
+  return { SM, ch };
+}
+
+test('smithing: only Smiths forge, at a forge; forged gear says who made it and caps at Notable', () => {
+  const { SM, ch } = smithSetup(1);
+  const other = C.createCharacter('Nope', 'human'); other.pos = ch.pos;
+  assert.throws(() => SM.startForge(other, 'blade_t0', 0), /Only Smiths/);
+  assert.throws(() => SM.startForge(ch, 'blade_t0', 0), /missing/);
+  Object.assign(ch.inventory, { ore_t0: 8, hide: 2 });
+  const g = SM.startForge(ch, 'blade_t0', 0, () => 0.5);
+  assert.throws(() => SM.startForge(ch, 'blade_t1', 0), /level 10/);
+  const res = SM.finishForge(ch, g, true, C.removeItem, () => 0.999);
+  assert.match(res.item, /^g0_blade_(common|uncommon|rare|notable)~Hammer$/);
+  assert.equal(ch.inventory.ore_t0, 4);
+  const it = D.ITEMS[res.item];
+  assert.equal(it.maker, 'Hammer');
+  assert.match(it.desc, /Made by Hammer/);
+  assert.deepEqual(it.stats, D.ITEMS[it.baseId].stats);
+  // rarity never goes past Notable, even for a master on the mark
+  ch.job.level = 100;
+  for (let i = 0; i < 50; i++) { ch.inventory.ore_t0 = 4; ch.inventory.hide = 1; const r = SM.finishForge(ch, g, true, C.removeItem, Math.random); assert.ok(!/legendary|mythic/.test(r.item)); }
+  // forged gear equips and counts
+  C.addItem(ch, res.item, 1);
+  C.equip(ch, res.item);
+  assert.equal(ch.equipment.weapon, res.item);
+});
+
+test('smithing: tiered tools are needed for higher tier spots', () => {
+  const GA = require('../server/game/gather');
+  assert.equal(GA.GATHER.requireToolTier, true);
+  const { SM } = smithSetup();
+  assert.ok(SM.RECIPES.pickaxe_t3 && D.ITEMS.pickaxe_t3.tool === 'mining' && D.ITEMS.pickaxe_t3.tier === 3);
+});
+
+test('smithing: gem refining steps up a grade on the green zone, cracks into shards on a miss', () => {
+  const { SM, ch } = smithSetup(10);
+  ch.inventory.gem_t2 = 2;
+  assert.throws(() => SM.startRefine(ch, 'gem_t2', 0), /level 25/);
+  ch.job.level = 25;
+  const g = SM.startRefine(ch, 'gem_t2', 0, () => 0.5);
+  assert.ok(Math.abs((g.mark[1] - g.mark[0]) - 0.20) < 0.002, 'Cut zone is 20%');
+  const hit = SM.finishRefine(ch, g, true, C.addItem, C.removeItem);
+  assert.equal(hit.item, 'gem_t2_c'); assert.equal(ch.inventory.gem_t2_c, 1);
+  const g2 = SM.startRefine(ch, 'gem_t2_c', 0, () => 0.5);
+  assert.ok(Math.abs((g2.mark[1] - g2.mark[0]) - 0.12) < 0.002, 'Polished zone is 12%');
+  const miss = SM.finishRefine(ch, g2, false, C.addItem, C.removeItem, () => 0.1);
+  assert.equal(miss.shards, 3); assert.equal(ch.inventory.gem_t2_c, undefined);
+  ch.inventory.gemshard_t2 = 5;
+  SM.fuseShards(ch, 2, C.addItem, C.removeItem);
+  assert.equal(ch.inventory.gem_t2, 2); assert.equal(ch.inventory.gemshard_t2, undefined);
+});
+
+test('smithing: gem setting +1 to +10, cracks, shattering; a One of One only breaks', () => {
+  const { SM, ch } = smithSetup(50);
+  const base = 'g4_plate_rare';
+  C.addItem(ch, base, 1); ch.inventory.gem_t8_x = 1; ch.inventory.gem_t0 = 5;
+  // success: +1 with a Radiant Frost Diamond (Defense)
+  let r = SM.setGem(ch, base, 'gem_t8_x', D.ITEMS, C.addItem, C.removeItem, () => 0);
+  assert.ok(r.ok); assert.equal(r.item, 'g4_plate_rare~~8x');
+  const plus1 = D.ITEMS[r.item];
+  assert.equal(plus1.plus, 1); assert.match(plus1.name, /\+1$/);
+  const baseDef = D.ITEMS[base].stats.def;
+  assert.equal(plus1.stats.def, Math.round(baseDef * 1.06) + SM.gemBonus(8, 4, 4).def);
+  assert.equal(SM.setChance(0, 4), 1, 'Radiant adds 5 points');
+  // three fails: two cracks, then it shatters into fragments
+  r = SM.setGem(ch, r.item, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.equal(r.cracks, 1);
+  r = SM.setGem(ch, r.item, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.equal(r.cracks, 2); assert.match(D.ITEMS[r.item].desc, /2 cracks/);
+  r = SM.setGem(ch, r.item, 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.ok(r.shattered); assert.equal(ch.inventory.fragment, 3);
+  assert.ok(!Object.keys(ch.inventory).some(id => id.startsWith('g4_plate')));
+  // a One of One breaks into a relic instead of vanishing
+  C.addItem(ch, 'oo_tuskbreaker~~~2', 1);
+  r = SM.setGem(ch, 'oo_tuskbreaker~~~2', 'gem_t0', D.ITEMS, C.addItem, C.removeItem, () => 0.999);
+  assert.ok(r.broken); assert.equal(r.item, 'oo_tuskbreaker~~~B');
+  assert.equal(D.ITEMS[r.item].type, 'relic');
+  assert.ok(D.ITEMS[r.item].unique);
+  // junk ids don't resolve
+  assert.equal(D.ITEMS['g4_plate_rare~~9z'], undefined);
+  assert.equal(D.ITEMS['tonic~Hammer'], undefined);
+});
+
+test('smithing: world handlers forge, refine and set through the server', () => {
+  const { mk, world } = setup();
+  const a = mk('smith');
+  a.do({ t: 'char.create', name: 'Anvil', race: 'dwarf' });
+  const ch = world.online.get(a.id).ch;
+  ch.job = { id: 'smithing', level: 50, xp: 0 };
+  Object.assign(ch.inventory, { ore_t0: 4, hide: 1, gem_t0: 1 });
+  a.do({ t: 'forge.start', recipe: 'blade_t0' });
+  assert.ok(a.last('forge'));
+  a.do({ t: 'forge.finish', tap: null });
+  // too soon: the server refuses
+  assert.match(a.last('error').message, /Not done/);
+});

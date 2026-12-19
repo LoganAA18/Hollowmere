@@ -9,6 +9,7 @@ const Gear = require('./gear');
 const Jobs = require('./jobs');
 const Gather = require('./gather');
 const Brew = require('./brew');
+const Smith = require('./smith');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -103,6 +104,7 @@ class World {
       clan: p.clanId ? this.clanInfo(p.clanId) : null,
       battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       content: p.ch ? null : this.creationContent(),
+      defs: p.ch ? defsFor([...Object.keys(p.ch.inventory || {}), ...Object.values(p.ch.equipment || {}).filter(Boolean)]) : {},
     });
   }
 
@@ -129,6 +131,7 @@ class World {
       effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
+      smith: Smith.content(),
       jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone }, recipes: Brew.recipeList(), stations: Brew.BREW.stations },
       tame: { qualities: require('./data').TAME.qualities.map(q => ({ id: q.id, name: q.name })), breed: { up: require('./data').TAME.breed.up, same: require('./data').TAME.breed.same, mythicFromLegendary: require('./data').TAME.breed.mythicFromLegendary } },
     };
@@ -282,13 +285,32 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
   const n = Number(v);
   if (!Number.isInteger(n) || n < min || n > max) throw new C.GameError(`${label} must be a whole number from ${min} to ${max}.`);
   return n;
+}
+
+function smithCall(fn) {
+  try { return fn(); } catch (e) { if (e instanceof Smith.SmithError) throw new C.GameError(e.message); throw e; }
+}
+// Ends a timed minigame session (forging, refining) and returns it.
+function takeSession(p, key, now, missing) {
+  const g = p[key];
+  if (!g) throw new C.GameError(missing);
+  if (now - g.startedAt < g.durationMs - Smith.SMITH.earlyMs) throw new C.GameError('Not done yet.');
+  p[key] = null;
+  return g;
+}
+// Item info for dynamic gear ids (made by, gems, cracks) the client can't find in content.
+const defOf = id => (id && id.includes('~') && ITEMS[id] ? ITEMS[id] : null);
+function defsFor(ids) {
+  const out = {};
+  for (const id of ids) { const d = defOf(id); if (d) out[id] = d; }
+  return out;
 }
 
 const HANDLERS = {
@@ -573,6 +595,55 @@ const HANDLERS = {
     p.send({ t: 'brew.done', recipe: g.recipe, hit, item: res.item, qty: res.qty, kept: got, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
   },
 
+  // ---- smithing (step J5) ----
+  'forge.start'(p, { recipe }) {
+    p.forging = smithCall(() => Smith.startForge(p.ch, recipe, this.now(), this.rng));
+    const g = p.forging;
+    p.send({ t: 'forge', game: { recipe: g.recipe, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'forge.finish'(p, { tap }) {
+    const g = takeSession(p, 'forging', this.now(), 'Start forging first.');
+    const hit = Gather.hitMark(g, tap, this.now());
+    const res = smithCall(() => Smith.finishForge(p.ch, g, hit, C.removeItem, this.rng));
+    const kept = C.addItem(p.ch, res.item, 1);
+    const log = C.gainJobXp(p.ch, res.xp);
+    const it = ITEMS[res.item];
+    if (it.rarity === 'notable') this.systemChat(`${p.ch.name} forged a Notable ${it.name}!`);
+    p.send({ t: 'forge.done', recipe: g.recipe, hit, item: res.item, def: defOf(res.item), kept, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+  },
+  'refine.start'(p, { gem }) {
+    p.refining = smithCall(() => Smith.startRefine(p.ch, gem, this.now(), this.rng));
+    const g = p.refining;
+    p.send({ t: 'refine', game: { gem: g.gem, grade: g.grade, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'refine.finish'(p, { tap }) {
+    const g = takeSession(p, 'refining', this.now(), 'Start refining first.');
+    const hit = Gather.hitMark(g, tap, this.now());
+    const res = smithCall(() => Smith.finishRefine(p.ch, g, hit, C.addItem, C.removeItem, this.rng));
+    const log = C.gainJobXp(p.ch, res.xp);
+    if (hit && g.grade === Smith.GRADES.length - 1) this.systemChat(`${p.ch.name} refined a ${ITEMS[res.item].name}!`);
+    p.send({ t: 'refine.done', gem: g.gem, hit, item: res.item, shards: res.shards || 0, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+  },
+  'gem.fuse'(p, { tier }) {
+    const gem = smithCall(() => Smith.fuseShards(p.ch, tier, C.addItem, C.removeItem));
+    p.send({ t: 'toast', message: `The shards fuse into a ${ITEMS[gem].name}.` });
+  },
+  'gem.set'(p, { item, gem }) {
+    if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
+    const res = smithCall(() => Smith.setGem(p.ch, item, gem, ITEMS, C.addItem, C.removeItem, this.rng));
+    const log = C.gainJobXp(p.ch, res.xp);
+    const name = ITEMS[item].name;
+    let message;
+    if (res.ok) message = `The gem takes! ${ITEMS[res.item].name}.`;
+    else if (res.shattered) message = `The ${name} cracks a third time and shatters. You keep ${res.fragments} Forge ${res.fragments === 1 ? 'Fragment' : 'Fragments'}.`;
+    else if (res.broken) message = `The ${name} breaks. A One of One is never lost: it is now a broken relic.`;
+    else message = `The gem shatters and the ${name} cracks (${res.cracks} of ${Smith.MAX_CRACKS}).`;
+    if (res.ok && res.plus >= 7) this.systemChat(`${p.ch.name} set a gem: ${ITEMS[res.item].name}!`);
+    p.send({ t: 'gem.done', ...res, def: res.item ? defOf(res.item) : null, message, log });
+  },
+
   'fight.leave'(p) {
     if (p.battle && !p.battle.over) throw new C.GameError('Finish the fight or flee first.');
     p.battle = null;
@@ -580,7 +651,8 @@ const HANDLERS = {
 
   // ---- player market ----
   'market.browse'(p) {
-    p.send({ t: 'market', listings: this.store.q.listings.all() });
+    const listings = this.store.q.listings.all();
+    p.send({ t: 'market', listings, defs: defsFor(listings.map(l => l.item)) });
     return false;
   },
   'market.list'(p, { item, qty, price }) {
@@ -663,7 +735,7 @@ const HANDLERS = {
   },
   'trade.list'(p) {
     const rows = this.store.q.tradesFor.all(p.ch.name, p.ch.name).map(r => ({ ...r, give: JSON.parse(r.give), want: JSON.parse(r.want) }));
-    p.send({ t: 'trades', trades: rows });
+    p.send({ t: 'trades', trades: rows, defs: defsFor(rows.flatMap(r => [...Object.keys(r.give.items || {}), ...Object.keys(r.want.items || {})])) });
     return false;
   },
   'trade.offer'(p, { to, give, want }) {
