@@ -5,7 +5,7 @@
 // Each monster turn, a monster looks at the fight and scores what it could do (attack, or
 // one of its ready moves) by how much it helps it win right now:
 //   - goes for the kill: a hurt player draws the pack, and big hits are worth more on them
-//   - heals when hurt, mends the friend about to fall, shields after a heavy hit
+//   - heals and shields go to the most hurt monster in the pack (itself included)
 //   - hexes you only with an ailment you don't already have; happily stacks poison on bleed
 //   - calls for help when outnumbered or losing
 //   - never winds up a big blow into a raised guard; uses it when you're open
@@ -54,13 +54,18 @@ function score(ctx) {
   const reach = frac(target) < AI.killBelow ? 1.5 : 1;
   if (!mv) return reach; // basic attack
   const missing = 1 - frac(foe);
+  // heals and shields go to the most hurt monster in the pack (Logan 2026-12-19)
+  const worstOf = list => list.reduce((a, f) => (frac(f) < frac(a) ? f : a), list[0]);
   switch (mv.kind) {
-    case 'heal': return 0.5 + 3 * missing;
-    case 'mend': {
-      const worst = ctx.allies.reduce((a, f) => (frac(f) < frac(a) ? f : a), ctx.allies[0]);
-      return 0.5 + 3.5 * (1 - frac(worst));
+    case 'heal': return 0.5 + 3 * (1 - frac(worstOf(ctx.allies)));
+    case 'mend': return 0.5 + 3.5 * (1 - frac(worstOf(ctx.allies)));
+    case 'shield': {
+      const open = ctx.allies.filter(f => !mv.effects.every(e => has(f, e.id)));
+      if (!open.length) return 0;
+      const w = worstOf(open);
+      // shield the friend about to fall, or itself after a heavy hit / against a buffed-up player
+      return 0.4 + 2 * (1 - frac(w)) + (w === foe && ctx.hitHard ? 0.8 : 0) + (ctx.powered ? 0.6 : 0);
     }
-    case 'shield': return 0.4 + (ctx.hitHard ? 0.8 : 0) + (ctx.powered ? 0.6 : 0);
     case 'enrage': return 3;
     case 'call': return 0.8 + 0.4 * Math.max(0, ctx.playerSide.length - ctx.allies.length + 1) + (frac(foe) < 0.5 ? 0.5 : 0);
     case 'rally': return 0.3 + 0.4 * ctx.allies.filter(f => !mv.effects.every(e => has(f, e.id))).length;

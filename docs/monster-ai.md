@@ -27,6 +27,13 @@ normal 60%, elite 80%, boss 95%, plus a bit per level (+25% at Lv 100).
 **Desperation**: the more the monsters' side is losing (HP share), the harder they fight: up to 50%
 more special moves and sharper picks. Even or ahead: no change.
 
+## Pack teamwork (Logan 2026-12-19)
+
+Monsters that can heal heal the **most hurt monster in the pack** (itself included), and monsters that
+can defend (Shell Up, Warding Glow) **shield the most hurt monster** that isn't shielded yet
+("The Mire Beetle uses Shell Up to shield the Reedskulk."). In mock fights against packs of 4,
+monsters heal or shield about twice as often as before.
+
 ## Party fights: focus fire
 
 Each round the pack picks a **focus**: the weakest link, i.e. the player easiest to knock out
@@ -43,6 +50,17 @@ Taunting Roar), so a tank can pull the pack off the healer.
 - Party fights (simple bot play, 3 players): players get knocked out far more often because the pack
   focuses one of them (e.g. Dune Sea 10% → 31%, Frostfang 13% → 51%), and party wins drop late
   (Frostfang 94% → 81%, Ashfall 60% → 45%). Real players can answer with taunts, heals and revives.
+
+## Mock fights: plain stats, no gear (`node tools/balance/mock.js`, report in `monster-ai-mock.md`)
+
+A Human of each class with no weapon, armor or charm, solo against packs of 1-4 mock monsters at their
+level (one per role, with that role's usual moves; the monsters' gear assumption taken out).
+
+- Solo packs are still easy (93-100% wins), because a pack's monsters are each made much weaker
+  (`GROUP` in `bestiary.js`: in a pack of 4, each has 45% HP and 65% hit). The smarter pack adds
+  1-3 points of HP lost and longer fights, but the stat split decides most of it.
+- With a tougher split (pack of 4 at 60% HP / 80% hit, not in the game) packs bite: 4-packs at
+  Lv 100 drop to 66% wins with the new brain (74% with the old logic), and the brain matters more.
 
 ## Open questions for Logan
 

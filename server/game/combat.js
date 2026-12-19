@@ -667,9 +667,10 @@ function moveReady(ch, b, foe, id, player) {
   const hurt = u => u.hp / u.maxHp;
   const once = () => foe.once.includes(id);
   switch (mv.kind) {
-    case 'heal': return hurt(foe) < 0.5;
+    // with the brain, heals and shields go to the most hurt monster in the pack (Logan 2026-12-19)
+    case 'heal': return AI.enabled ? liveFoes(b).some(f => hurt(f) < 0.5) : hurt(foe) < 0.5;
     case 'mend': return liveFoes(b).some(f => hurt(f) < 0.6);
-    case 'shield': return !mv.effects.every(e => hasEffect(foe, e.id));
+    case 'shield': return AI.enabled ? !!shieldTarget(b, foe, mv) : !mv.effects.every(e => hasEffect(foe, e.id));
     case 'enrage': return !once() && hurt(foe) < mv.below;
     // at most one call per fight (two for a boss), and helpers can't call more help
     case 'call': return !once() && b.round >= 2 && liveFoes(b).length < (b.maxFoes || MAX_FOES) && !!foe.zone && (b.calls || 0) < (foe.boss ? 2 : 1);
@@ -679,6 +680,14 @@ function moveReady(ch, b, foe, id, player) {
   }
 }
 
+// The most hurt monster in the pack (lowest HP share).
+function mostHurt(b, pred = () => true) {
+  const list = liveFoes(b).filter(pred);
+  return list.length ? list.reduce((a, f) => (f.hp / f.maxHp < a.hp / a.maxHp ? f : a)) : null;
+}
+// Who a shield move protects: the most hurt monster that doesn't have it yet.
+function shieldTarget(b, foe, mv) { return mostHurt(b, f => !mv.effects.every(e => hasEffect(f, e.id))); }
+
 function doMove(ch, b, foe, id, rng, player) {
   const mv = B.MOVES[id];
   if (mv.cd) foe.cds[id] = b.round + mv.cd + 1;
@@ -686,19 +695,23 @@ function doMove(ch, b, foe, id, rng, player) {
   const who = `The ${foe.name}`;
   switch (mv.kind) {
     case 'heal': {
-      const amt = Math.round(foe.maxHp * mv.pct * (foe.boss ? 0.5 : 1)); // bosses have huge HP pools
-      foe.hp = Math.min(foe.maxHp, foe.hp + amt);
-      b.log.push(`${who} uses ${mv.name} and recovers ${amt} HP.`); break;
+      const t = AI.enabled ? mostHurt(b) || foe : foe;
+      const amt = Math.round(t.maxHp * mv.pct * (t.boss ? 0.5 : 1)); // bosses have huge HP pools
+      t.hp = Math.min(t.maxHp, t.hp + amt);
+      b.log.push(t === foe ? `${who} uses ${mv.name} and recovers ${amt} HP.` : `${who} uses ${mv.name} on the ${t.name}: it recovers ${amt} HP.`); break;
     }
     case 'mend': {
       const t = liveFoes(b).reduce((a, f) => (hurt(f) < hurt(a) ? f : a));
       const amt = Math.round(t.maxHp * mv.pct * (t.boss ? 0.5 : 1)); t.hp = Math.min(t.maxHp, t.hp + amt);
       b.log.push(`${who} uses ${mv.name}: ${t === foe ? 'itself' : 'the ' + t.name} recovers ${amt} HP.`); break;
     }
-    case 'shield': case 'enrage':
-      for (const e of mv.effects) addEffect(ch, b, foe, e);
+    case 'shield': case 'enrage': {
+      const t = mv.kind === 'shield' && AI.enabled ? shieldTarget(b, foe, mv) || foe : foe;
+      for (const e of mv.effects) addEffect(ch, b, t, e);
+      if (t !== foe) { b.log.push(`${who} uses ${mv.name} to shield the ${t.name}.`); break; }
       if (mv.kind === 'enrage') foe.once.push(id);
       b.log.push(mv.kind === 'enrage' ? `${who} flies into a rage!` : `${who} uses ${mv.name}.`); break;
+    }
     case 'rally':
       for (const f of liveFoes(b)) for (const e of mv.effects) addEffect(ch, b, f, e);
       b.log.push(`${who} lets out a ${mv.name}! Its allies are inspired.`); break;

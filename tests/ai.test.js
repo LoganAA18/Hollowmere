@@ -70,8 +70,23 @@ test('ai: scoring prefers the kill, skips a hex you already have', () => {
   const base = { foe: { f: 1 }, target: { f: 1, fx: ['bleed'] }, frac, has, allies: [{ f: 1 }], playerSide: [{}], hitHard: false, powered: false };
   assert.ok(MAI.score({ ...base, mv: B.MOVES.rend }) < 1, 'bleeding you again is worth less than a plain hit');
   assert.ok(MAI.score({ ...base, target: { f: 0.2 } }) > MAI.score(base), 'a player in reach is worth more');
-  assert.ok(MAI.score({ ...base, foe: { f: 0.2 }, mv: B.MOVES.lick }) > 2, 'heal is worth a lot at 20% HP');
+  const hurtFoe = { f: 0.2 };
+  assert.ok(MAI.score({ ...base, foe: hurtFoe, allies: [hurtFoe], mv: B.MOVES.lick }) > 2, 'heal is worth a lot at 20% HP');
+  assert.ok(MAI.score({ ...base, allies: [{ f: 1 }, { f: 0.2 }], mv: B.MOVES.shell }) > 1.5, 'shielding a friend about to fall is worth a lot');
   assert.equal(MAI.choose([{ id: null, value: 1 }, { id: 'x', value: 3 }], 1, () => 0.5).id, 'x');
   const w = MAI.weakest([{ key: 'tank', f: 0.5 }, { key: 'healer', f: 0.6 }], { frac, toughness: u => (u.key === 'tank' ? 300 : 100), healer: u => u.key === 'healer' });
   assert.equal(w.key, 'healer', 'the squishy healer goes first');
+});
+
+test('ai: healers heal and shielders shield the most hurt monster in the pack', () => {
+  withMove('lick', { chance: 1 }, () => withMove('shell', { chance: 1 }, () => {
+    const ch = hero(); ch.alloc.vit = 200; C.rest(ch);
+    const healer = brute('f0', { name: 'Healer', str: 1, agi: 999, moves: ['lick'] });
+    const shielder = brute('f1', { name: 'Shielder', str: 1, agi: 998, moves: ['shell'] });
+    const hurt = brute('f2', { name: 'Hurt One', str: 1, agi: 1 }); hurt.hp = 500; // 10% HP
+    const b = Combat.startBattle(ch, 'mossbarrow', () => 0.5, { units: [healer, shielder, hurt] });
+    assert.ok(b.log.some(l => /uses Lick Wounds on the Hurt One/.test(l)), b.log.join('\n'));
+    assert.ok(b.log.some(l => /uses Shell Up to shield the Hurt One/.test(l)), b.log.join('\n'));
+    assert.ok(b.foes[2].effects.some(e => e.id === 'guard'));
+  }));
 });
