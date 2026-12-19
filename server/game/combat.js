@@ -795,7 +795,8 @@ function act(ch, b, action, rng = Math.random) {
       if (it.heal) { const before = ch.hp; ch.hp = Math.min(s.hp, ch.hp + it.heal); b.log.push(`${Me} ${v('drink', 'drinks')} a ${it.name} and ${v('recover', 'recovers')} ${ch.hp - before} HP.`); }
       if (it.mana) { const before = ch.mp; ch.mp = Math.min(s.mp, ch.mp + it.mana); b.log.push(`${Me} ${v('drink', 'drinks')} a ${it.name} and ${v('recover', 'recovers')} ${ch.mp - before} MP.`); }
       if (it.morsel) { const t = pick(); b.morsel = b.morsel || {}; b.morsel[t.key] = Math.max(b.morsel[t.key] || 0, it.morsel); b.log.push(`${Me} ${v('toss', 'tosses')} a ${it.name}. The ${t.name} gobbles it up. It ${tameHint(ch, b, t)}`); }
-      if (it.tame) { const t = pick(); b.tameBonus[t.key] = (b.tameBonus[t.key] || 0) + it.tame; b.log.push(`${Me} ${v('toss', 'tosses')} a ${it.name}. The ${t.name} sniffs at it. It ${tameHint(ch, b, t)}`); }
+      // lures don't stack (Logan, 2026-12-19): only the best lure tossed at a monster counts
+      if (it.tame) { const t = pick(); b.lure = b.lure || {}; b.lure[t.key] = Math.max(b.lure[t.key] || 0, it.tame); b.log.push(`${Me} ${v('toss', 'tosses')} a ${it.name}. The ${t.name} sniffs at it. It ${tameHint(ch, b, t)}`); }
       break;
     }
     case 'tame': {
@@ -1054,7 +1055,7 @@ function tameChance(ch, b, t) {
   p -= Math.max(0, (t.level || 0) - ch.level) * T.levelGapPenalty;
   if (t.effects.some(e => T.disabledEffects.includes(e.id))) p += T.disabledBonus;
   const pu = playerOf(b, ch); // clan Stable bonus: this player's own
-  p += (b.tameBonus[t.key] || 0) + ((b.morsel && b.morsel[t.key]) || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus + ((pu && pu.clanTame) || 0);
+  p += (b.tameBonus[t.key] || 0) + ((b.lure && b.lure[t.key]) || 0) + ((b.morsel && b.morsel[t.key]) || 0) + ((cls && cls.tameBonus) || 0) + C.stats(ch).tameBonus + ((pu && pu.clanTame) || 0);
   return Math.max(0, Math.min(T.cap, p));
 }
 
@@ -1087,7 +1088,7 @@ function defeat(ch, b) {
   syncPet(ch, b);
   b.petSettled = true;
   C.rest(ch); // you and your companions wake rested
-  b.log.push(`You collapse. You wake at ${REST_SPOTS[ch.restSpot].name}, short ${gold} gold and ${xp} XP.`);
+  b.log.push(`You collapse. You wake at ${REST_SPOTS[ch.restSpot].name}, short ${gold} gold and ${xp} XP.${ch.bank ? ' Your gold in the bank is safe.' : ''}`);
   b.over = true; b.result = 'defeat'; b.turn = null;
 }
 

@@ -39,6 +39,7 @@
     tab: 'town', socialTab: 'chat', chatChannel: 'global', chatDraft: '',
     pub: null, pubDraft: '', // the pub you are sitting in: { id, name, people, messages }
     createPick: { race: null, name: '' },
+    chars: null, charsMax: 3, creating: false, charId: load('hm.char'), // character select (up to 3 per account)
     spend: {}, // stat points picked on the Hero page but not confirmed yet
     sheet: null, target: null,
     map: { id: null, obj: null, loading: null, pending: null, place: null },
@@ -86,6 +87,7 @@
       case 'kicked': S.token = null; store('hm.token', null); toast(m.reason, true); render(); break;
       case 'state': {
         const wasBattle = S.battle, wasMe = S.me;
+        if (m.me) S.creating = false;
         S.me = m.me; S.clan = m.clan; S.battle = m.battle; S.party = m.party || null; S.creation = m.content || S.creation;
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
@@ -93,6 +95,17 @@
         break;
       }
       case 'content': S.content = m.content; render(); break;
+      case 'char.playing': S.charId = String(m.id); store('hm.char', S.charId); break;
+      case 'chars': {
+        S.chars = m.chars; S.charsMax = m.max || 3; S.creation = m.content || S.creation;
+        Object.assign(S, { me: null, battle: null, clan: null, party: null, sheet: null, pub: null });
+        if (m.switched) { S.charId = null; store('hm.char', null); S.tab = 'town'; }
+        // reconnecting: go straight back to the character you were playing
+        const again = S.charId && m.chars.find(c => String(c.id) === String(S.charId));
+        if (again) send({ t: 'char.play', id: again.id });
+        render();
+        break;
+      }
       case 'online': S.online = m.players; if (S.tab === 'social') render(); break;
       case 'chat.history': S.chat[m.channel === 'global' ? 'global' : 'clan'] = m.messages; render(); break;
       case 'chat': {
@@ -195,7 +208,12 @@
     if (!S.token) return app.append(authScreen());
     if (!S.connected && !S.me) return app.append(h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'muted' }, 'Connecting...')));
     if (!S.connected) app.append(h('div', { class: 'conn' }, 'Reconnecting...'));
-    if (!S.me) { if (S.creation) app.append(createScreen()); return; }
+    if (!S.me) {
+      if (S.chars && S.charId && S.chars.some(c => String(c.id) === String(S.charId))) return app.append(h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'muted' }, 'Loading...')));
+      if (S.chars && S.chars.length && !S.creating) return app.append(charsScreen());
+      if (S.creation) app.append(createScreen());
+      return;
+    }
     if (!S.content) return;
     app.append(topBar());
     const screen = h('main', { class: 'screen' });
@@ -268,6 +286,22 @@
       h('div', { class: 'card' }, form));
   }
 
+  // ---------- character select: up to 3 characters per account ----------
+  function playChar(id) { S.charId = String(id); store('hm.char', S.charId); send({ t: 'char.play', id }); render(); }
+  function charsScreen() {
+    const room = S.chars.length < S.charsMax;
+    return h('div', { class: 'screen', style: 'padding-bottom:32px' },
+      h('h1', { style: 'margin-top:20px' }, 'Your characters'),
+      h('p', { class: 'muted' }, `An account holds up to ${S.charsMax} characters. Each keeps its own gold, items, companions and bank: nothing moves between them.`),
+      h('div', { class: 'list' }, S.chars.map(c => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => playChar(c.id) }, 'Play'))))),
+      room ? h('button', { class: 'btn block', style: 'margin-top:16px', onclick: () => { S.creating = true; S.createPick = { race: null, name: '' }; render(); } }, `New character (${S.chars.length}/${S.charsMax})`)
+        : h('p', { class: 'muted small', style: 'margin-top:16px' }, `All ${S.charsMax} slots are used.`),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
+  }
+  function switchChar() { S.charId = null; store('hm.char', null); send({ t: 'char.switch' }); }
+
   // ---------- character creation ----------
   function createScreen() {
     const c = S.creation, pick = S.createPick;
@@ -285,7 +319,8 @@
         h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)), h('p', { class: 'small' }, h('b', null, r.signature), ` · ${r.passive} ${r.twist}`))))),
       h('div', { class: 'section-title' }, 'Name'), name,
       h('button', { class: 'btn primary block', style: 'margin-top:16px', disabled: !ready,
-        onclick: () => send({ t: 'char.create', name: pick.name, race: pick.race }) }, ready ? 'Begin' : 'Pick a people'),
+        onclick: () => { S.charId = null; send({ t: 'char.create', name: pick.name, race: pick.race }); } }, ready ? 'Begin' : 'Pick a people'),
+      S.chars && S.chars.length ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { S.creating = false; render(); } }, 'Back to your characters') : null,
       h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
   }
 
@@ -395,6 +430,7 @@
   function openPlace(m) {
     switch (m.action) {
       case 'inn': S.innName = m.name; S.sheet = 'inn'; break;
+      case 'bank': S.bankName = m.name; S.sheet = 'bank'; break;
       case 'pub': S.sheet = 'pub'; break;
       case 'shop': S.shopName = m.name; S.shopId = m.shop || 'trader'; S.sheet = 'shop'; break;
       case 'market': S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); break;
@@ -416,6 +452,8 @@
         place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.innName = null; S.sheet = 'inn'; render(); } }, 'Rest')),
         place("Odd Marten's Stall", 'Supplies, simple gear, and he buys anything.',
           h('button', { class: 'btn sm', onclick: () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); } }, 'Trade')),
+        place('Bank', `${S.me.bank || 0} g kept safe. Gold here is never lost when you fall.`,
+          h('button', { class: 'btn sm', onclick: () => { S.bankName = null; S.sheet = 'bank'; render(); } }, 'Open')),
         place('Market Board', 'Buy from and sell to other players.',
           h('button', { class: 'btn sm', onclick: () => { S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); render(); } }, 'Open')),
         place('Clan Hall', S.clan ? `You belong to ${S.clan.name}.` : 'Found or join a clan.',
@@ -838,7 +876,8 @@
           h('div', { class: 'meta' }, h('b', null, `${S.content.monsters[e.id].name} egg`), h('span', { class: 'muted small' }, left > 0 ? `Hatches in ${Math.ceil(left / 60000)} min` : 'Ready to hatch!')),
           h('div', { class: 'actions' }, m.breeder ? h('button', { class: 'btn sm primary', disabled: left > 0, onclick: () => send({ t: 'stable.hatch', eid: e.eid }) }, 'Hatch') : h('span', { class: 'muted small' }, 'Needs a Breeder')));
       }))] : null,
-      h('button', { class: 'btn block', style: 'margin-top:24px', onclick: logout }, 'Sign out'));
+      h('button', { class: 'btn block', style: 'margin-top:24px', onclick: switchChar }, 'Switch character'),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
   }
 
   // ---------- growth: stat points, class, path ----------
@@ -1523,6 +1562,7 @@
     else if (S.sheet === 'hire') body = hireCrafterSheet();
     else if (S.sheet === 'supply') body = supplySheet(close);
     else if (S.sheet === 'inn') body = innSheet(close);
+    else if (S.sheet === 'bank') body = bankSheet();
     else if (S.sheet === 'pub') body = pubSheet();
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
     else if (S.sheet.clanMember) body = clanMemberSheet(S.sheet.clanMember, close);
@@ -1538,6 +1578,22 @@
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
       h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
+  }
+
+  // Bank: gold here is safe when you fall; a defeat takes 20% of the gold you carry.
+  function bankSheet() {
+    const m = S.me, loss = Math.round(100 * ((S.content.rules && S.content.rules.defeat && S.content.rules.defeat.goldLoss) || 0.2));
+    const amt = h('input', { type: 'number', min: 1, placeholder: 'Amount' });
+    const val = () => Number(amt.value) || 0;
+    return h('div', null, h('h2', null, S.bankName || 'The Bank'),
+      h('p', { class: 'muted' }, `Gold in the bank is never lost. If you fall in a fight you lose ${loss}% of the gold you carry, so bank what you don't need on you.`),
+      h('div', { class: 'row', style: 'gap:16px;justify-content:flex-start' }, h('span', null, 'Carried: ', h('span', { class: 'gold' }, `${m.gold} g`)), h('span', null, 'In the bank: ', h('span', { class: 'gold' }, `${m.bank || 0} g`))),
+      h('label', null, 'Amount'), amt,
+      h('div', { class: 'btnrow', style: 'margin-top:8px' },
+        h('button', { class: 'btn sm primary', onclick: () => send({ t: 'bank.deposit', gold: val() }) }, 'Deposit'),
+        h('button', { class: 'btn sm', onclick: () => send({ t: 'bank.withdraw', gold: val() }) }, 'Withdraw'),
+        h('button', { class: 'btn sm', onclick: () => send({ t: 'bank.deposit', gold: 'all' }) }, 'Deposit all'),
+        h('button', { class: 'btn sm', onclick: () => send({ t: 'bank.withdraw', gold: 'all' }) }, 'Withdraw all')));
   }
 
   function innSheet() {
@@ -1646,7 +1702,8 @@
   async function logout() {
     const token = S.token;
     S.token = null; store('hm.token', null);
-    Object.assign(S, { me: null, battle: null, content: null, creation: null, sheet: null, tab: 'town' });
+    Object.assign(S, { me: null, battle: null, content: null, creation: null, sheet: null, tab: 'town', chars: null, charId: null, creating: false });
+    store('hm.char', null);
     if (S.ws) { const ws = S.ws; S.ws = null; ws.close(); }
     fetch('api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {});
     render();

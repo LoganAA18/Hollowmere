@@ -5,6 +5,7 @@ const path = require('node:path');
 const { WebSocketServer } = require('ws');
 const DB = require('./db');
 const { World } = require('./game/world');
+const { GameError } = require('./game/character');
 
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
@@ -98,10 +99,33 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     const token = new URL(req.url, 'http://x').searchParams.get('token');
     const row = token && store.q.sessionUser.get(DB.hashToken(token));
     if (!row) { ws.send(JSON.stringify({ t: 'auth.failed' })); return ws.close(); }
-    const userId = row.user_id;
+    const accountId = row.user_id;
     const send = msg => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
-    const player = world.connect(userId, send);
-    player.close = () => ws.close();
+    // An account holds up to 3 characters. Until one is picked, the socket sits in the
+    // character select ("lobby"); then every message goes to the world as that character.
+    let charId = null;
+    const lobby = (extra = {}) => send({ t: 'chars', chars: world.accountChars(accountId), max: world.maxChars, content: world.creationContent(), ...extra });
+    const play = id => {
+      if (!world.accountChars(accountId).some(c => c.id === id)) return send({ t: 'error', message: 'Not your character.' });
+      if (charId != null) world.disconnect(charId, send);
+      charId = id;
+      send({ t: 'char.playing', id });
+      const player = world.connect(id, send, { accountId });
+      player.close = () => ws.close();
+      world.handle(id, { t: 'hello' }); // content, chat history, map
+    };
+    lobby();
+    const lobbyMsg = msg => {
+      try {
+        if (msg.t === 'chars.list' || msg.t === 'hello') return lobby();
+        if (msg.t === 'char.play') return play(Number(msg.id));
+        if (msg.t === 'char.create') return play(world.newCharacter(accountId, msg.name, msg.race));
+        send({ t: 'error', message: 'Pick a character first.', ref: msg.t });
+      } catch (e) {
+        if (!(e instanceof GameError)) console.error(e);
+        send({ t: 'error', message: e instanceof GameError ? e.message : 'Something went wrong.', ref: msg.t });
+      }
+    };
     let tokens = 20, last = Date.now();
     ws.on('message', raw => {
       // simple token bucket: 20 messages, refills 12 per second (walking sends a message per step)
@@ -109,9 +133,12 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
       if (tokens < 1) return send({ t: 'error', message: 'Too fast.' });
       tokens -= 1;
       let msg; try { msg = JSON.parse(raw); } catch { return; }
-      world.handle(userId, msg);
+      if (!msg || typeof msg.t !== 'string') return;
+      if (msg.t === 'char.switch') { if (charId != null) world.disconnect(charId, send); charId = null; return lobby({ switched: true }); }
+      if (charId == null) return lobbyMsg(msg);
+      world.handle(charId, msg);
     });
-    ws.on('close', () => world.disconnect(userId, send));
+    ws.on('close', () => { if (charId != null) world.disconnect(charId, send); });
   });
 
   return { server, world, store, close: () => {
