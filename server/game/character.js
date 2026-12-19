@@ -30,7 +30,7 @@ function createCharacter(name, raceId) {
     alloc: zeroStats(), points: 0, freeReset: false,
     inventory: { tonic: 3 },
     equipment: { weapon: null, armor: null, charm: null },
-    pets: [], activePet: null, stable: [], stableSlots: 2,
+    pets: [], activePet: null, stable: [], stableSlots: 2, eggs: [],
     zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
   };
@@ -207,6 +207,84 @@ function roomForPet(ch) {
   if ((ch.stable || []).length < stableSlots(ch)) return 'stable';
   return null;
 }
+
+// ---------- breeding ----------
+const QUALITY_ORDER = () => T.qualities.map(q => q.id);
+function findPet(ch, uid) { return [...ch.pets, ...(ch.stable || [])].find(x => x.uid === uid); }
+function breedFee(a, b) { return T.breed.feePerLevel * ((a.level || 1) + (b.level || 1)); }
+function rollBabyQuality(qa, qb, rng) {
+  const order = QUALITY_ORDER();
+  const ia = order.indexOf(qa), ib = order.indexOf(qb);
+  const hi = Math.max(ia, ib), lo = Math.min(ia, ib);
+  const r = rng();
+  if (order[hi] === 'legendary' && order[lo] === 'legendary') return r < T.breed.mythicFromLegendary ? 'mythic' : 'legendary';
+  if (r < T.breed.up) return order[Math.min(hi + 1, order.indexOf('legendary'))]; // Mythic only from two Legendaries
+  if (r < T.breed.up + T.breed.same) return order[hi];
+  return order[lo];
+}
+function breedPets(ch, uidA, uidB, now, rng = Math.random) {
+  const B = T.breed;
+  if (uidA === uidB) throw new GameError('Pick two different companions.');
+  const a = findPet(ch, uidA), b = findPet(ch, uidB);
+  if (!a || !b) throw new GameError('No such companion.');
+  if (a.id !== b.id) throw new GameError('Only two of the same kind can breed.');
+  for (const p of [a, b]) {
+    if ((p.level || 1) < B.minLevel) throw new GameError(`${p.nickname} must be level ${B.minLevel} or higher.`);
+    if ((p.bond || 1) < B.minBond) throw new GameError(`${p.nickname} needs bond ${B.minBond} or higher.`);
+    if ((p.breeds || 0) >= B.lifetime) throw new GameError(`${p.nickname} has bred ${B.lifetime} times already.`);
+    if ((p.breedReadyAt || 0) > now) throw new GameError(`${p.nickname} is still resting from breeding.`);
+  }
+  ch.eggs = ch.eggs || [];
+  if (ch.eggs.length >= B.maxEggs) throw new GameError(`You can only keep ${B.maxEggs} eggs at once.`);
+  const fee = breedFee(a, b);
+  if (ch.gold < fee) throw new GameError(`Breeding these two costs ${fee} gold.`);
+  if ((ch.inventory.beasttreat || 0) < B.treats) throw new GameError('Breeding needs a Beast Treat.');
+  removeItem(ch, 'beasttreat', B.treats);
+  ch.gold -= fee;
+  for (const p of [a, b]) { p.breeds = (p.breeds || 0) + 1; p.breedReadyAt = now + B.restMs; }
+  const egg = { eid: now.toString(36) + Math.floor(rng() * 1e6).toString(36), id: a.id, quality: rollBabyQuality(a.quality, b.quality, rng), hatchAt: now + B.hatchMs };
+  ch.eggs.push(egg);
+  return { egg, fee };
+}
+function hatchEgg(ch, eid, now) {
+  const i = (ch.eggs || []).findIndex(e => e.eid === eid);
+  if (i < 0) throw new GameError('No such egg.');
+  const egg = ch.eggs[i];
+  if (egg.hatchAt > now) throw new GameError('The egg is still warm. Give it time.');
+  const where = roomForPet(ch);
+  if (!where) throw new GameError('No room: free a stable space first.');
+  ch.eggs.splice(i, 1);
+  const pet = makePet(ch, egg.id, 1, egg.quality, 'e' + egg.eid);
+  pet.bond = T.bond.bredStart; pet.bondPts = 0;
+  if (where === 'party') { ch.pets.push(pet); if (!ch.activePet) ch.activePet = pet.uid; } else ch.stable.push(pet);
+  return { pet, where };
+}
+
+// ---------- trading companions ----------
+// Takes a companion out of your hands or stable (for the market or a trade).
+function takePet(ch, uid) {
+  for (const list of [ch.pets, ch.stable || []]) {
+    const i = list.findIndex(x => x.uid === uid);
+    if (i >= 0) {
+      if (list[i].bound) throw new GameError(`${list[i].nickname} can't be traded.`);
+      const [pet] = list.splice(i, 1);
+      if (ch.activePet === uid) ch.activePet = ch.pets[0]?.uid ?? null;
+      return pet;
+    }
+  }
+  throw new GameError('No such companion.');
+}
+// A companion arriving from another player: bond starts over, fresh id.
+function receivePet(ch, pet, uid) {
+  const where = roomForPet(ch);
+  if (!where) throw new GameError('No room for another companion.');
+  const got = { ...pet, uid, bond: T.bond.tradeResetTo, bondPts: 0 };
+  fixPet(ch, got);
+  if (where === 'party') { ch.pets.push(got); if (!ch.activePet) ch.activePet = got.uid; } else ch.stable.push(got);
+  return got;
+}
+const petRoom = ch => MAX_PETS + stableSlots(ch) - ch.pets.length - (ch.stable || []).length;
+const petSummary = pet => ({ uid: pet.uid, id: pet.id, nickname: pet.nickname, level: pet.level, quality: pet.quality, bond: pet.bond || 1 });
 
 // ---------- bond ----------
 const BD = () => T.bond;
@@ -446,6 +524,7 @@ function load(json) {
   if (!ch.restSpot || !D.REST_SPOTS[ch.restSpot]) ch.restSpot = D.DEFAULT_REST_SPOT;
   if (!Array.isArray(ch.pets)) ch.pets = [];
   if (!Array.isArray(ch.stable)) ch.stable = [];
+  if (!Array.isArray(ch.eggs)) ch.eggs = [];
   if (!ch.stableSlots) ch.stableSlots = T.stable.start;
   for (const pet of [...ch.pets, ...ch.stable]) fixPet(ch, pet);
   clampVitals(ch);
@@ -511,5 +590,5 @@ module.exports = { spiritAtk, armorHit, skillPen, classPen, classTough,
   createCharacter, stats, baseStats, effective, promotionBonus, title, skills, skillTrack, mpCost, gainXp, loseXp, xpForLevel,
   spendPoints, resetPoints, chooseClass, choosePath,
   addItem, removeItem, equip, unequip, rest, clampVitals, publicView, selfView, validName, load,
-  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, addBond, feedPet, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
+  GameError, MAX_PETS, STAT_KEYS, petStats, petMoves, takePet, receivePet, petRoom, petSummary, addBond, breedPets, hatchEgg, breedFee, rollBabyQuality, findPet, feedPet, makePet, buyStableSlot, stablePet, unstablePet, roomForPet, nextStableCost, petGainXp, petMaxLevel, petXpForLevel, petView, fixPet,
 };

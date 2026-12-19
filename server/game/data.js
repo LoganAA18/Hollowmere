@@ -54,6 +54,18 @@ const TAME = {
   stances: ['attack', 'follow', 'protect'],
   // Town stable (step 4): a gold sink. Starts with 2 spaces; each extra space costs more.
   stable: { start: 2, max: 30, priceBase: 250 }, // space n (3rd and up) costs priceBase x (n - 2)^2
+  // Breeding: two of the same species give an egg (Logan 2026-12-18; numbers from the design doc).
+  breed: {
+    minLevel: 25, minBond: 5,
+    feePerLevel: 20,          // gold = feePerLevel x (parent A level + parent B level)
+    treats: 1,                // Beast Treats used
+    hatchMs: 8 * 3600e3,      // the egg hatches after 8 real hours
+    restMs: 3 * 24 * 3600e3,  // each parent rests 3 days after breeding
+    lifetime: 5,              // times a companion can breed
+    maxEggs: 3,               // eggs waiting at once
+    up: 0.20, same: 0.50,     // baby quality: one step above the better parent / same as better / else same as weaker
+    mythicFromLegendary: 0.02, // two Legendary parents: chance of a Mythic baby (otherwise Legendary)
+  },
   movesAtStart: 1,
   // Bond (step 5): 1-10. Points from fights together and treats; bond n -> n+1 needs pointsPerLevel x n.
   bond: {

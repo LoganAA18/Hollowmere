@@ -1010,3 +1010,78 @@ test('bond step 5: Together needs bond 10 and works once per fight', () => {
   assert.ok(b.foes.length === 0 || b.foes[0].hp < hp || b.over);
   if (!b.over) assert.throws(() => Combat.act(ch, b, { type: 'together' }, () => 0.5), /Once per fight/);
 });
+
+test('breeding: two of a kind make an egg that hatches into a Lv 1, bond 3 baby', () => {
+  const ch = C.createCharacter('Breeder', 'human');
+  ch.level = 30; ch.gold = 5000; ch.inventory.beasttreat = 2;
+  const a = C.makePet(ch, 'sludgepup', 30, 'rare', 'a'), b = C.makePet(ch, 'sludgepup', 25, 'common', 'b');
+  a.bond = 5; b.bond = 5;
+  ch.pets.push(a); ch.activePet = 'a'; ch.stable.push(b);
+  const now = 1_000_000;
+  assert.throws(() => C.breedPets(ch, 'a', 'a', now), /two different/);
+  const { egg, fee } = C.breedPets(ch, 'a', 'b', now, () => 0.1); // 0.1 < 20%: one step up from Rare
+  assert.equal(fee, 20 * 55);
+  assert.equal(egg.quality, 'notable');
+  assert.equal(ch.gold, 5000 - 1100);
+  assert.equal(ch.inventory.beasttreat, 1);
+  assert.throws(() => C.breedPets(ch, 'a', 'b', now + 1000), /resting/);
+  assert.throws(() => C.hatchEgg(ch, egg.eid, now + 1000), /still warm/);
+  ch.stableSlots = 3;
+  const { pet, where } = C.hatchEgg(ch, egg.eid, now + 8 * 3600e3);
+  assert.equal(where, 'stable');
+  assert.equal(pet.level, 1); assert.equal(pet.bond, 3); assert.equal(pet.quality, 'notable');
+});
+
+test('breeding: quality odds; Mythic only from two Legendaries (2%)', () => {
+  assert.equal(C.rollBabyQuality('rare', 'common', () => 0.5), 'rare');
+  assert.equal(C.rollBabyQuality('rare', 'common', () => 0.9), 'common');
+  assert.equal(C.rollBabyQuality('notable', 'legendary', () => 0.1), 'legendary', 'never Mythic from one Legendary');
+  assert.equal(C.rollBabyQuality('legendary', 'legendary', () => 0.01), 'mythic');
+  assert.equal(C.rollBabyQuality('legendary', 'legendary', () => 0.1), 'legendary');
+});
+
+test('trading: sell a companion on the market; the buyer starts at bond 1', () => {
+  const { mk, world } = setup();
+  const a = mk('alice'), b = mk('bob');
+  a.do({ t: 'char.create', name: 'Alia', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bren', race: 'dwarf' });
+  const alia = world.online.get(a.id).ch, bren = world.online.get(b.id).ch;
+  const pet = C.makePet(alia, 'sludgepup', 1, 'rare', 'p1'); pet.bond = 6;
+  alia.stable.push(pet);
+  bren.gold = 1000;
+  a.do({ t: 'market.listPet', uid: 'p1', price: 300 });
+  assert.equal(alia.stable.length, 0);
+  const l = a.last('market').listings.find(x => x.item === 'companion');
+  assert.ok(l && l.pet);
+  b.do({ t: 'market.buy', id: l.id });
+  const got = [...bren.pets, ...bren.stable];
+  assert.equal(got.length, 1);
+  assert.equal(got[0].quality, 'rare');
+  assert.equal(got[0].bond, 1);
+  assert.equal(bren.gold, 700);
+  assert.equal(alia.gold, 25 + 300);
+});
+
+test('trading: direct offer swaps companions, items and gold when accepted', () => {
+  const { mk, world } = setup();
+  const a = mk('alice'), b = mk('bob');
+  a.do({ t: 'char.create', name: 'Alia', race: 'human' });
+  b.do({ t: 'char.create', name: 'Bren', race: 'dwarf' });
+  const alia = world.online.get(a.id).ch, bren = world.online.get(b.id).ch;
+  alia.pets.push(C.makePet(alia, 'sludgepup', 1, 'common', 'ap')); alia.activePet = 'ap';
+  bren.pets.push(C.makePet(bren, 'reedskulk', 1, 'rare', 'bp')); bren.activePet = 'bp';
+  a.do({ t: 'trade.peek', name: 'Bren' });
+  assert.equal(a.last('tradePeek').pets[0].uid, 'bp');
+  a.do({ t: 'trade.offer', to: 'Bren', give: { pets: ['ap'], items: { tonic: 2 }, gold: 10 }, want: { pets: ['bp'] } });
+  b.do({ t: 'trade.list' });
+  const offer = b.last('trades').trades[0];
+  assert.ok(offer.give.petInfo[0].includes('Sludgepup'));
+  b.do({ t: 'trade.accept', id: offer.id });
+  assert.equal(alia.pets[0].id, 'reedskulk');
+  assert.equal(bren.pets[0].id, 'sludgepup');
+  assert.equal(alia.pets[0].bond, 1);
+  assert.equal(bren.inventory.tonic, 5);
+  assert.equal(bren.gold, 35); assert.equal(alia.gold, 15);
+  b.do({ t: 'trade.list' });
+  assert.equal(b.last('trades').trades.length, 0);
+});

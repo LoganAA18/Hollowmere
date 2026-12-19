@@ -12,6 +12,38 @@ const CHAT_HISTORY = 40;
 const CHAT_COOLDOWN_MS = 800;
 const CLAN_COST = 100;
 const MAX_LISTINGS = 10;
+const MAX_TRADES = 5;
+
+// One side of a trade: { pets: [uid], items: { id: qty }, gold }.
+function cleanSide(side) {
+  side = side || {};
+  const pets = Array.isArray(side.pets) ? [...new Set(side.pets.map(String))].slice(0, 6) : [];
+  const items = {};
+  for (const [id, q] of Object.entries(side.items || {})) {
+    if (!ITEMS[id]) throw new C.GameError('Unknown item.');
+    if (ITEMS[id].unique) continue; // One of One items move by their own rules
+    items[id] = int(q, 1, 999, 'Amount');
+  }
+  const gold = side.gold ? int(side.gold, 0, 100_000_000, 'Gold') : 0;
+  return { pets, items, gold };
+}
+function checkSide(ch, side, who) {
+  for (const uid of side.pets) {
+    const pet = C.findPet(ch, uid);
+    if (!pet) throw new C.GameError(`${who} no longer ${who === 'You' ? 'have' : 'has'} one of those companions.`);
+    if (pet.bound) throw new C.GameError(`${pet.nickname} can't be traded.`);
+  }
+  for (const [id, q] of Object.entries(side.items)) if ((ch.inventory[id] || 0) < q) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough ${ITEMS[id].name}.`);
+  if (ch.gold < side.gold) throw new C.GameError(`${who} ${who === 'You' ? "don't" : "doesn't"} have enough gold.`);
+}
+function bagFits(ch, items) {
+  const fresh = Object.keys(items).filter(id => !ch.inventory[id]).length;
+  return Object.keys(ch.inventory).length + fresh <= 40;
+}
+function moveGoods(from, to, side) {
+  for (const [id, q] of Object.entries(side.items)) { C.removeItem(from, id, q); C.addItem(to, id, q); }
+  from.gold -= side.gold; to.gold += side.gold;
+}
 // Walking: a small burst of steps is fine (network hiccups), but not faster
 // than about one tile every 140ms on average.
 const STEP_BURST = 4;
@@ -245,7 +277,7 @@ function arrivalPoint(map, from) {
 }
 
 const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
-  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'market.list', 'market.buy', 'market.cancel']);
+  'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept']);
 
 function int(v, min, max, label) {
   const n = Number(v);
@@ -426,6 +458,16 @@ const HANDLERS = {
   // ---- stable (a gold sink: 2 spaces to start, each extra one costs more) ----
   'stable.store'(p, { uid }) { const pet = C.stablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} settles into the stable.` }); },
   'stable.take'(p, { uid }) { const pet = C.unstablePet(p.ch, uid); p.send({ t: 'toast', message: `${pet.nickname} trots over to you.` }); },
+  'stable.breed'(p, { a, b }) {
+    const { fee } = C.breedPets(p.ch, a, b, this.now());
+    p.send({ t: 'toast', message: `For ${fee} gold the stablehand settles them in. An egg will be ready in 8 hours.` });
+  },
+  'stable.hatch'(p, { eid }) {
+    const { pet, where } = C.hatchEgg(p.ch, eid, this.now());
+    const q = require('./data').TAME.qualities.find(x => x.id === pet.quality).name;
+    p.send({ t: 'toast', message: `The egg cracks: a ${q} ${pet.nickname}!` + (where === 'stable' ? ' It waits in your stable.' : '') });
+    if (pet.quality === 'mythic' || pet.quality === 'legendary') this.systemChat(`${p.ch.name} hatched a ${q} ${pet.nickname}!`);
+  },
   'stable.buy'(p) { const cost = C.buyStableSlot(p.ch); p.send({ t: 'toast', message: `The stablehand builds another stall for ${cost} gold.` }); },
   'pet.feed'(p, { uid }) {
     const log = C.feedPet(p.ch, uid);
@@ -475,11 +517,34 @@ const HANDLERS = {
     p.send({ t: 'toast', message: 'Listed on the market board.' });
     HANDLERS['market.browse'].call(this, p);
   },
+  'market.listPet'(p, { uid, price }) {
+    price = int(price, 1, 10_000_000, 'Price');
+    if (this.store.q.listingsBySeller.get(p.ch.name).n >= MAX_LISTINGS) throw new C.GameError(`You can have ${MAX_LISTINGS} listings at once.`);
+    const pet = C.takePet(p.ch, uid);
+    this.store.q.insertPetListing.run(p.ch.name, price, this.now(), JSON.stringify(pet));
+    p.send({ t: 'toast', message: `${pet.nickname} is listed on the market board.` });
+    HANDLERS['market.browse'].call(this, p);
+  },
   'market.buy'(p, { id }) {
     const l = this.store.q.listingById.get(Number(id));
     if (!l) throw new C.GameError('That listing is gone.');
     if (l.seller.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("That's your own listing.");
     if (p.ch.gold < l.price) throw new C.GameError('Not enough gold.');
+    if (l.pet) {
+      if (C.petRoom(p.ch) < 1) throw new C.GameError('No room: free a stable space first.');
+      const pet = JSON.parse(l.pet);
+      this.store.tx(() => {
+        this.store.q.deleteListing.run(l.id);
+        p.ch.gold -= l.price;
+        C.receivePet(p.ch, pet, 'm' + l.id + '_' + this.now().toString(36));
+        this.save(p);
+        this.withCharByName(l.seller, s => { s.gold += l.price; });
+      });
+      this.notify(l.seller, `${p.ch.name} bought your ${pet.nickname} for ${l.price} gold.`);
+      p.send({ t: 'toast', message: `${pet.nickname} is yours. Bond starts over at 1.` });
+      HANDLERS['market.browse'].call(this, p);
+      return;
+    }
     if (!p.ch.inventory[l.item] && Object.keys(p.ch.inventory).length >= 40) throw new C.GameError('Your bag is full.');
     this.store.tx(() => {
       this.store.q.deleteListing.run(l.id);
@@ -495,9 +560,91 @@ const HANDLERS = {
   'market.cancel'(p, { id }) {
     const l = this.store.q.listingById.get(Number(id));
     if (!l || l.seller.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('Not your listing.');
+    if (l.pet) {
+      if (C.petRoom(p.ch) < 1) throw new C.GameError('No room: free a stable space first.');
+      const pet = JSON.parse(l.pet);
+      const where = C.roomForPet(p.ch);
+      if (where === 'party') { p.ch.pets.push(pet); if (!p.ch.activePet) p.ch.activePet = pet.uid; } else p.ch.stable.push(pet);
+      this.store.q.deleteListing.run(l.id);
+      HANDLERS['market.browse'].call(this, p);
+      return;
+    }
     if (!C.addItem(p.ch, l.item, l.qty)) throw new C.GameError('Your bag is full.');
     this.store.q.deleteListing.run(l.id);
     HANDLERS['market.browse'].call(this, p);
+  },
+
+  // ---- direct trades: companions, items and gold for companions, items and gold ----
+  // An offer is checked when it's made and again when it's accepted; nothing is held aside in between.
+  'trade.peek'(p, { name }) {
+    let pets = null;
+    const online = [...this.online.values()].find(o => o.ch && o.ch.name.toLowerCase() === String(name).toLowerCase());
+    if (online) pets = [...online.ch.pets, ...online.ch.stable];
+    else { const row = this.store.q.charByName.get(String(name)); if (row) { const ch = C.load(row.data); pets = [...ch.pets, ...ch.stable]; } }
+    if (!pets) throw new C.GameError('No such player.');
+    p.send({ t: 'tradePeek', name, pets: pets.filter(x => !x.bound).map(C.petSummary) });
+    return false;
+  },
+  'trade.list'(p) {
+    const rows = this.store.q.tradesFor.all(p.ch.name, p.ch.name).map(r => ({ ...r, give: JSON.parse(r.give), want: JSON.parse(r.want) }));
+    p.send({ t: 'trades', trades: rows });
+    return false;
+  },
+  'trade.offer'(p, { to, give, want }) {
+    to = String(to || '');
+    if (to.toLowerCase() === p.ch.name.toLowerCase()) throw new C.GameError("You can't trade with yourself.");
+    if (!this.store.q.charByName.get(to)) throw new C.GameError('No such player.');
+    if (this.store.q.tradesBySender.get(p.ch.name).n >= MAX_TRADES) throw new C.GameError(`You can have ${MAX_TRADES} offers out at once.`);
+    give = cleanSide(give); want = cleanSide(want);
+    if (!give.pets.length && !give.gold && !Object.keys(give.items).length) throw new C.GameError('Offer something.');
+    if (!want.pets.length && !want.gold && !Object.keys(want.items).length) throw new C.GameError('Ask for something.');
+    checkSide(p.ch, give, 'You');
+    // readable names for the offer card (display only; the uids are what count)
+    const info = pet => `${pet.nickname} (Lv ${pet.level} ${pet.quality} ${MONSTERS[pet.id] ? MONSTERS[pet.id].name : pet.id})`;
+    const live = [...this.online.values()].find(o => o.ch && o.ch.name.toLowerCase() === to.toLowerCase());
+    const theirs = live ? live.ch : C.load(this.store.q.charByName.get(to).data);
+    for (const uid of want.pets) if (!C.findPet(theirs, uid)) throw new C.GameError(`${to} doesn't have that companion.`);
+    give.petInfo = give.pets.map(uid => info(C.findPet(p.ch, uid)));
+    want.petInfo = want.pets.map(uid => info(C.findPet(theirs, uid)));
+    this.store.q.insertTrade.run(p.ch.name, to, JSON.stringify(give), JSON.stringify(want), this.now());
+    this.notify(to, `${p.ch.name} sent you a trade offer.`);
+    p.send({ t: 'toast', message: `Offer sent to ${to}.` });
+    HANDLERS['trade.list'].call(this, p);
+  },
+  'trade.accept'(p, { id }) {
+    const t = this.store.q.tradeById.get(Number(id));
+    if (!t || t.recipient.toLowerCase() !== p.ch.name.toLowerCase()) throw new C.GameError('That offer is gone.');
+    const give = JSON.parse(t.give), want = JSON.parse(t.want);
+    checkSide(p.ch, want, 'You');
+    const stamp = this.now().toString(36);
+    this.store.tx(() => {
+      const found = this.withCharByName(t.sender, s => {
+        checkSide(s, give, t.sender);
+        if (C.petRoom(p.ch) + want.pets.length < give.pets.length) throw new C.GameError('You need more stable room for this trade.');
+        if (C.petRoom(s) + give.pets.length < want.pets.length) throw new C.GameError(`${t.sender} has no room for those companions.`);
+        if (!bagFits(p.ch, give.items) || !bagFits(s, want.items)) throw new C.GameError('A bag is too full for this trade.');
+        // take everything first, then hand it over, so room freed by one side counts
+        const fromS = give.pets.map(uid => C.takePet(s, uid)), fromMe = want.pets.map(uid => C.takePet(p.ch, uid));
+        fromS.forEach((pet, i) => C.receivePet(p.ch, pet, 't' + t.id + 'a' + stamp + i));
+        fromMe.forEach((pet, i) => C.receivePet(s, pet, 't' + t.id + 'b' + stamp + i));
+        moveGoods(s, p.ch, give); moveGoods(p.ch, s, want);
+      });
+      if (!found) throw new C.GameError('That player is gone.');
+      this.store.q.deleteTrade.run(t.id);
+      this.save(p);
+    });
+    this.notify(t.sender, `${p.ch.name} accepted your trade.`);
+    p.send({ t: 'toast', message: 'Trade done. Companions you received start at bond 1.' });
+    HANDLERS['trade.list'].call(this, p);
+  },
+  'trade.decline'(p, { id }) {
+    const t = this.store.q.tradeById.get(Number(id));
+    if (!t) throw new C.GameError('That offer is gone.');
+    const me = p.ch.name.toLowerCase();
+    if (t.recipient.toLowerCase() !== me && t.sender.toLowerCase() !== me) throw new C.GameError('Not your offer.');
+    this.store.q.deleteTrade.run(t.id);
+    if (t.recipient.toLowerCase() === me) this.notify(t.sender, `${p.ch.name} turned down your trade.`);
+    HANDLERS['trade.list'].call(this, p);
   },
 
   // ---- clans ----

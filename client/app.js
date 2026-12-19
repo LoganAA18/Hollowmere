@@ -35,7 +35,7 @@
     ws: null, connected: false, retry: 0,
     me: null, clan: null, battle: null, creation: null, content: null,
     online: [], chat: { global: [], clan: [] }, unread: false,
-    market: [], clans: [],
+    market: [], clans: [], trades: [], peek: null,
     tab: 'town', socialTab: 'chat', chatChannel: 'global', chatDraft: '',
     createPick: { race: null, name: '' },
     spend: {}, // stat points picked on the Hero page but not confirmed yet
@@ -101,6 +101,8 @@
         break;
       }
       case 'market': S.market = m.listings; render(); break;
+      case 'trades': S.trades = m.trades; render(); break;
+      case 'tradePeek': S.peek = m; render(); break;
       case 'clans': S.clans = m.clans; render(); break;
       case 'map.state': onMapState(m); break;
       case 'map.moved': if (MV && S.map.obj) MV.upsertPlayer(m.player); break;
@@ -126,6 +128,9 @@
   const raceSprite = (race, cls = '') => h('img', { class: 'sprite ' + cls, src: `sprites/races/${race}.png`, alt: '', draggable: 'false' });
   const raceName = id => ((S.content && S.content.races || S.creation && S.creation.races || []).find(r => r.id === id) || {}).name || '';
   const item = id => (S.content && S.content.items[id]) || { name: id, type: '?', price: 0 };
+  const capw = w => (w ? w[0].toUpperCase() + w.slice(1) : '');
+  const petLine = p => `Lv ${p.level} ${capw(p.quality)} ${(S.content && S.content.monsters[p.id] ? S.content.monsters[p.id].name : p.id)}` + (p.bond ? ` · bond ${p.bond}` : '');
+  const allMyPets = () => [...(S.me.pets || []), ...(S.me.stable || [])];
   // an item's name, colored by its rarity (Common grey ... Mythic orange)
   const rarityOf = id => { const r = item(id).rarity; return r && S.content.rarities && S.content.rarities.find(x => x.id === r); };
   const itemName = (id, suffix = '') => {
@@ -501,6 +506,13 @@
       m.nextStableCost != null
         ? h('button', { class: 'btn block', style: 'margin-top:8px', disabled: m.gold < m.nextStableCost, onclick: () => send({ t: 'stable.buy' }) }, `Buy a stable space (${m.nextStableCost} gold)`)
         : h('p', { class: 'muted small' }, 'Your stable is as big as it gets.'),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { S.sheet = 'breed'; render(); } }, 'Breeding pen'),
+      (m.eggs || []).length ? [h('div', { class: 'section-title' }, 'Eggs'), h('div', { class: 'list' }, m.eggs.map(e => {
+        const left = e.hatchAt - Date.now();
+        return h('div', { class: 'item' },
+          h('div', { class: 'meta' }, h('b', null, `${S.content.monsters[e.id].name} egg`), h('span', { class: 'muted small' }, left > 0 ? `Hatches in ${Math.ceil(left / 60000)} min` : 'Ready to hatch!')),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: left > 0, onclick: () => send({ t: 'stable.hatch', eid: e.eid }) }, 'Hatch')));
+      }))] : null,
       h('button', { class: 'btn block', style: 'margin-top:24px', onclick: logout }, 'Sign out'));
   }
 
@@ -612,20 +624,94 @@
     return h('div', { class: 'list' }, S.online.map(p => h('div', { class: 'item' },
       p.raceId ? h('div', { class: 'thumb' }, raceSprite(p.raceId)) : null,
       h('div', { class: 'meta' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted small' }, ` [${p.clan}]`) : null),
-        h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)))));
+        h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)),
+      p.name.toLowerCase() === S.me.name.toLowerCase() ? null : h('div', { class: 'actions' },
+        h('button', { class: 'btn sm', onclick: () => { S.peek = null; send({ t: 'trade.peek', name: p.name }); S.sheet = { trade: p.name }; render(); } }, 'Trade')))));
+  }
+
+  function sideText(side) {
+    const parts = [];
+    for (const pt of side.petInfo || []) parts.push(pt);
+    if (side.pets && side.pets.length && !(side.petInfo || []).length) parts.push(`${side.pets.length} companion(s)`);
+    for (const [id, q] of Object.entries(side.items || {})) parts.push(`${q} × ${item(id).name}`);
+    if (side.gold) parts.push(`${side.gold} gold`);
+    return parts.join(', ') || 'nothing';
+  }
+  function tradesView() {
+    if (!S.tradesAsked) { S.tradesAsked = true; send({ t: 'trade.list' }); }
+    const me = S.me.name.toLowerCase();
+    if (!S.trades.length) return null;
+    return [h('div', { class: 'section-title' }, 'Trade offers'), h('div', { class: 'list' }, S.trades.map(t => {
+      const incoming = t.recipient.toLowerCase() === me;
+      return h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, incoming ? `From ${t.sender}` : `To ${t.recipient}`),
+          h('span', { class: 'muted small' }, `${incoming ? 'They give' : 'You give'}: ${sideText(t.give)}`),
+          h('span', { class: 'muted small' }, `${incoming ? 'They want' : 'You want'}: ${sideText(t.want)}`)),
+        h('div', { class: 'actions' },
+          incoming ? h('button', { class: 'btn sm primary', onclick: () => send({ t: 'trade.accept', id: t.id }) }, 'Accept') : null,
+          h('button', { class: 'btn sm', onclick: () => send({ t: 'trade.decline', id: t.id }) }, incoming ? 'Decline' : 'Cancel')));
+    }))];
+  }
+
+  function breedSheet(close) {
+    const pets = allMyPets();
+    const pick = S.breedPick || (S.breedPick = []);
+    const chosen = pick.map(uid => pets.find(p => p.uid === uid)).filter(Boolean);
+    const toggle = uid => { const i = pick.indexOf(uid); if (i >= 0) pick.splice(i, 1); else { if (pick.length >= 2) pick.shift(); pick.push(uid); } render(); };
+    const fee = chosen.length === 2 ? 20 * (chosen[0].level + chosen[1].level) : null;
+    return h('div', null, h('h2', null, 'Breeding pen'),
+      h('p', { class: 'muted small' }, 'Pick two of the same kind, both level 25+ and bond 5+. Costs gold and a Beast Treat; the egg hatches in 8 hours. Each companion rests 3 days after and can breed 5 times.'),
+      h('div', { class: 'list' }, pets.map(p => h('div', { class: 'item' + (pick.includes(p.uid) ? ' selected' : '') },
+        h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, petLine(p) + ` · bred ${p.breeds || 0}/5`)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (pick.includes(p.uid) ? ' primary' : ''), onclick: () => toggle(p.uid) }, pick.includes(p.uid) ? 'Picked' : 'Pick'))))),
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: chosen.length !== 2, onclick: () => { send({ t: 'stable.breed', a: pick[0], b: pick[1] }); S.breedPick = []; close(); } },
+        fee ? `Breed (${fee} gold + 1 Beast Treat)` : 'Pick two companions'));
+  }
+
+  function tradeSheet(name, close) {
+    const st = S.tradeDraft && S.tradeDraft.name === name ? S.tradeDraft : (S.tradeDraft = { name, give: [], want: [] });
+    const mark = (list, uid) => { const i = list.indexOf(uid); if (i >= 0) list.splice(i, 1); else list.push(uid); render(); };
+    const inv = Object.keys(S.me.inventory);
+    const giveGold = h('input', { type: 'number', min: 0, value: st.giveGold || 0, oninput: e => { st.giveGold = Number(e.target.value); } });
+    const wantGold = h('input', { type: 'number', min: 0, value: st.wantGold || 0, oninput: e => { st.wantGold = Number(e.target.value); } });
+    const giveItem = h('select', { onchange: e => { st.giveItem = e.target.value; } }, [h('option', { value: '' }, 'No item'), ...inv.map(id => h('option', { value: id, selected: st.giveItem === id }, `${item(id).name} (you have ${S.me.inventory[id]})`))]);
+    const giveQty = h('input', { type: 'number', min: 1, value: st.giveQty || 1, oninput: e => { st.giveQty = Number(e.target.value); } });
+    const allItems = Object.keys((S.content && S.content.items) || {});
+    const wantItem = h('select', { onchange: e => { st.wantItem = e.target.value; } }, [h('option', { value: '' }, 'No item'), ...allItems.map(id => h('option', { value: id, selected: st.wantItem === id }, item(id).name))]);
+    const wantQty = h('input', { type: 'number', min: 1, value: st.wantQty || 1, oninput: e => { st.wantQty = Number(e.target.value); } });
+    const theirs = S.peek && S.peek.name === name ? S.peek.pets : null;
+    const petRow = (p, list) => h('div', { class: 'item' },
+      h('div', { class: 'meta' }, h('b', null, p.nickname), h('span', { class: 'muted small' }, petLine(p))),
+      h('div', { class: 'actions' }, h('button', { class: 'btn sm' + (list.includes(p.uid) ? ' primary' : ''), onclick: () => mark(list, p.uid) }, list.includes(p.uid) ? 'In' : 'Add')));
+    const sendOffer = () => {
+      const give = { pets: st.give, items: st.giveItem ? { [st.giveItem]: st.giveQty || 1 } : {}, gold: st.giveGold || 0 };
+      const want = { pets: st.want, items: st.wantItem ? { [st.wantItem]: st.wantQty || 1 } : {}, gold: st.wantGold || 0 };
+      send({ t: 'trade.offer', to: name, give, want }); S.tradeDraft = null; close();
+    };
+    return h('div', null, h('h2', null, `Trade with ${name}`),
+      h('div', { class: 'section-title' }, 'You give'),
+      allMyPets().length ? h('div', { class: 'list' }, allMyPets().map(p => petRow(p, st.give))) : h('p', { class: 'muted small' }, 'No companions to offer.'),
+      h('label', null, 'Item'), giveItem, giveQty, h('label', null, 'Gold'), giveGold,
+      h('div', { class: 'section-title' }, 'You want'),
+      theirs == null ? h('p', { class: 'muted small' }, 'Looking at their companions…')
+        : theirs.length ? h('div', { class: 'list' }, theirs.map(p => petRow(p, st.want))) : h('p', { class: 'muted small' }, 'They have no companions.'),
+      h('label', null, 'Item'), wantItem, wantQty, h('label', null, 'Gold'), wantGold,
+      h('p', { class: 'muted small' }, 'Companions that change hands start over at bond 1.'),
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: sendOffer }, 'Send offer'));
   }
 
   function marketView() {
     const mine = S.market.filter(l => l.seller.toLowerCase() === S.me.name.toLowerCase());
     const others = S.market.filter(l => l.seller.toLowerCase() !== S.me.name.toLowerCase());
     const row = (l, own) => h('div', { class: 'item' },
-      h('div', { class: 'meta' }, itemName(l.item, l.qty > 1 ? ` ×${l.qty}` : ''), rarityOf(l.item) ? h('span', { class: 'muted small' }, item(l.item).desc) : null,
+      h('div', { class: 'meta' }, l.pet ? h('b', null, (pp => `${pp.nickname} (${petLine(pp)})`)(JSON.parse(l.pet))) : itemName(l.item, l.qty > 1 ? ` ×${l.qty}` : ''), !l.pet && rarityOf(l.item) ? h('span', { class: 'muted small' }, item(l.item).desc) : null,
         h('span', { class: 'muted small' }, own ? 'Your listing' : `from ${l.seller}`)),
       h('div', { class: 'actions' },
         own ? h('button', { class: 'btn sm', onclick: () => send({ t: 'market.cancel', id: l.id }) }, 'Take back')
             : h('button', { class: 'btn sm primary', disabled: S.me.gold < l.price, onclick: () => send({ t: 'market.buy', id: l.id }) }, `${l.price} g`)));
     return h('div', null,
-      h('p', { class: 'muted small' }, 'To sell to other players, open your Bag and choose Sell.'),
+      h('p', { class: 'muted small' }, 'To sell to other players, open your Bag and choose Sell. To sell a companion, open it on your Hero page.'),
+      tradesView(),
       mine.length ? [h('div', { class: 'section-title' }, 'Your listings'), h('div', { class: 'list' }, mine.map(l => row(l, true)))] : null,
       h('div', { class: 'section-title' }, 'For sale'),
       others.length ? h('div', { class: 'list' }, others.map(l => row(l, false))) : h('p', { class: 'muted' }, 'Nothing for sale right now.'));
@@ -662,6 +748,8 @@
     else if (S.sheet.listItem) body = sellSheet(S.sheet.listItem, close);
     else if (S.sheet === 'inn') body = innSheet(close);
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
+    else if (S.sheet === 'breed') body = breedSheet(close);
+    else if (S.sheet.trade) body = tradeSheet(S.sheet.trade, close);
     else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
@@ -731,6 +819,10 @@
       h('div', { class: 'btnrow' }, [['attack', 'Attack'], ['follow', 'Follow'], ['protect', 'Protect']].map(([id, name]) =>
         h('button', { class: 'btn sm' + ((p.stance || 'follow') === id ? ' primary' : ''), onclick: () => send({ t: 'pet.stance', uid, stance: id }) }, name))),
       h('p', { class: 'muted small' }, ({ attack: 'Goes for the weakest foe to finish it off.', follow: 'Hits whatever you hit.', protect: 'Stays by you, takes more hits, and shields you.' })[p.stance || 'follow']),
+      h('label', null, 'Sell on the market'),
+      (() => { const price = h('input', { type: 'number', min: 1, value: 500 });
+        return h('div', null, price, h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => { send({ t: 'market.listPet', uid, price: Number(price.value) }); close(); } }, 'List for gold'),
+          h('p', { class: 'muted small' }, 'The buyer starts over at bond 1.')); })(),
       h('label', null, 'Rename'), nick,
       h('button', { class: 'btn block', style: 'margin-top:10px', onclick: () => send({ t: 'pet.rename', uid, nickname: nick.value }) }, 'Save name'),
       S.me.activePet === uid ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => send({ t: 'pet.active', uid: null }) }, 'Leave at camp') : null,
