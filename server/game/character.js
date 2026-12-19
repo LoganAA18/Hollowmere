@@ -35,6 +35,7 @@ function createCharacter(name, raceId) {
     zone: null, restSpot: D.DEFAULT_REST_SPOT,
     wins: 0,
     job: null, // one job for good, picked from level 5 (jobs.js)
+    spots: {}, // personal gathering spots (gather.js)
   };
   rest(ch);
   return ch;
@@ -537,6 +538,7 @@ function load(json) {
   if (!ch.stableSlots) ch.stableSlots = T.stable.start;
   for (const pet of [...ch.pets, ...ch.stable]) fixPet(ch, pet);
   J.fixJob(ch);
+  if (!ch.spots || typeof ch.spots !== 'object') ch.spots = {};
   clampVitals(ch);
   return ch;
 }

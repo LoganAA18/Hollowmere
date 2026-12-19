@@ -1161,3 +1161,115 @@ test('jobs: choosing a job over the network announces it and shows in state', ()
   assert.equal(saved.job.id, 'mining');
   assert.ok(a.last('content').content.jobs.list.length === 5);
 });
+
+// ---------- jobs, step J2: gathering ----------
+const Gather = require('../server/game/gather');
+
+function gatherSetup(job, race = 'human', { rng = () => 0.5, level = 5 } = {}) {
+  const store = DB.open(':memory:');
+  const clock = { t: 1_000_000 };
+  const world = new World(store, { rng, now: () => clock.t });
+  const id = Number(store.q.insertUser.run('g' + job, 's', 'h', Date.now()).lastInsertRowid);
+  const inbox = [];
+  world.connect(id, m => inbox.push(m));
+  const send = m => world.handle(id, m);
+  send({ t: 'char.create', name: 'Gath' + job.slice(0, 3), race });
+  const p = world.online.get(id);
+  levelTo(p.ch, level);
+  if (job !== 'none') C.chooseJob(p.ch, job);
+  const last = t => [...inbox].reverse().find(m => m.t === t);
+  return { world, p, clock, send, last, inbox };
+}
+
+test('gathering: only Miners mine and only Fishers fish, with a tool', () => {
+  const s = gatherSetup('smithing');
+  s.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.match(s.last('error').message, /Only Miners can mine/);
+  const m = gatherSetup('mining');
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.match(m.last('error').message, /need a pickaxe/);
+  m.p.ch.inventory.pickaxe = 1;
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  const g = m.last('gather').game;
+  assert.equal(g.style, 'tapbar');
+  assert.equal(g.kind, 'mining');
+  assert.ok(g.mark[0] >= 0.35 && g.mark[1] <= 0.9 && g.mark[1] > g.mark[0]);
+  const f = gatherSetup('fishing');
+  f.p.ch.inventory.rod = 1;
+  f.send({ t: 'gather.start', zone: 'thornwood' });
+  assert.match(f.last('error').message, /no water/);
+});
+
+test('gathering: finishing gives ore and job XP; hitting the mark gives a bonus', () => {
+  const m = gatherSetup('mining', 'human', { rng: () => 0.9 }); // 0.9: no extra ore, no gem, relic, or ambush
+  m.p.ch.inventory.pickaxe = 1;
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  m.send({ t: 'gather.finish', tap: null });
+  assert.match(m.last('error').message, /Not done yet/);
+  m.clock.t += 3000;
+  m.send({ t: 'gather.finish', tap: null });
+  let d = m.last('gather.done');
+  assert.equal(d.hit, false);
+  assert.equal(m.p.ch.inventory.ore_t0, 1);
+  assert.equal(m.p.ch.job.xp, Gather.GATHER.xp(0));
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  const g = m.last('gather').game;
+  m.clock.t += 3000;
+  m.send({ t: 'gather.finish', tap: (g.mark[0] + g.mark[1]) / 2 });
+  d = m.last('gather.done');
+  assert.equal(d.hit, true);
+  assert.equal(m.p.ch.inventory.ore_t0, 3);
+});
+
+test('gathering: a tap outside the mark or too late does not count', () => {
+  const sess = { startedAt: 0, durationMs: 3000, mark: [0.5, 0.6] };
+  assert.equal(Gather.hitMark(sess, 0.55, 3000), true);
+  assert.equal(Gather.hitMark(sess, 0.4, 3000), false);
+  assert.equal(Gather.hitMark(sess, 0.55, 1000), false); // bar had not reached the mark yet
+  assert.equal(Gather.hitMark(sess, 'x', 3000), false);
+});
+
+test('gathering: spots empty after 3 gathers each and refill after 2 minutes', () => {
+  const m = gatherSetup('mining', 'human', { rng: () => 0.9 });
+  m.p.ch.inventory.pickaxe = 1;
+  for (let i = 0; i < 9; i++) { m.send({ t: 'gather.start', zone: 'mossbarrow' }); m.clock.t += 3000; m.send({ t: 'gather.finish' }); }
+  assert.equal(m.p.ch.inventory.ore_t0, 9);
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.match(m.last('error').message, /empty for now/);
+  m.clock.t += 120000;
+  m.send({ t: 'gather.start', zone: 'mossbarrow' });
+  assert.ok(m.last('gather'));
+  assert.equal(m.inbox.filter(x => x.t === 'gather').length, 10);
+});
+
+test('gathering: higher-tier spots need job level; rare finds; ambush starts a fight', () => {
+  const m = gatherSetup('mining', 'human', { level: 15 });
+  m.p.ch.inventory.pickaxe = 1;
+  m.send({ t: 'gather.start', zone: 'saltmarsh' });
+  assert.match(m.last('error').message, /Mining level 10/);
+  // rolls: low numbers give extra ore, a gem and the relic
+  const ch = m.p.ch; ch.job.level = 80;
+  const res = Gather.roll(ch, { kind: 'mining', tier: 1, zone: 'saltmarsh' }, false, () => 0.001);
+  assert.equal(res.items.ore_t1, 3);
+  assert.equal(res.items.gem_t1, 1);
+  assert.equal(res.items.tidepearl, 1);
+  const a = gatherSetup('fishing', 'human', { rng: () => 0.01 });
+  a.p.ch.inventory.rod = 1;
+  a.send({ t: 'gather.start', zone: 'mossbarrow' });
+  a.clock.t += 3000;
+  a.send({ t: 'gather.finish' });
+  const d = a.last('gather.done');
+  assert.ok(d.ambush);
+  assert.ok(a.p.battle && !a.p.battle.over);
+  assert.ok(a.p.ch.inventory.fish_t0 >= 1);
+});
+
+test('gathering: every zone can be mined, fish only where there is water, items exist', () => {
+  const T = Gather.zoneTable();
+  assert.equal(Object.keys(T).length, 12);
+  assert.ok(Object.values(T).every(z => z.mining));
+  assert.equal(Object.values(T).filter(z => z.fishing).length, 8);
+  const D = require('../server/game/data');
+  for (let t = 0; t < 10; t++) for (const id of [Gather.oreId(t), Gather.gemId(t), Gather.fishId(t)]) assert.ok(D.ITEMS[id], id);
+  assert.ok(D.SHOP.includes('pickaxe') && D.SHOP.includes('rod'));
+});

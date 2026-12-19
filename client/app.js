@@ -111,6 +111,8 @@
       case 'map.event': S.sheet = { visitor: m }; render(); break;
       case 'map.use': enterPlace(m); break;
       case 'map.travel': startTravel(m); break;
+      case 'gather': S.gather = { game: m.game, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
+      case 'gather.done': onGatherDone(m); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
     }
@@ -390,10 +392,86 @@
       h('div', { class: 'list' }, S.content.zones.map(z => {
         const locked = S.me.level < z.minLevel;
         return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, h('b', null, z.name), h('span', { class: 'muted small' }, locked ? `Requires level ${z.minLevel}` : `${z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ` : ''}${z.blurb}`)),
-          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt')));
+          h('div', { class: 'meta' }, h('b', null, z.name), h('span', { class: 'muted small' }, locked ? `Requires level ${z.minLevel}` : `${z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ` : ''}${z.blurb}`), gatherInfo(z, locked)),
+          h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt')));
       })),
       S.me.hp <= 0 ? h('p', { class: 'muted', style: 'margin-top:12px' }, "You're knocked out. Rest at the inn first.") : null);
+  }
+
+  // ---------- gathering (Mining, Fishing) ----------
+  const GATHER_KIND = { mining: { verb: 'Mine', spot: 'Veins', doing: 'Mining' }, fishing: { verb: 'Fish', spot: 'Fishing spots', doing: 'Fishing' } };
+  function gatherHere(z) {
+    const j = S.me.job, T = S.content.jobs && S.content.jobs.gather;
+    if (!j || !GATHER_KIND[j.id] || !T || !T[z.id] || !T[z.id][j.id]) return null;
+    return { kind: j.id, ...T[z.id] };
+  }
+  function spotsReady(zoneId, kind) {
+    const R = S.content.jobs.gatherRules, list = (S.me.spots || {})[`${zoneId}:${kind}`];
+    if (!list) return { ready: R.spotsPerZone, total: R.spotsPerZone };
+    return { ready: list.filter(s => s.left > 0 || (s.refillAt && Date.now() >= s.refillAt)).length, total: R.spotsPerZone };
+  }
+  function gatherInfo(z, locked) {
+    const g = gatherHere(z);
+    if (!g || locked) return null;
+    const low = S.me.job.level < g.jobLevel, sp = spotsReady(z.id, g.kind);
+    return h('span', { class: 'muted small gather-info' }, low ? `${GATHER_KIND[g.kind].spot} need ${S.me.job.name} level ${g.jobLevel}` : `${GATHER_KIND[g.kind].spot} ready: ${sp.ready}/${sp.total}`);
+  }
+  function gatherButton(z, locked) {
+    const g = gatherHere(z);
+    if (!g) return null;
+    return h('button', { class: 'btn sm', disabled: locked || S.me.hp <= 0 || S.me.job.level < g.jobLevel, onclick: () => send({ t: 'gather.start', zone: z.id }) }, GATHER_KIND[g.kind].verb);
+  }
+  // Minigames, by style. Each one draws its own view and reports `tap` (0..1 or null) when done.
+  // Only 'tapbar' exists for now; another style can be added here later and picked by the server.
+  const GATHER_GAMES = {
+    tapbar: {
+      view: g => h('div', { class: 'tapbar', role: 'button', 'aria-label': 'Tap when the bar crosses the bright mark', onpointerdown: e => { e.preventDefault(); gatherTap(); } },
+        h('div', { class: 'tapbar-track' },
+          h('i', { class: 'tapbar-mark', style: `left:${g.game.mark[0] * 100}%;width:${(g.game.mark[1] - g.game.mark[0]) * 100}%` }),
+          h('i', { class: 'tapbar-fill', id: 'tapbar-fill' }),
+          g.tap != null ? h('i', { class: 'tapbar-tap', style: `left:${g.tap * 100}%` }) : null),
+        h('p', { class: 'muted small', style: 'margin-top:8px;text-align:center' }, g.tap == null ? 'Tap anywhere here when the bar crosses the bright mark.' : 'Tapped!')),
+    },
+  };
+  const gatherFill = g => Math.min(1, (performance.now() - g.startedAt) / g.game.durationMs);
+  function gatherTap() {
+    const g = S.gather;
+    if (!g || g.tap != null || g.sent) return;
+    g.tap = Math.round(gatherFill(g) * 1000) / 1000;
+    render();
+  }
+  function runGather() {
+    const g = S.gather;
+    if (!g || g.sent || S.sheet !== 'gather') return;
+    const f = gatherFill(g), el = document.getElementById('tapbar-fill');
+    if (el) el.style.width = `${f * 100}%`;
+    if (f >= 1) { g.sent = true; send({ t: 'gather.finish', tap: g.tap }); return; }
+    requestAnimationFrame(runGather);
+  }
+  function onGatherDone(m) {
+    if (!S.gather) S.gather = { game: { zone: m.zone, kind: m.kind } };
+    S.gather.result = m;
+    if (m.ambush) { S.sheet = null; S.gather = null; S.tab = 'explore'; toast(`Ambushed by ${m.ambush}!`, true); }
+    for (const line of m.log || []) toast(line);
+    render();
+  }
+  function gatherSheet(close) {
+    const g = S.gather;
+    if (!g) return h('p', null, '…');
+    const zone = S.content.zones.find(z => z.id === g.game.zone), K = GATHER_KIND[g.game.kind];
+    const r = g.result;
+    if (!r) return h('div', null, h('h3', null, `${K.doing} in ${zone.name}`), (GATHER_GAMES[g.game.style] || GATHER_GAMES.tapbar).view(g));
+    return h('div', null,
+      h('h3', null, `${K.doing} in ${zone.name}`),
+      h('p', null, r.hit ? h('b', { class: 'gold' }, 'Right on the mark! ') : null, r.got.length ? `You got ${r.got.join(', ')}.` : 'Nothing this time.'),
+      r.lost.length ? h('p', { class: 'muted small' }, `Your bag is full, so you left behind ${r.lost.join(', ')}.`) : null,
+      r.finds.length ? h('p', { class: 'gold' }, `Rare find: ${r.finds.join(' and ')}!`) : null,
+      h('p', { class: 'muted small' }, `+${r.xp} ${S.me.job ? S.me.job.name : ''} XP`),
+      S.me.job ? bar('xp', S.me.job.xp, S.me.job.xpNext, `${S.me.job.name} level ${S.me.job.level}`) : null,
+      h('p', { class: 'muted small' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
+      h('div', { class: 'btnrow', style: 'margin-top:12px' },
+        h('button', { class: 'btn', onclick: () => { S.gather = null; close(); } }, 'Done'),
+        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again`)));
   }
 
   function battleView() {
@@ -791,6 +869,7 @@
     else if (S.sheet.pet) body = petSheet(S.sheet.pet, close);
     else if (S.sheet === 'breed') body = breedSheet(close);
     else if (S.sheet.job) body = jobSheet(S.sheet.job, close);
+    else if (S.sheet === 'gather') body = gatherSheet(close);
     else if (S.sheet.trade) body = tradeSheet(S.sheet.trade, close);
     else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);

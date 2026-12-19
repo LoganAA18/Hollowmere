@@ -146,6 +146,7 @@ const RESET_ITEM = 'unwinding';
 const SK = require('./skills-data');
 const B = require('./bestiary');
 const G = require('./gear');
+const GA = require('./gather');
 
 // ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
@@ -294,6 +295,8 @@ const ITEMS = {
   ...G.ITEMS,
   // One of One: from events, quests or blacksmithing; only one copy ever (gear.js)
   ...G.oneOfOneItems(),
+  // gathering: tools, ores, gems and fish (gather.js)
+  ...GA.ITEMS,
 };
 
 // Monsters. tameRate is the base chance at 0% HP; it scales down as HP rises.
@@ -307,7 +310,7 @@ const ZONES = Object.fromEntries(Object.entries(B.ZONE_DEFS).map(([id, z]) => [i
 }]));
 
 // The town NPC trader. Prices come from ITEMS; selling pays 40%.
-const SHOP = ['tonic', 'ether', 'lure', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding'];
+const SHOP = ['tonic', 'ether', 'lure', 'beasttreat', 'rustblade', 'reedbow', 'wispwand', 'hidevest', 'unwinding', 'pickaxe', 'rod'];
 const SELL_RATE = 0.4;
 
 const TOWN = {

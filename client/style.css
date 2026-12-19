@@ -166,3 +166,11 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .curtain-name { font: 600 28px Georgia, serif; color: var(--gold, #d4a94f); letter-spacing: .04em; transform: translateY(6px); transition: transform .6s ease; }
 .curtain.on .curtain-name { transform: none; }
 .curtain-sub { margin-top: 6px; font-size: 13px; color: #9a958a; }
+
+/* gathering tap bar */
+.tapbar { padding: 18px 4px 6px; touch-action: manipulation; user-select: none; cursor: pointer; }
+.tapbar-track { position: relative; height: 26px; background: #11100e; border: 2px solid #3a342b; border-radius: 6px; overflow: hidden; }
+.tapbar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--xp); opacity: .55; }
+.tapbar-mark { position: absolute; top: 0; bottom: 0; background: #fff3b0; box-shadow: 0 0 10px #ffe27a; }
+.tapbar-tap { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; }
+.gather-info { display: block; margin-top: 2px; }

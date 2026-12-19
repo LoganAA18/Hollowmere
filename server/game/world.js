@@ -7,6 +7,7 @@ const C = require('./character');
 const Combat = require('./combat');
 const Gear = require('./gear');
 const Jobs = require('./jobs');
+const Gather = require('./gather');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -126,7 +127,7 @@ class World {
       effects: EFFECTS,
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
-      jobs: Jobs.content(),
+      jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone } },
     };
   }
 
@@ -278,7 +279,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept']);
 
 function int(v, min, max, label) {
@@ -505,6 +506,34 @@ const HANDLERS = {
       for (const f of p.battle.defeated) if (f.boss) this.systemChat(`${p.ch.name} has defeated the ${MONSTERS[f.id] ? MONSTERS[f.id].name : f.name}!`);
     }
   },
+  // ---- gathering (Mining, Fishing) ----
+  'gather.start'(p, { zone }) {
+    try { p.gathering = Gather.start(p.ch, zone, this.now(), this.rng); }
+    catch (e) { if (e instanceof Gather.GatherError) throw new C.GameError(e.message); throw e; }
+    const g = p.gathering;
+    p.send({ t: 'gather', game: { zone: g.zone, kind: g.kind, tier: g.tier, style: g.style, durationMs: g.durationMs, mark: g.mark } });
+    return false;
+  },
+  'gather.finish'(p, { tap }) {
+    const g = p.gathering;
+    if (!g) throw new C.GameError('Start gathering first.');
+    const now = this.now();
+    if (now - g.startedAt < g.durationMs - Gather.GATHER.earlyMs) throw new C.GameError('Not done yet.');
+    p.gathering = null;
+    const hit = Gather.hitMark(g, tap, now);
+    const res = Gather.roll(p.ch, g, hit, this.rng);
+    Gather.useSpot(p.ch, g, now);
+    const got = [], lost = [];
+    for (const [id, n] of Object.entries(res.items)) (C.addItem(p.ch, id, n) ? got : lost).push(`${n} × ${ITEMS[id].name}`);
+    const log = C.gainJobXp(p.ch, res.xp);
+    let ambush = null;
+    if (this.rng() < Gather.GATHER.ambush) {
+      try { p.battle = Combat.startBattle(p.ch, g.zone, this.rng); p.ch.zone = g.zone; ambush = p.battle.foes.map(f => f.name).join(', '); } catch (e) { if (!(e instanceof C.GameError)) throw e; }
+    }
+    if (res.finds.length) this.systemChat(`${p.ch.name} found ${res.finds.join(' and ')} while ${g.kind === 'mining' ? 'mining' : 'fishing'} in ${ZONES[g.zone].name}!`);
+    p.send({ t: 'gather.done', zone: g.zone, kind: g.kind, hit, got, lost, xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log, finds: res.finds, ambush });
+  },
+
   'fight.leave'(p) {
     if (p.battle && !p.battle.over) throw new C.GameError('Finish the fight or flee first.');
     p.battle = null;
