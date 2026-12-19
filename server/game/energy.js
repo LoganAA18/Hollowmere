@@ -13,7 +13,7 @@ const ENERGY = {
   maxPerVit: 2,        // +2 bar per point of Vitality (Vitality 150: 800)
   perMinute: 1,        // base refill
   regenPerDex: 1 / 300, // +1% refill speed per 3 Dexterity (Dexterity 150: +50%)
-  statCap: 150,        // points past this (from promotions or gear) add nothing more to energy
+  statCap: 150,        // points past this add nothing more to energy (kept at 150 when the stat cap went to 200, so the 4-5 h/day pacing Logan chose holds)
   freeBelow: 10,       // Novices (below level 10) don't use energy while they learn the game
   cost: {
     fight: 5,          // starting a hunt, or a wandering monster on the map

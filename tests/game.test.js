@@ -55,9 +55,9 @@ test('leveling gives 5 stat points per level; points respect the cap', () => {
   assert.equal(C.baseStats(ch).str, 5 + 15 + 4);
   assert.throws(() => C.spendPoints(ch, { str: 1 }), /only have 0/);
   ch.points = 500;
-  assert.throws(() => C.spendPoints(ch, { str: 200 }), /can only reach 150/);
-  C.spendPoints(ch, { str: 130 }); // 5 start + 145 own = 150, allowed
-  assert.equal(ch.alloc.str, 145);
+  assert.throws(() => C.spendPoints(ch, { str: 200 }), /can only reach 200/);
+  C.spendPoints(ch, { str: 180 }); // 5 start + 195 own = 200, allowed (cap raised from 150, Logan Dec 19)
+  assert.equal(ch.alloc.str, 195);
 });
 
 test('soft cap: points past 100 count for half', () => {
