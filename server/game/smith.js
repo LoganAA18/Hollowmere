@@ -83,7 +83,7 @@ const ITEMS = {
   // hidden recipes (step J6): learned only from recipe scrolls that elites and bosses drop
   smithpolish: { name: "Smith's Polish", type: 'material', price: 600, desc: 'A Smith uses it at the forge to mend one crack in a piece of gear.' },
   gemlens: { name: 'Gem Lens', type: 'material', price: 900, desc: 'A Smith can use one when setting a gem: +10 points to the chance.' },
-  fragment: { name: 'Forge Fragment', type: 'material', price: 40, desc: 'Left when gear shatters. Masterwork forging needs many of them.' },
+  fragment: { name: 'Legendary Fragment', type: 'material', rarity: 'legendary', price: 40, desc: 'From elites, bosses, shattered gear and salvaged Notable gear. Legendary Masterwork forging needs 40.' },
 };
 for (let t = 0; t < 10; t++) {
   for (let g = 1; g < GRADES.length; g++) {
@@ -171,7 +171,7 @@ function dynamicItem(table, id) {
     const bits = [p.maker ? `Made by ${p.maker}` : null, steps ? `${steps} ${steps === 1 ? 'gem' : 'gems'}: ${p.gems.map(x => GRADES[x.g].name + ' ' + GEM_NAMES[x.t]).join(', ')}` : null, p.cracks && !p.broken ? `${p.cracks} ${p.cracks === 1 ? 'crack' : 'cracks'}` : null].filter(Boolean);
     out = { ...base, name, stats: p.broken ? {} : stats, baseId: p.base, maker: p.maker || null, plus: steps, cracks: p.cracks, broken: p.broken,
       type: p.broken ? 'relic' : base.type, price: Math.round(base.price * (1 + 0.5 * steps)),
-      desc: p.broken ? `A broken One of One. A Grandmaster Smith can restore it (coming with Masterwork forging). ${base.desc}` : `${base.desc.split(' · ').slice(0, 2).join(' · ')} · ${G.describe(stats)}${bits.length ? ' · ' + bits.join(' · ') : ''}` };
+      desc: p.broken ? `A broken One of One. A Grandmaster Smith (level 100) can restore it at the forge. ${base.desc}` : `${base.desc.split(' · ').slice(0, 2).join(' · ')} · ${G.describe(stats)}${bits.length ? ' · ' + bits.join(' · ') : ''}` };
   }
   if (out) cache.set(id, out); // junk ids from clients aren't kept
   return out;

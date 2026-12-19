@@ -1814,3 +1814,95 @@ test('J7 crafting orders: hire a Smith to forge or set a gem, a Brewer to brew; 
   a.do({ t: 'market.browse' });
   assert.ok(a.last('market').box.some(x => x.item === Object.keys(brewRecipe[1].needs)[0]));
 });
+
+test('J8 Masterwork: Legendary/Mythic/One of One forging, weekly tries, scroll kept on a fail', () => {
+  const MW = require('../server/game/masterwork');
+  const ch = C.createCharacter('Grand', 'dwarf'); ch.pos = { map: 'reedhaven', x: 1, y: 1 };
+  ch.job = { id: 'smithing', level: 70, xp: 0, trained: 9 };
+  const kit = () => Object.assign(ch.inventory, { scroll_mwl_blade: 1, fragment: 40, emberking_trophy: 1, bogpearl: 1, tidepearl: 1, gem_t2_f: 1 });
+  kit(); ch.gold = 5000;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 0), /level 75/);
+  ch.job.level = 75;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', null, 0), /trophy/);
+  ch.inventory.gem_t2_f = 0;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 0), /Flawless/);
+  ch.inventory.gem_t2_f = 1;
+  const pl = MW.plan(ch, 'scroll_mwl_blade', 'emberking', 0);
+  assert.equal(pl.makes, 'g9_blade_legendary', 'the trophy sets the tier');
+  // a fail spends everything but the scroll
+  const fail = MW.attempt(ch, 'scroll_mwl_blade', 'emberking', 0, C.removeItem, () => 0.99);
+  assert.equal(fail.ok, false); assert.equal(fail.near, 'far');
+  assert.equal(ch.inventory.scroll_mwl_blade, 1); assert.ok(!ch.inventory.fragment); assert.equal(ch.gold, 3000);
+  kit(); ch.inventory.scroll_mwl_blade = 1;
+  assert.throws(() => MW.plan(ch, 'scroll_mwl_blade', 'emberking', 3 * 86400e3), /next Legendary try is in 4 days/);
+  const ok = MW.attempt(ch, 'scroll_mwl_blade', 'emberking', 8 * 86400e3, C.removeItem, () => 0.1);
+  assert.equal(ok.item, 'g9_blade_legendary~Grand');
+  assert.ok(!ch.inventory.scroll_mwl_blade, 'scroll used up on success');
+  assert.equal(D.ITEMS[ok.item].rarity, 'legendary');
+  // Mythic needs Smith 100, 100 Mythic Fragments, 3 trophies, 5 relics
+  ch.job.level = 100; ch.gold = 20000;
+  Object.assign(ch.inventory, { scroll_mwm_ring: 1, fragment_m: 100, mudjaw_trophy: 3, bogpearl: 5, gem_t0_x: 1 });
+  const m = MW.attempt(ch, 'scroll_mwm_ring', 'mudjaw', 0, C.removeItem, () => 0.05);
+  assert.equal(m.item, 'g0_ring_mythic~Grand');
+  // One of One: only while nobody owns it
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 30000;
+  assert.throws(() => MW.plan(ch, 'scroll_oo_tuskbreaker', null, 0, null, () => false), /already owns/);
+  const oo = MW.attempt(ch, 'scroll_oo_tuskbreaker', null, 0, C.removeItem, () => 0.01, null, () => true);
+  assert.equal(oo.ok, true); assert.equal(oo.item, 'oo_tuskbreaker'); assert.ok(oo.oneOfOne);
+});
+
+test('J8: salvage, boss drops, restoring a broken One of One (also by order)', () => {
+  const MW = require('../server/game/masterwork');
+  const B = require('../server/game/bestiary');
+  // bosses drop their shards and fragments; elites drop Legendary Fragments sometimes
+  const bossDrops = B.dropsFor(B.ZONE_DEFS[Object.keys(B.ZONE_DEFS).find(z => B.ZONE_DEFS[z].boss === 'mudjaw')], 'boss').map(d => d[0]);
+  assert.ok(bossDrops.includes('mudjaw_shard') && bossDrops.includes('fragment') && bossDrops.includes('fragment_m'));
+  assert.ok(MW.rollScrolls('mudjaw', () => 0.001).includes('scroll_oo_tuskbreaker'));
+  const ch = C.createCharacter('Grand', 'dwarf'); ch.pos = { map: 'reedhaven', x: 1, y: 1 };
+  ch.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
+  C.addItem(ch, 'g3_bow_notable', 1);
+  assert.deepEqual(MW.salvage(ch, 'g3_bow_notable', D.ITEMS, C.addItem, C.removeItem), { item: 'fragment', qty: 3 });
+  C.addItem(ch, 'g3_bow_rare', 1);
+  assert.throws(() => MW.salvage(ch, 'g3_bow_rare', D.ITEMS, C.addItem, C.removeItem), /Notable/);
+  // restore, through a world order from a non-Smith owner
+  const { mk, world } = setup();
+  const a = mk('owner'), s = mk('grand');
+  a.do({ t: 'char.create', name: 'Ownr', race: 'human' });
+  s.do({ t: 'char.create', name: 'Grand', race: 'dwarf' });
+  const ownr = world.online.get(a.id).ch, grand = world.online.get(s.id).ch;
+  grand.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
+  const broken = 'oo_tuskbreaker~~~B';
+  assert.ok(D.ITEMS[broken].broken);
+  Object.assign(ownr.inventory, { [broken]: 1, mudjaw_shard: 10, mudjaw_trophy: 1 }); ownr.gold = 16000;
+  a.do({ t: 'order.post', kind: 'restore', item: broken, fee: 500 });
+  assert.equal(ownr.gold, 500);
+  s.do({ t: 'order.list' });
+  const goldBefore = grand.gold;
+  s.do({ t: 'order.accept', id: s.last('orders').orders[0].id });
+  assert.equal(grand.gold, goldBefore + 500, 'the Smith gets the fee; the owner paid the restoring');
+  a.do({ t: 'market.browse' });
+  assert.equal(a.last('market').box[0].item, 'oo_tuskbreaker');
+});
+
+test('J8 world: Masterwork forge handler announces and awards a One of One once', () => {
+  const { mk, world } = setup();
+  const s = mk('grand');
+  s.do({ t: 'char.create', name: 'Grand', race: 'dwarf' });
+  const ch = world.online.get(s.id).ch;
+  ch.job = { id: 'smithing', level: 100, xp: 0, trained: 9 };
+  world.rng = () => 0.01;
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 30000;
+  s.do({ t: 'masterwork.forge', scroll: 'scroll_oo_tuskbreaker' });
+  const done = s.last('masterwork.done');
+  assert.ok(done && done.ok, JSON.stringify(s.last('error')));
+  assert.equal(ch.inventory.oo_tuskbreaker, 1);
+  // nobody can forge a second copy
+  ch.masterwork = {};
+  Object.assign(ch.inventory, { scroll_oo_tuskbreaker: 1, mudjaw_shard: 25, mudjaw_trophy: 1, gem_t0_f: 1 }); ch.gold = 30000;
+  s.do({ t: 'masterwork.forge', scroll: 'scroll_oo_tuskbreaker' });
+  assert.match(s.last('error').message, /already owns/);
+  // Legendary goes to the bag with the maker's name
+  Object.assign(ch.inventory, { scroll_mwl_plate: 1, fragment: 40, mudjaw_trophy: 1, bogpearl: 2, gem_t0_f: 1 });
+  s.do({ t: 'masterwork.forge', scroll: 'scroll_mwl_plate', boss: 'mudjaw' });
+  assert.equal(s.last('masterwork.done').item, 'g0_plate_legendary~Grand');
+});

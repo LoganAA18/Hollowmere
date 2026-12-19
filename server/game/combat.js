@@ -881,6 +881,7 @@ function win(ch, b, rng) {
       }
       const scroll = require('./scrolls').roll(r.gear.rank, r.gear.level, rng);
       if (scroll && C.addItem(ch, scroll, 1)) loot.push(scroll);
+      if (r.gear.boss) for (const mw of require('./masterwork').rollScrolls(r.gear.boss, rng)) if (C.addItem(ch, mw, 1)) loot.push(mw);
     }
   }
   const ex = require('./brew').elixirMods(ch, ITEMS) || {};

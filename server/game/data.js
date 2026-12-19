@@ -150,6 +150,7 @@ const GA = require('./gather');
 const BR = require('./brew');
 const SM = require('./smith');
 const SC = require('./scrolls');
+const MWK = require('./masterwork');
 
 // ---------------------------------------------------------------------------
 // The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
@@ -306,6 +307,8 @@ const BASE_ITEMS = {
   ...SM.ITEMS,
   // recipe scrolls for hidden recipes (scrolls.js)
   ...SC.ITEMS,
+  // Masterwork scrolls and Mythic Fragments (masterwork.js)
+  ...MWK.ITEMS,
 };
 // Gear with a maker, set gems or cracks has its own id (<base>~<maker>~<gems>~<cracks>, see
 // smith.js). ITEMS looks those up on demand, so they work everywhere a normal item id does.

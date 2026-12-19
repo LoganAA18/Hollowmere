@@ -191,6 +191,9 @@ for (const [zoneId, z] of Object.entries(ZONE_DEFS)) {
   const b = MONSTER_DEFS[z.boss];
   LOOT_ITEMS[`${z.boss}_trophy`] = { name: b.trophy, type: 'material', rarity: 'notable', price: Math.round(60 + z.levels[1] * 8),
     desc: `Taken from ${b.name}. Proof of the hunt, and worth a lot to collectors.` };
+  // boss shards (step J8): only this boss drops them; Masterwork and One of One restoring use them
+  LOOT_ITEMS[`${z.boss}_shard`] = { name: `${b.name.replace(/^The /, '')} Shard`, type: 'material', rarity: 'legendary', price: Math.round(40 + z.levels[1] * 5),
+    desc: `A shard of ${b.name}. Only it drops them. Masterwork forging and restoring its One of One need them.` };
 }
 
 // ---------- rewards ----------
@@ -203,11 +206,14 @@ function dropsFor(zone, rank) {
   if (rank === 'boss') {
     for (const [id] of zone.mats) out.push([id, 1]);
     out.push([`${zone.boss}_trophy`, 1], [zone.relic, 0.35], ['tonic', 0.6], ['ether', 0.4]);
+    // Masterwork materials (step J8, draft rates)
+    out.push([`${zone.boss}_shard`, 1], [`${zone.boss}_shard`, 0.25], ['fragment', 1], ['fragment', 0.5], ['fragment_m', 0.15]);
     for (const [id, c] of zone.gear || []) out.push([id, Math.min(1, c * 12)]);
     return out;
   }
   for (const [id, c] of zone.mats) out.push([id, rank === 'elite' ? Math.min(1, c * 2) : c]);
   out.push([zone.relic, rank === 'elite' ? 0.08 : 0.01], ['tonic', 0.08], ['ether', 0.05]);
+  if (rank === 'elite') out.push(['fragment', 0.1]);
   for (const [id, c] of zone.gear || []) out.push([id, rank === 'elite' ? c * 4 : c]);
   return out;
 }
@@ -236,7 +242,7 @@ function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
     agi: Math.round(CURVE.agi(level) * role.agi * r.agi),
     magic: !!role.magic,
     moves: d.moves,
-    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank } } : null,
+    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank, boss: rank === 'boss' ? id : null } } : null,
   };
 }
 

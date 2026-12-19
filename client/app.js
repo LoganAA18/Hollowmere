@@ -121,6 +121,7 @@
       case 'forge': S.gather = { game: { ...m.game, smith: 'forge' }, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
       case 'refine': S.gather = { game: { ...m.game, smith: 'refine' }, startedAt: performance.now(), tap: null, sent: false, result: null }; S.sheet = 'gather'; render(); runGather(); break;
       case 'forge.done': case 'refine.done': if (S.gather) S.gather.result = m; for (const line of m.log || []) toast(line); render(); break;
+      case 'masterwork.done': toast(m.message, !m.ok); for (const line of m.log || []) toast(line); render(); break;
       case 'gem.done': S.gemResult = m; toast(m.message, !m.ok); for (const line of m.log || []) toast(line); if (m.ok) S.setPick = { ...(S.setPick || {}), item: m.item }; else if (m.item) S.setPick = { ...(S.setPick || {}), item: m.item }; else S.setPick = {}; render(); break;
       case 'toast': toast(m.message); break;
       case 'error': toast(m.message, true); break;
@@ -535,7 +536,7 @@
   const gemInfo = id => { const mm = /^gem_t(\d)(?:_([cpfx]))?$/.exec(id); return mm ? { t: Number(mm[1]), g: mm[2] ? 'rcpfx'.indexOf(mm[2]) : 0 } : null; };
   function forgeSheet() {
     const m = S.me, SM = S.content.smith, tab = S.forgeTab || 'forge';
-    const tabs = h('div', { class: 'btnrow', style: 'margin-bottom:10px' }, [['forge', 'Forge'], ['refine', 'Refine gems'], ['set', 'Set gems']].map(([id, label]) =>
+    const tabs = h('div', { class: 'btnrow', style: 'margin-bottom:10px' }, [['forge', 'Forge'], ['refine', 'Refine'], ['set', 'Set gems'], ['masterwork', 'Masterwork']].map(([id, label]) =>
       h('button', { class: 'btn sm' + (tab === id ? ' primary' : ''), onclick: () => { S.forgeTab = id; render(); } }, label)));
     const where = atForge() ? null : h('p', { class: 'muted small' }, 'You need to be in a town to use a forge.');
     let body;
@@ -567,6 +568,8 @@
         shards.length ? [h('div', { class: 'section-title' }, 'Shards'), h('div', { class: 'list' }, shards.map(([id, n]) => h('div', { class: 'item' },
           h('div', { class: 'meta' }, itemName(id, ` ×${n}`)),
           h('div', { class: 'actions' }, h('button', { class: 'btn sm', disabled: locked || n < SM.shardsToFuse || !atForge(), onclick: () => send({ t: 'gem.fuse', tier: Number(id.slice(-1)) }) }, `Fuse ${SM.shardsToFuse}`)))))] : null];
+    } else if (tab === 'masterwork') {
+      body = masterworkTab(m);
     } else {
       const pick = S.setPick || (S.setPick = {});
       const gear = Object.entries(m.inventory).filter(([id]) => ['weapon', 'armor', 'charm'].includes(item(id).type) && item(id).stats);
@@ -577,7 +580,7 @@
       const useLens = !!S.useLens && m.inventory.gemlens > 0;
       const chance = g && gi && plus < 10 ? Math.min(1, SM.setOdds[plus] + (gi.g === 4 ? 0.05 : 0) + (useLens ? SM.lensBonus : 0)) : null;
       const fee = g && plus < 10 ? Math.round(SM.setFee.base * (plus + 1) ** 2 * (1 + SM.setFee.perTier * (g.tier || 0))) : null;
-      body = [h('p', { class: 'muted small' }, `Each gem adds 6% to the gear's stats plus the gem's own stat, up to +10. A failed try loses the gem and cracks the gear; the ${SM.maxCracks}rd crack shatters it into Forge Fragments. Chance: ${SM.setOdds.map(o => Math.round(o * 100) + '%').join(', ')}. Radiant gems add 5 points.`),
+      body = [h('p', { class: 'muted small' }, `Each gem adds 6% to the gear's stats plus the gem's own stat, up to +10. A failed try loses the gem and cracks the gear; the ${SM.maxCracks}rd crack shatters it into Legendary Fragments. Chance: ${SM.setOdds.map(o => Math.round(o * 100) + '%').join(', ')}. Radiant gems add 5 points.`),
         locked ? h('p', { class: 'small' }, `Setting gems opens at Smithing level ${SM.setLevel}.`) : null,
         h('div', { class: 'section-title' }, '1. Gear (from your bag)'),
         gear.length ? h('div', { class: 'list' }, gear.map(([id]) => h('div', { class: 'item' + (pick.item === id ? ' selected' : '') },
@@ -595,6 +598,55 @@
         g && g.cracks && m.inventory.smithpolish > 0 ? h('button', { class: 'btn block', style: 'margin-top:6px', disabled: !atForge(), onclick: () => send({ t: 'gem.mend', item: pick.item }) }, "Mend a crack (uses a Smith's Polish)") : null];
     }
     return h('div', null, h('h3', null, 'Forge'), where, tabs, body, ordersList('smithing'));
+  }
+  // Masterwork (step J8): scrolls in your bag, salvaging, restoring broken One of Ones.
+  function masterworkTab(m) {
+    const MWc = S.content.masterwork, inv = m.inventory, fmt = n => n.toLocaleString('en-US');
+    const bossName = id => (MWc.bosses.find(b => b.id === id) || {}).name || id;
+    const goodGem = Object.keys(inv).find(id => { const g = gemInfo(id); return g && g.g >= MWc.gemGrade && inv[id] > 0; });
+    const relicCount = S.content.smith.relics.reduce((a, id) => a + (inv[id] || 0), 0);
+    const scrolls = Object.keys(inv).filter(id => item(id).type === 'mwscroll' && inv[id] > 0);
+    const DAY = 86400e3, now = Date.now();
+    const req = (ok, text) => h('span', { class: 'small', style: `display:block;color:${ok ? '#7bc47f' : '#c9a0a0'}` }, (ok ? '✓ ' : '✗ ') + text);
+    const card = id => {
+      const sc = item(id), R = MWc.ranks[sc.mw], oo = sc.mw === 'oneofone';
+      const trophies = MWc.bosses.filter(b => (inv[b.trophy] || 0) >= R.trophies);
+      const pickBoss = oo ? sc.boss : ((S.mwBoss && S.mwBoss[id]) || (trophies[0] || {}).id);
+      const bossRow = MWc.bosses.find(b => b.id === pickBoss);
+      const last = (m.masterwork || {})[sc.mw], wait = last != null ? last + R.every - now : 0;
+      const checks = [
+        req(m.job.level >= R.level, `Smithing level ${R.level}`),
+        oo ? req((inv[MWc.bosses.find(b => b.id === sc.boss).shard] || 0) >= R.shards, `${R.shards} ${bossName(sc.boss)} shards (${inv[MWc.bosses.find(b => b.id === sc.boss).shard] || 0})`)
+           : req((inv[R.frag] || 0) >= R.frags, `${R.frags} ${item(R.frag).name}s (${inv[R.frag] || 0})`),
+        req(!!bossRow && (inv[bossRow.trophy] || 0) >= R.trophies, `${R.trophies} × ${bossRow ? item(bossRow.trophy).name : 'boss trophy'}${oo ? '' : ' (sets the tier)'}`),
+        R.relics ? req(relicCount >= R.relics, `${R.relics} relics, any kind (${relicCount})`) : null,
+        req(!!goodGem, 'A Flawless or Radiant gem'),
+        req(m.gold >= R.gold, `${fmt(R.gold)} gold`),
+        req(wait <= 0, wait > 0 ? `Next ${R.name} try in ${Math.ceil(wait / DAY)} days` : `1 try every ${R.every / DAY} days`),
+      ];
+      const ready = checks.every(c => !c || c.textContent.startsWith('✓'));
+      return h('div', { class: 'card', style: 'padding:12px;margin-bottom:10px' },
+        itemName(id), h('p', { class: 'muted small', style: 'margin:4px 0' }, oo ? 'Only while nobody on the server owns it.' : `Makes a ${R.name} ${item(id).name.split(' ').pop()} made by you.`),
+        !oo && trophies.length > 1 ? h('select', { style: 'margin:6px 0', onchange: e => { S.mwBoss = { ...(S.mwBoss || {}), [id]: e.target.value }; render(); } },
+          trophies.map(b => h('option', { value: b.id, selected: b.id === pickBoss }, `${item(b.trophy).name} (tier ${b.tier + 1})`))) : null,
+        checks,
+        h('p', { class: 'muted small', style: 'margin:6px 0 0' }, 'A failed try uses up everything except the scroll.'),
+        h('button', { class: 'btn primary block', style: 'margin-top:8px', disabled: !ready || !atForge(), onclick: () => send({ t: 'masterwork.forge', scroll: id, boss: pickBoss }) }, `Try the ${R.name} Masterwork`));
+    };
+    const salvageable = Object.keys(inv).filter(id => MWc.salvage[item(id).rarity] && item(id).stats && !item(id).unique && !Object.values(m.equipment).includes(id));
+    const broken = Object.keys(inv).filter(id => item(id).broken);
+    const RS = MWc.restore;
+    return [h('p', { class: 'muted small' }, 'The only way to forge Legendary, Mythic and One of One gear. Masterwork scrolls drop from bosses; you keep a scroll until a try succeeds.'),
+      h('div', { class: 'section-title' }, 'Your Masterwork scrolls'),
+      scrolls.length ? scrolls.map(card) : h('p', { class: 'muted small' }, 'You have no Masterwork scrolls. Bosses drop them, rarely. Other players may sell them at the trading post.'),
+      h('div', { class: 'section-title' }, 'Salvage gear into fragments'),
+      h('p', { class: 'muted small' }, `Notable gear gives ${MWc.salvage.notable[1]} Legendary Fragments; Legendary gives ${MWc.salvage.legendary[1]} and Mythic ${MWc.salvage.mythic[1]} Mythic Fragments. The gear is gone for good.`),
+      salvageable.length ? h('div', { class: 'list' }, salvageable.map(id => h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(id)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm', disabled: !atForge(), onclick: () => send({ t: 'forge.salvage', item: id }) }, 'Salvage'))))) : h('p', { class: 'muted small' }, 'No Notable or better gear in your bag.'),
+      broken.length ? [h('div', { class: 'section-title' }, 'Restore a broken One of One'),
+        h('p', { class: 'muted small' }, `Smithing level ${RS.level}: ${fmt(RS.gold)} gold, ${RS.shards} of its boss's shards and its trophy. Always works; it comes back at +0.`),
+        h('div', { class: 'list' }, broken.map(id => h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(id)),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: !atForge() || m.job.level < RS.level, onclick: () => send({ t: 'masterwork.restore', item: id }) }, 'Restore')))))] : null];
   }
   function smithGameSheet(g, close) {
     const res = g.result, forge = g.game.smith === 'forge';
@@ -1113,6 +1165,10 @@
           h('select', { style: 'margin-top:6px', onchange: e => { st.gem = e.target.value; } }, [h('option', { value: '' }, 'Pick a gem'), ...gems.map(id => h('option', { value: id, selected: st.gem === id }, `${item(id).name} (${m.inventory[id]})`))]),
           h('button', { class: 'btn primary block', style: 'margin-top:8px', onclick: () => st.item && st.gem && post({ t: 'order.post', kind: 'gemset', item: st.item, gem: st.gem }) }, 'Post gem order'))
           : h('p', { class: 'muted small' }, 'You need gear and a gem in your bag.')] : null,
+      job === 'smithing' && Object.keys(m.inventory).some(id => item(id).broken) ? [h('div', { class: 'section-title' }, 'Restore a broken One of One'),
+        h('p', { class: 'muted small' }, `Only a Smith at level 100 can do it. The order holds the relic, ${S.content.masterwork.restore.shards} of its boss's shards, its trophy and ${S.content.masterwork.restore.gold.toLocaleString('en-US')} gold for the restoring, plus your fee.`),
+        h('div', { class: 'list' }, Object.keys(m.inventory).filter(id => item(id).broken).map(id => h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(id)),
+          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => post({ t: 'order.post', kind: 'restore', item: id }) }, 'Post')))))] : null,
       ordersList(job));
   }
 

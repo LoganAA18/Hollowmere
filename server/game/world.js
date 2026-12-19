@@ -11,6 +11,7 @@ const Gather = require('./gather');
 const Brew = require('./brew');
 const Smith = require('./smith');
 const Scrolls = require('./scrolls');
+const MW = require('./masterwork');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -134,6 +135,7 @@ class World {
       rules: { stats: STAT_RULES, promotions: PROMOTIONS, classLevel: CLASS_LEVEL, pathLevel: PATH_LEVEL, defeat: DEFEAT, resetItem: RESET_ITEM },
       clanCost: CLAN_COST,
       smith: Smith.content(),
+      masterwork: MW.content(),
       discovered: this.store.q.discoveries ? this.store.q.discoveries.all().map(r => r.recipe) : [],
       jobs: { ...Jobs.content(), gather: Gather.zoneTable(), gatherRules: { refillMs: Gather.GATHER.refillMs, usesPerSpot: Gather.GATHER.usesPerSpot, spotsPerZone: Gather.GATHER.spotsPerZone }, recipes: Brew.recipeList(), stations: Brew.BREW.stations },
       tame: { qualities: require('./data').TAME.qualities.map(q => ({ id: q.id, name: q.name })), breed: { up: require('./data').TAME.breed.up, same: require('./data').TAME.breed.same, mythicFromLegendary: require('./data').TAME.breed.mythicFromLegendary } },
@@ -314,7 +316,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
@@ -324,7 +326,7 @@ function int(v, min, max, label) {
 }
 
 function smithCall(fn) {
-  try { return fn(); } catch (e) { if (e instanceof Smith.SmithError) throw new C.GameError(e.message); throw e; }
+  try { return fn(); } catch (e) { if (e instanceof Smith.SmithError || e instanceof MW.MasterworkError) throw new C.GameError(e.message); throw e; }
 }
 // Ends a timed minigame session (forging, refining) and returns it.
 function takeSession(p, key, now, missing) {
@@ -650,6 +652,43 @@ const HANDLERS = {
     const next = smithCall(() => Smith.mendCrack(p.ch, item, ITEMS, C.addItem, C.removeItem));
     p.send({ t: 'gem.done', ok: true, item: next, def: defOf(next), message: `You polish out a crack: ${ITEMS[next].name}.`, log: [] });
   },
+  // ---- Masterwork forging (step J8) ----
+  'masterwork.forge'(p, { scroll, boss, gem }) {
+    const now = this.now();
+    const res = smithCall(() => MW.attempt(p.ch, scroll, boss, now, C.removeItem, this.rng, gem || null, id => Gear.isOneOfOneFree(id)));
+    const log = C.gainJobXp(p.ch, res.xp);
+    const R = MW.MW.ranks[res.rank];
+    let message, item = null;
+    if (res.ok && res.oneOfOne) {
+      // the server-wide one-copy rule decides; awardOneOfOne announces it
+      if (!this.awardOneOfOne(p.ch, res.item, 'forged')) throw new C.GameError('Someone claimed that One of One first.');
+      item = res.item;
+      message = `The forge roars. You made ${ITEMS[item].name}, a One of One.`;
+    } else if (res.ok) {
+      item = res.item;
+      if (!C.addItem(p.ch, item, 1)) this.store.q.insertBox.run(p.ch.name, item, 1, null, 'Masterwork (your bag was full)', this.now());
+      message = `Masterwork! You forged ${ITEMS[item].name}.`;
+      this.systemChat(`${p.ch.name} forged a ${R.name} ${ITEMS[item].name} at the Masterwork forge!`);
+    } else {
+      message = { close: 'So close. The piece held its shape for a heartbeat, then split in the quench.',
+        middling: 'It took shape, then cracked as it cooled.', far: 'The fire would not take it. The metal slumped and ran.' }[res.near]
+        + ' The materials are spent, but you keep the scroll.';
+    }
+    p.send({ t: 'masterwork.done', ok: res.ok, rank: res.rank, near: res.near || null, item, def: item ? defOf(item) : null, message,
+      xp: Math.round(res.xp * (1 + Jobs.xpBonus(p.ch))), log });
+  },
+  'masterwork.restore'(p, { item }) {
+    const res = smithCall(() => MW.restore(p.ch, item, ITEMS, C.addItem, C.removeItem));
+    const log = C.gainJobXp(p.ch, res.xp);
+    this.systemChat(`${p.ch.name} restored ${ITEMS[res.item].name}. The One of One is whole again.`);
+    p.send({ t: 'masterwork.done', ok: true, restored: true, item: res.item, def: defOf(res.item), message: `${ITEMS[res.item].name} is whole again, back at +0.`, xp: res.xp, log });
+  },
+  'forge.salvage'(p, { item }) {
+    if (Object.values(p.ch.equipment).includes(item)) throw new C.GameError('Take the gear off first.');
+    const name = ITEMS[item] ? ITEMS[item].name : 'that';
+    const res = smithCall(() => MW.salvage(p.ch, item, ITEMS, C.addItem, C.removeItem));
+    p.send({ t: 'toast', message: `You break down ${name} into ${res.qty} ${ITEMS[res.item].name}s.` });
+  },
   // ---- smithing (step J5) ----
   'forge.start'(p, { recipe, catalyst }) {
     p.forging = smithCall(() => Smith.startForge(p.ch, recipe, this.now(), this.rng, catalyst || null));
@@ -962,7 +1001,7 @@ const HANDLERS = {
   },
   'order.post'(p, { kind, a, b, eid, fee, worker, recipe, item, gem }) {
     const B = require('./breeder');
-    const JOB_OF = { breed: 'breeder', hatch: 'breeder', gemset: 'smithing', craft: Smith.RECIPES[recipe] ? 'smithing' : Brew.RECIPES[recipe] ? 'brewing' : null };
+    const JOB_OF = { breed: 'breeder', hatch: 'breeder', gemset: 'smithing', restore: 'smithing', craft: Smith.RECIPES[recipe] ? 'smithing' : Brew.RECIPES[recipe] ? 'brewing' : null };
     const job = JOB_OF[kind];
     if (!job) throw new C.GameError(kind === 'craft' ? 'Unknown recipe.' : 'Unknown order.');
     const noun = Jobs.JOBS[job].noun;
@@ -1015,6 +1054,19 @@ const HANDLERS = {
       p.ch.gold -= fee;
       insert(data);
     }
+    else if (kind === 'restore') {
+      // the order holds the broken relic, the shards, the trophy and the restoring gold
+      const it = ITEMS[item];
+      if (!it || !it.broken || !(p.ch.inventory[item] > 0)) throw new C.GameError('Put the broken One of One in your bag first.');
+      const boss = MW.OO_BOSS[Smith.parse(item).base.replace(/^oo_/, '')], R = MW.MW.restore;
+      const items = { [item]: 1, [MW.shardId(boss)]: R.shards, [MW.trophyId(boss)]: R.trophies };
+      for (const [id, n] of Object.entries(items)) if ((p.ch.inventory[id] || 0) < n) throw new C.GameError(`Bring ${R.shards} ${MONSTERS[boss] ? MONSTERS[boss].name : boss} shards and its trophy.`);
+      if (p.ch.gold < fee + R.gold) throw new C.GameError(`You need ${R.gold} gold for the restoring plus the fee.`);
+      data = { item, items, cost: R.gold, info: `Restore ${it.name} (needs Smithing level 100)` };
+      for (const [id, n] of Object.entries(items)) C.removeItem(p.ch, id, n);
+      p.ch.gold -= fee + R.gold;
+      insert(data);
+    }
     if (worker) this.notify(worker, `${p.ch.name} posted an order for you: ${data.info} for ${fee} gold.`);
     p.send({ t: 'toast', message: `Order posted. ${fee} gold is held until a ${noun} takes it.` });
     HANDLERS['order.list'].call(this, p);
@@ -1047,9 +1099,14 @@ const HANDLERS = {
       } else {
         // The crafter works on the customer's held materials (never their own bag). They pay
         // any station or setting fee; what comes out goes to the customer's trading post box.
-        const v = Object.assign({}, p.ch, { inventory: o.kind === 'craft' ? { ...data.items } : { [data.item]: 1, [data.gem]: 1 } });
+        const v = Object.assign({}, p.ch, { inventory: o.kind === 'gemset' ? { [data.item]: 1, [data.gem]: 1 } : { ...data.items } });
+        if (o.kind === 'restore') v.gold = data.cost; // the customer paid for the restoring
         const out = [];
-        if (o.kind === 'craft') {
+        if (o.kind === 'restore') {
+          const r = smithCall(() => MW.restore(v, data.item, ITEMS, C.addItem, C.removeItem));
+          out.push([r.item, 1]); xp = r.xp;
+          this.systemChat(`${p.ch.name} restored ${ITEMS[r.item].name} for ${o.owner}. The One of One is whole again.`);
+        } else if (o.kind === 'craft') {
           const isSmith = !!Smith.RECIPES[data.recipe];
           if (isSmith) {
             const g = smithCall(() => Smith.startForge(v, data.recipe, this.now(), this.rng));
@@ -1068,7 +1125,7 @@ const HANDLERS = {
           ownerMsg = `${p.ch.name} worked your order: ${r.ok ? `the gem took, ${ITEMS[r.item].name}` : r.shattered ? `the gear shattered into ${r.fragments} Forge Fragments` : r.broken ? 'your One of One broke into a relic' : `the gem failed and the gear cracked (${r.cracks} of ${Smith.MAX_CRACKS})`}. It is in your trading post box.`;
           msg = r.ok ? `The gem takes: ${ITEMS[r.item].name}.` : 'The gem fails.';
         }
-        p.ch.gold = v.gold; // fees the crafter paid
+        if (o.kind !== 'restore') p.ch.gold = v.gold; // fees the crafter paid
         for (const [iid, n] of out) this.store.q.insertBox.run(o.owner, iid, n, null, `From ${p.ch.name}'s order`, this.now());
         msg = msg || `Made ${out.map(([iid, n]) => `${n} × ${ITEMS[iid].name}`).join(', ')} for ${o.owner}.`;
         ownerMsg = ownerMsg || `${p.ch.name} finished your order: ${out.map(([iid, n]) => `${n} × ${ITEMS[iid].name}`).join(', ')}. It is in your trading post box.`;
@@ -1090,17 +1147,17 @@ const HANDLERS = {
     const data = JSON.parse(o.data);
     this.store.tx(() => {
       const found = this.withCharByName(o.owner, owner => {
-        owner.gold += o.fee;
+        owner.gold += o.fee + (data.cost || 0);
         if (o.kind === 'breed') for (const uid of [data.a, data.b]) { const pet = C.findPet(owner, uid); if (pet && pet.order === o.id) delete pet.order; }
         else if (o.kind === 'hatch') owner.eggs.push(data.egg);
       });
       if (!found) throw new C.GameError('That player is gone.');
       // held materials, gear and gems go back through the trading post box
-      const held = o.kind === 'craft' ? Object.entries(data.items) : o.kind === 'gemset' ? [[data.item, 1], [data.gem, 1]] : [];
+      const held = o.kind === 'craft' || o.kind === 'restore' ? Object.entries(data.items) : o.kind === 'gemset' ? [[data.item, 1], [data.gem, 1]] : [];
       for (const [iid, n] of held) this.store.q.insertBox.run(o.owner, iid, n, null, 'Returned from a cancelled order', this.now());
       this.store.q.deleteOrder.run(o.id);
     });
-    const back = ['craft', 'gemset'].includes(o.kind) ? ' Your gold is back, and your items are in your trading post box.' : ' Your gold is back.';
+    const back = ['craft', 'gemset', 'restore'].includes(o.kind) ? ' Your gold is back, and your items are in your trading post box.' : ' Your gold is back.';
     if (o.owner.toLowerCase() !== me) this.notify(o.owner, `${p.ch.name} turned down your order.${back}`);
     else p.send({ t: 'toast', message: `Order cancelled.${back}` });
     HANDLERS['order.list'].call(this, p);
