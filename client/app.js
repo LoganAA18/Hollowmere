@@ -113,6 +113,9 @@
   }
 
   // ---------- helpers ----------
+  // Level 1 race sprite, drawn at a whole-number scale so the pixels stay crisp.
+  const raceSprite = (race, cls = '') => h('img', { class: 'sprite ' + cls, src: `sprites/races/${race}.png`, alt: '', draggable: 'false' });
+  const raceName = id => ((S.content && S.content.races || S.creation && S.creation.races || []).find(r => r.id === id) || {}).name || '';
   const item = id => (S.content && S.content.items[id]) || { name: id, type: '?', price: 0 };
   const zoneName = id => (S.content && S.content.zones.find(z => z.id === id) || {}).name || id;
   function bar(kind, cur, max, label) {
@@ -203,9 +206,10 @@
       h('h1', { style: 'margin-top:20px' }, 'Who are you?'),
       h('p', { class: 'muted' }, 'Pick a people and a path. Your path evolves at level 10.'),
       h('div', { class: 'section-title' }, 'People'),
-      c.races.map(r => h('div', { class: 'card pick', role: 'button', tabindex: 0, 'aria-pressed': pick.race === r.id,
+      h('div', { class: 'race-grid' }, c.races.map(r => h('div', { class: 'card pick race', role: 'button', tabindex: 0, 'aria-pressed': pick.race === r.id,
         onclick: () => { pick.race = r.id; render(); } },
-        h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)))),
+        h('div', { class: 'race-art' }, raceSprite(r.id)),
+        h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)))))),
       h('div', { class: 'section-title' }, 'Path'),
       c.classes.map(k => h('div', { class: 'card pick', role: 'button', tabindex: 0, 'aria-pressed': pick.cls === k.id,
         onclick: () => { pick.cls = k.id; render(); } },
@@ -294,7 +298,9 @@
         id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null);
     };
     return h('div', null,
-      h('h2', null, m.name), h('p', { class: 'muted' }, `Level ${m.level} ${m.title} · ${m.wins} victories`),
+      h('div', { class: 'hero-card' }, raceSprite(m.race, 'hero'),
+        h('div', null, h('h2', null, m.name),
+          h('p', { class: 'muted' }, `Level ${m.level} ${raceName(m.race)} ${m.title}`), h('p', { class: 'muted small' }, `${m.wins} victories`))),
       bar('xp', m.xp, m.xpNext, 'XP to next level'),
       h('div', { class: 'section-title' }, 'Stats'),
       h('div', { class: 'stats' }, stat('str', 'Strength'), stat('int', 'Wits'), stat('agi', 'Agility'), stat('def', 'Defense'), stat('hp', 'Max HP'), stat('mp', 'Max MP')),
@@ -365,6 +371,7 @@
 
   function playersView() {
     return h('div', { class: 'list' }, S.online.map(p => h('div', { class: 'item' },
+      p.raceId ? h('div', { class: 'thumb' }, raceSprite(p.raceId)) : null,
       h('div', { class: 'meta' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted small' }, ` [${p.clan}]`) : null),
         h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)))));
   }

@@ -116,3 +116,17 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 .stat b { display: block; font-size: 20px; } .stat span { font-size: 12px; color: var(--muted); }
 .conn { position: fixed; top: 0; left: 0; right: 0; background: var(--danger); color: #fff; text-align: center; font-size: 13px; padding: 4px; z-index: 40; }
 .dock { position: sticky; bottom: calc(68px + var(--safe-b)); background: var(--bg); padding: 8px 0; box-shadow: 0 -12px 12px -4px var(--bg); }
+
+/* race sprites (pixel art: never smooth) */
+.sprite { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+.race-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.race-grid .card { margin: 0; display: flex; flex-direction: column; }
+.race-art { height: 140px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 8px;
+  background: radial-gradient(ellipse at 50% 92%, rgba(0,0,0,.35) 0 22%, transparent 23%), #1f1e1a; border-radius: 8px; padding-bottom: 6px; }
+.race-info h3 { margin: 0 0 4px; }
+.race-info p { margin: 0 0 8px; }
+.hero-card { display: flex; gap: 14px; align-items: flex-end; margin-bottom: 12px; }
+.hero-card h2, .hero-card p { margin: 0 0 4px; }
+.sprite.hero { flex: none; }
+.item .thumb { width: 40px; height: 40px; flex: none; overflow: hidden; border-radius: 8px; background: #1f1e1a; margin-right: 10px; }
+.item .thumb .sprite { width: 80px; height: auto; margin: 2px 0 0 -20px; }

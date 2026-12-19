@@ -1,28 +1,52 @@
 // All game content lives here so it can be expanded without touching the engine.
 // Every name and description in this file is original to Hollowmere.
 
+// The eight peoples of Hollowmere. Each has a level 1 sprite in client/sprites/races/<id>.png.
 const RACES = {
-  vael: {
-    name: 'Vael',
-    blurb: 'Steady river-folk who settled the marsh towns. Balanced in all things.',
+  human: {
+    name: 'Human',
+    blurb: 'River-town folk who settled the marsh. Adaptable and steady in all things.',
     bonus: { hp: 4, str: 1, int: 1, agi: 1, def: 1 },
   },
-  thornkin: {
-    name: 'Thornkin',
-    blurb: 'Bark-skinned wanderers grown from the old groves. Tough and slow to anger.',
+  elf: {
+    name: 'Elf',
+    blurb: 'Keen-eyed wanderers of the old groves. Light on their feet and quick of mind.',
+    bonus: { agi: 3, int: 1, hp: -2 },
+  },
+  dwarf: {
+    name: 'Dwarf',
+    blurb: 'Broad, bearded hill-smiths. Slow to move and slower to fall.',
     bonus: { hp: 10, def: 3, agi: -1 },
   },
-  cindrel: {
-    name: 'Cindrel',
-    blurb: 'Ash-scaled people with embers in their blood. Quick minds, quicker tempers.',
-    bonus: { int: 3, agi: 1, hp: -2 },
-  },
-  grimhide: {
-    name: 'Grimhide',
-    blurb: 'Tusked hill clans who trust strength above all. Hit hard, ask later.',
+  orc: {
+    name: 'Orc',
+    blurb: 'Small, tusked and fierce. Orcs trust strength above all and hit hard.',
     bonus: { str: 3, hp: 6, int: -1 },
   },
+  dragonoid: {
+    name: 'Dragonoid',
+    blurb: 'Scaled folk with old fire in their blood. Hardy hides and heavy claws.',
+    bonus: { str: 2, def: 2, hp: 4, agi: -1 },
+  },
+  fae: {
+    name: 'Fae',
+    blurb: 'Winged spirits of the reeds and lamplight. Fragile, but full of magic.',
+    bonus: { int: 3, mp: 6, agi: 1, hp: -4 },
+  },
+  revenant: {
+    name: 'Revenant',
+    blurb: 'The drowned dead who walked back out of the mere. They feel little pain.',
+    bonus: { def: 2, int: 2, mp: 4, hp: -2 },
+  },
+  automaton: {
+    name: 'Automaton',
+    blurb: 'Brass-and-oak walkers built by a forgotten guild. Sturdy as a city gate.',
+    bonus: { def: 4, hp: 8, agi: -2 },
+  },
 };
+
+// Race ids from v0.1, mapped to the closest current race so old saves still load.
+const LEGACY_RACES = { vael: 'human', thornkin: 'dwarf', cindrel: 'dragonoid', grimhide: 'orc' };
 
 // Each class starts at level 1 and evolves at level 10 into an advanced form.
 const CLASSES = {
@@ -128,4 +152,4 @@ const TOWN = {
   blurb: 'A lamp-lit market town built on stilts above the fen.',
 };
 
-module.exports = { RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN };
+module.exports = { RACES, LEGACY_RACES, CLASSES, ITEMS, MONSTERS, ZONES, SHOP, SELL_RATE, TOWN };
