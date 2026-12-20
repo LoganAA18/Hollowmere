@@ -748,3 +748,6 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   .go svg { width: 20px; height: 20px; }
   .sidechat { min-height: 150px; }
 }
+.bestzone { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px;
+  border: 1.5px solid var(--gold); background: linear-gradient(90deg, rgba(232,184,74,.16), rgba(232,184,74,.04)); }
+.bestzone b { color: var(--gold-hi); font-family: var(--head); letter-spacing: .03em; }

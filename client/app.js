@@ -846,6 +846,12 @@
       S.me.hp <= 0 ? h('p', { class: 'busy' }, "You're too hurt to fight. Rest at the inn first.")
         : noEnergy('fight') ? h('p', { class: 'busy' }, `You're out of energy for hunting. It comes back ${S.me.energy.perHour} an hour` + (S.me.energy.fullInMin ? ` (full in ${S.me.energy.fullInMin >= 60 ? `${Math.floor(S.me.energy.fullInMin / 60)}h ${S.me.energy.fullInMin % 60}m` : `${S.me.energy.fullInMin}m`}).` : '.')) : null,
       h('p', { class: 'muted' }, 'Pick a place to hunt. Each search finds one creature.' + (S.me.energy && S.me.energy.cost.fight ? ` A hunt costs ${S.me.energy.cost.fight} energy; mining, fishing and crafting cost ${S.me.energy.cost.gather} per try.` : '')),
+      (() => { // the best place for your level, so you don't have to scroll for it
+        const lv = S.me.level, z = S.content.zones.find(z => lv >= z.minLevel && z.levels && lv >= z.levels[0] && lv <= z.levels[1]);
+        if (!z) return null;
+        return h('div', { class: 'bestzone' }, h('span', null, 'Best for your level: ', h('b', null, z.name), h('span', { class: 'muted' }, ` · Lv ${z.levels[0]}-${z.levels[1]}`)),
+          h('button', { class: 'btn sm primary', disabled: S.me.hp <= 0, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt there'));
+      })(),
       h('div', { class: 'zones' }, S.content.zones.map(z => {
         const locked = S.me.level < z.minLevel, lv = S.me.level;
         const fit = !locked && z.levels && lv >= z.levels[0] && lv <= z.levels[1];
