@@ -500,7 +500,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   background: radial-gradient(circle at 50% 30%, #4a3624, #1f160e); border: 1.5px solid #8a6a3a; box-shadow: inset 0 1px 0 #6b5236; }
 .atile svg { width: 18px; height: 18px; flex-shrink: 0; }
 .atile kbd { position: absolute; top: -6px; right: -5px; height: 16px; min-width: 16px; font-size: 10px; }
-.atile em { position: absolute; bottom: -6px; right: -4px; font: 700 10px/15px var(--body); font-style: normal; min-width: 15px; padding: 0 3px; border-radius: 999px; background: #4a7fb3; color: #fff; }
+.atile em { position: static; margin-left: -3px; text-align: center; font: 700 10px/15px var(--body); font-style: normal; min-width: 15px; padding: 0 3px; border-radius: 999px; background: #4a7fb3; color: #fff; }
 .atile:hover:not(:disabled), .stile:hover:not(:disabled) { border-color: var(--gold); color: var(--gold-hi); }
 .atile.flee { color: #f2b3a3; } .atile.gold { color: #2a1a08; background: linear-gradient(#f3cf75, #c9953a); border-color: #5b3d17; }
 .stiles { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); grid-auto-rows: 44px; gap: 6px; align-content: center; border-left: 1px solid #5a4226; padding-left: 12px; }
@@ -532,7 +532,6 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   background: radial-gradient(ellipse 22% 60% at 12% 100%, var(--sky1) 98%, transparent 100%), radial-gradient(ellipse 30% 80% at 44% 100%, var(--sky1) 98%, transparent 100%),
     radial-gradient(ellipse 26% 55% at 78% 100%, var(--sky1) 98%, transparent 100%), radial-gradient(ellipse 18% 40% at 98% 100%, var(--sky1) 98%, transparent 100%); }
 .rw.lost { color: #f2a090; }
-.atile em { right: auto; left: -4px; }
 
 /* ================= before the game: sign in, characters, create ================= */
 .gate { width: 100%; margin: 0 auto; padding: 24px 20px 40px; }
