@@ -326,6 +326,7 @@
 
   function goTab(id, social) {
     S.tab = id; S.sheet = null;
+    if (social === 'trades') social = 'market'; // player-to-player trades live on the Trading post page
     if (social) { S.socialTab = social; if (social === 'market') send({ t: 'market.browse' }); if (social === 'clan') send({ t: 'clan.list' }); }
     if (id === 'social' && S.socialTab === 'chat') S.unread = false;
     render();
@@ -403,7 +404,7 @@
         h('div', { class: 'classbox' },
           h('div', { class: 'classname' }, `${raceName(m.race)} ${m.title}`),
           h('div', { class: 'pts' },
-            h('button', { title: left ? `${left} stat points to spend` : 'Your stats', onclick: () => goTab('hero') }, 'Stats', left ? h('i', null, String(left)) : null),
+            h('button', { title: left ? `${left} stat points to spend` : 'Your stats', onclick: () => { goTab('hero'); const el = document.getElementById('statsec'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }, 'Stats', left ? h('i', null, String(left)) : null),
             h('button', { onclick: () => { S.sheet = 'skills'; render(); } }, 'Skills'),
             h('button', { onclick: () => goTab('bag') }, 'Gear')))),
       h('div', { class: 'meters' },
@@ -1420,7 +1421,7 @@
       growthCards(),
       jobSection(),
       S.me.job ? null : elixirLine(),
-      h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
+      h('div', { class: 'section-title', id: 'statsec' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
       statAllocator(),
       h('div', { class: 'section-title' }, 'In a fight'),
       h('div', { class: 'stats' }, stat('hp', 'Max HP'), stat('mp', 'Max MP'), stat('atk', 'Attack'), stat('matk', 'Spell power'),
@@ -1595,7 +1596,7 @@
   // ---------- social: chat, players, market, clan ----------
   function socialView() {
     const sub = (id, label, onOpen) => h('button', { 'aria-pressed': S.socialTab === id, onclick: () => { S.socialTab = id; onOpen && onOpen(); render(); } }, label);
-    const body = { chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView, staff: staffView }[S.socialTab]();
+    const body = ({ chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView, staff: staffView }[S.socialTab] || chatView)();
     return h('div', null,
       h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online (${S.online.length})`), sub('party', S.party ? `Party (${S.party.members.length})` : 'Party'),
         sub('market', 'Trading post', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' })),
@@ -1749,7 +1750,7 @@
   function tradesView() {
     if (!S.tradesAsked) { S.tradesAsked = true; send({ t: 'trade.list' }); }
     const me = S.me.name.toLowerCase();
-    if (!S.trades.length) return null;
+    if (!S.trades.length) return [h('div', { class: 'section-title' }, 'Trade offers'), h('p', { class: 'muted small' }, 'No trade offers. To trade with someone, find them in the Online list and press Trade.')];
     return [h('div', { class: 'section-title' }, 'Trade offers'), h('div', { class: 'list' }, S.trades.map(t => {
       const incoming = t.recipient.toLowerCase() === me;
       return h('div', { class: 'item' },
@@ -2271,7 +2272,7 @@
     const val = () => Number(amt.value) || 0;
     return h('div', null, h('h2', null, S.bankName || 'The Bank'),
       h('p', { class: 'muted' }, `Gold in the bank is never lost. If you fall in a fight you lose ${loss}% of the gold you carry, so bank what you don't need on you.`),
-      h('div', { class: 'row', style: 'gap:16px;justify-content:flex-start' }, h('span', null, 'Carried: ', h('span', { class: 'gold' }, `${m.gold} g`)), h('span', null, 'In the bank: ', h('span', { class: 'gold' }, `${m.bank || 0} g`))),
+      h('div', { class: 'row', style: 'display:flex;gap:16px;justify-content:flex-start' }, h('span', null, 'Carried: ', h('span', { class: 'gold' }, `${m.gold} g`)), h('span', null, 'In the bank: ', h('span', { class: 'gold' }, `${m.bank || 0} g`))),
       h('label', null, 'Amount'), amt,
       h('div', { class: 'btnrow', style: 'margin-top:8px' },
         h('button', { class: 'btn sm primary', onclick: () => send({ t: 'bank.deposit', gold: val() }) }, 'Deposit'),
