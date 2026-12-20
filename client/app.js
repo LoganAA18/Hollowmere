@@ -230,6 +230,11 @@
   function render() {
     const focusedId = document.activeElement && document.activeElement.id;
     const focusedChat = focusedId === 'chatbox';
+    // read scroll spots before the old page is removed, so a re-render never jumps you back to the top
+    const keepScroll = (document.querySelector('.desk-main') || {}).scrollTop || 0;
+    const sideBox = document.getElementById('sidemsgs'), sideAtBottom = !sideBox || sideBox.scrollHeight - sideBox.scrollTop - sideBox.clientHeight < 40;
+    const charBox = document.querySelector('.charpanel'), charScroll = charBox ? charBox.scrollTop : 0;
+    const sheetBox = document.querySelector('.sheet'), sheetScroll = sheetBox ? sheetBox.scrollTop : 0, sheetWas = S.sheet;
     app.replaceChildren();
     if (!S.token) return app.append(authScreen());
     if (!S.connected && !S.me) return app.append(h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'muted' }, 'Connecting...')));
@@ -241,15 +246,13 @@
       return;
     }
     if (!S.content) return;
-    const keepScroll = (document.querySelector('.desk-main') || {}).scrollTop || 0;
-    const sideBox = document.getElementById('sidemsgs'), sideAtBottom = !sideBox || sideBox.scrollHeight - sideBox.scrollTop - sideBox.clientHeight < 40;
-    const charBox = document.querySelector('.charpanel'), charScroll = charBox ? charBox.scrollTop : 0;
     const screen = h('main', { class: 'screen desk-main' + (S.tab === 'town' ? ' is-town' : '') });
     const views = { town: townView, explore: exploreView, hero: heroView, quests: questsView, bag: bagView, social: socialView };
     screen.append(views[S.tab]());
     app.append(h('div', { class: 'desk' }, deskHeader(), h('div', { class: 'deskbody' }, charPanel(), screen, sidePanel())));
     if (S.sheet) app.append(sheetEl());
     screen.scrollTop = keepScroll;
+    const sh = document.querySelector('.sheet'); if (sh && sheetScroll && S.sheet === sheetWas) sh.scrollTop = sheetScroll;
     const cp = document.querySelector('.charpanel'); if (cp) cp.scrollTop = charScroll;
     const sb = document.getElementById('sidemsgs'); if (sb && sideAtBottom) sb.scrollTop = sb.scrollHeight;
     if (focusedId === 'sidechatbox') { const box = document.getElementById('sidechatbox'); if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }
@@ -1509,7 +1512,8 @@
           h('span', { class: 'muted small' }, `${STAT_HELP[k]} · your points ${own}/${R.cap}${m.stats[k] + add > R.softCap ? ' · past soft cap' : ''}`)),
         m.points ? h('div', { class: 'actions' },
           h('button', { class: 'btn sm', disabled: !add, 'aria-label': `Remove a point from ${R.names[k]}`, onclick: () => { S.spend[k] = add - 1; if (!S.spend[k]) delete S.spend[k]; render(); } }, '−'),
-          h('button', { class: 'btn sm', disabled: left <= 0 || atCap, 'aria-label': `Add a point to ${R.names[k]}`, onclick: () => { S.spend[k] = add + 1; render(); } }, '+')) : null);
+          h('button', { class: 'btn sm', disabled: left <= 0 || atCap, 'aria-label': `Add a point to ${R.names[k]}`, title: 'Shift-click adds 5', onclick: e => { S.spend[k] = add + Math.min(e.shiftKey ? 5 : 1, left, R.cap - own); render(); } }, '+'),
+          left >= 2 ? h('button', { class: 'btn sm', disabled: atCap, 'aria-label': `Add 5 points to ${R.names[k]}`, onclick: () => { S.spend[k] = add + Math.min(5, left, R.cap - own); render(); } }, '+5') : null) : null);
     });
     const spent = R.keys.some(k => m.alloc[k]);
     const hasDraught = (m.inventory[S.content.rules.resetItem] || 0) > 0;
