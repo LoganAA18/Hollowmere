@@ -2418,11 +2418,17 @@
       })));
   }
 
+  addEventListener('keydown', e => {
+    if (S.sheet !== 'battleItems' || e.ctrlKey || e.metaKey || e.altKey || !/^Digit[1-9]$/.test(e.code)) return;
+    const btn = document.querySelectorAll('.sheet .list .item .actions button')[Number(e.code.slice(5)) - 1];
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  });
   function battleItemsSheet(close) {
     const list = battleItems();
-    return h('div', null, h('h2', null, 'Use an item'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
-      h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc)),
-      h('div', { class: 'actions' }, (() => {
+    return h('div', null, h('h2', null, 'Use an item'), list.length ? null : h('p', { class: 'muted' }, 'Nothing usable in your bag. Marsh Tonics from the trader heal you in a fight.'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
+      h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc),
+        item(id).heal && S.me.hp >= S.me.stats.hp * 0.9 ? h('span', { class: 'small', style: 'display:block;color:#e8b84a' }, 'You are nearly at full health.') : null),
+      h('div', { class: 'actions' }, list.indexOf(list.find(x => x[0] === id)) < 9 ? h('kbd', { title: 'Press this key to use it' }, String(list.findIndex(x => x[0] === id) + 1)) : null, (() => {
         const b = S.battle, mate = b && b.group && S.ally && b.party.find(a => a.name === S.ally);
         const it = item(id), toMate = !!mate && ((it.revive && mate.down) || (it.heal && !mate.down));
         if (it.revive && !toMate) return h('button', { class: 'btn sm', disabled: true }, 'Pick a fallen friend');
