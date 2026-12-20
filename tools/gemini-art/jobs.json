@@ -1,0 +1,25 @@
+{
+  "style": "High-detail 2D pixel art for an original fantasy PC RPG called Hollowmere. Crisp 1-pixel thin dark brown-violet outlines (never pure black), rich hand-placed shading with 4-6 tones per material, hue-shifted shadows (cool violet-blue shadows, warm yellow highlights), light from the top-left. Clean clusters of colour with no stray single pixels, no blur, no gradients, no anti-aliased outer edges. Organic, rounded shapes, not blocky. Every design must be original: do not copy any existing game's characters, monsters, items or art. Put each object on a flat solid magenta (#FF00FF) background, evenly spaced in one row with wide clear gaps, and no text, labels, watermark or frame anywhere.",
+  "jobs": {
+    "fen-monsters": {
+      "group": "1A",
+      "zone": "Mossbarrow Fen",
+      "aspect": "3:2",
+      "prompt": "A sprite sheet of 3 original monsters for the Mossbarrow Fen, a misty marsh of reeds and shallow pools. Each monster is a full-body battle sprite in 3/4 side view facing left, about 100 pixels tall, with a big readable silhouette, clear separation between head, body and legs, and texture clusters for fur, scale, shell or bark. From left to right: Sludgepup, a puddle of living muck with a puppy's grin and stubby legs. Reedskulk, a lean marsh stalker made of wet reeds and sinew that strikes from the reeds. Mire Beetle, a stout beetle wearing a cracked shell of dried mud.",
+      "items": [
+        {"id": "sludgepup", "name": "Sludgepup", "height": 96},
+        {"id": "reedskulk", "name": "Reedskulk", "height": 108},
+        {"id": "mirebeetle", "name": "Mire Beetle", "height": 92}
+      ]
+    },
+    "old-mudjaw": {
+      "group": "1A",
+      "zone": "Mossbarrow Fen",
+      "aspect": "1:1",
+      "prompt": "A single boss battle sprite, centred, filling most of the image: Old Mudjaw, the Mossbarrow Fen's oldest and angriest boar. Huge, heavy and menacing, in 3/4 side view facing left. Short thick chipped tusks, a ridge of moss, bark and reeds growing along its back, old scars across its snout, small furious eyes, mud caked on its legs. More detailed than a normal monster.",
+      "items": [
+        {"id": "mudjaw", "name": "Old Mudjaw", "height": 180}
+      ]
+    }
+  }
+}
