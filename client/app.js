@@ -2480,6 +2480,18 @@
     if (d.later.length) parts.push(h('div', { class: 'muted small', style: 'margin-top:8px' }, d.later.map(l => h('div', null, `${l.name}: ${l.why}`))));
     return h('div', null, parts);
   }
+  // who to see next for a quest, if they stand on this map: the hand-in when ready, else the first open talk/deliver step
+  function questNextNpc(q) {
+    let key = q.ready ? q.turnInKey : null;
+    if (!key) { const o = q.objectives.find(o => o.npc && !o.done && !o.locked && (o.type === 'talk' || o.type === 'deliver')); key = o && o.npc; }
+    if (!key || !MV || !MV.npcs || !S.map.id || !key.startsWith(S.map.id + '/')) return null;
+    const slug = key.slice(S.map.id.length + 1);
+    return MV.npcs.find(n => n.key === slug) || null;
+  }
+  function showMeBtn(q) {
+    const n = questNextNpc(q); if (!n || (S.battle && !S.battle.over)) return null;
+    return h('button', { class: 'btn sm primary', title: `Walk to ${n.name}`, onclick: () => { goTab('town'); requestAnimationFrame(() => MV.walkToNpc(n)); } }, `Take me to ${n.name}`);
+  }
   function questsView() {
     const J = S.quests || { active: [], done: 0, max: 20 };
     const out = [h('h2', { class: 'section-title' }, `Quest journal (${J.active.length}/${J.max})`)];
@@ -2492,7 +2504,7 @@
         objectiveList(q),
         h('p', { class: 'small' }, q.ready ? `Go back to ${q.turnIn}${q.turnInMap ? ` in ${q.turnInMap}` : ''}.` : `Hand in to ${q.turnIn}${q.turnInMap ? ` (${q.turnInMap})` : ''}.`),
         rewardLine(q.rewards, null),
-        h('div', { class: 'qactions' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
+        h('div', { class: 'qactions' }, showMeBtn(q), h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
     }
     if (J.active.length) out.push(h('p', { class: 'muted small' }, 'More work: look for a yellow ! over people in town. A green ? means someone is waiting for you.'));
     if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
