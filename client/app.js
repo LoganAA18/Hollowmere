@@ -262,6 +262,7 @@
       if (focusedId === 'pubbox') { const box = document.getElementById('pubbox'); box && box.focus(); }
     }
     if (S.tab === 'explore' && S.battle) { const log = document.getElementById('blog'); if (log) log.scrollTop = log.scrollHeight; }
+    const tst = document.getElementById('toast'); if (tst) tst.classList.toggle('top', !!(S.battle && !S.battle.over && S.tab === 'explore'));
   }
 
   function renderTabs() {
@@ -823,16 +824,18 @@
     if (!list) return { ready: R.spotsPerZone, total: R.spotsPerZone };
     return { ready: list.filter(s => s.left > 0 || (s.refillAt && Date.now() >= s.refillAt)).length, total: R.spotsPerZone };
   }
+  const hasTool = kind => Object.entries(S.me.inventory || {}).some(([id, n]) => { const it = item(id); return n > 0 && it.type === 'tool' && it.tool === kind; });
   function gatherInfo(z, locked) {
     const g = gatherHere(z);
     if (!g || locked) return null;
     const low = S.me.job.level < g.jobLevel, sp = spotsReady(z.id, g.kind);
+    if (!hasTool(g.kind)) return h('span', { class: 'muted small gather-info' }, `Buy a ${g.kind === 'mining' ? 'pickaxe' : 'fishing rod'} from the trader to start.`);
     return h('span', { class: 'muted small gather-info' }, low ? `${GATHER_KIND[g.kind].spot} need ${S.me.job.name} level ${g.jobLevel}` : `${GATHER_KIND[g.kind].spot} ready: ${sp.ready}/${sp.total}`);
   }
   function gatherButton(z, locked) {
     const g = gatherHere(z);
-    if (!g) return null;
-    const off = locked || S.me.hp <= 0 || S.me.job.level < g.jobLevel;
+    if (!g || locked) return null;
+    const off = S.me.hp <= 0 || S.me.job.level < g.jobLevel || !hasTool(g.kind);
     return h('span', { class: 'btnrow', style: 'display:inline-flex;gap:6px' },
       h('button', { class: 'btn sm', disabled: off, onclick: () => send({ t: 'gather.start', zone: z.id }) }, GATHER_KIND[g.kind].verb),
       h('button', { class: 'btn sm', disabled: off, title: 'Quick mode: the simple tap bar, with a smaller bonus', onclick: () => send({ t: 'gather.start', zone: z.id, quick: true }) }, 'Quick'));
@@ -952,6 +955,9 @@
   // Space plays the minigame on PC (and doesn't scroll the page)
   function gatherKey(e, down) {
     const g = S.gather;
+    if (down && e.key === 'Enter' && !e.repeat && g && g.result && !g.game.brew && !g.game.smith && S.sheet === 'gather' && !e.target.closest('input,textarea,select')) {
+      e.preventDefault(); send({ t: 'gather.start', zone: g.game.zone }); return;
+    }
     if (e.code !== 'Space' || !g || g.sent || g.result || S.sheet !== 'gather') return;
     e.preventDefault();
     if (e.repeat) return;
@@ -995,9 +1001,8 @@
       S.me.job ? bar('xp', S.me.job.xp, S.me.job.xpNext, `${S.me.job.name} level ${S.me.job.level}`) : null,
       h('p', { class: 'muted small' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
       h('div', { class: 'btnrow', style: 'margin-top:12px' },
-        h('button', { class: 'btn', onclick: () => { S.gather = null; close(); } }, 'Done'),
-        h('button', { class: 'btn', onclick: () => send({ t: 'gather.start', zone: g.game.zone, quick: true }) }, 'Quick'),
-        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again`)));
+        h('button', { class: 'btn', title: 'Quick mode: the simple tap bar, with a smaller bonus', onclick: () => send({ t: 'gather.start', zone: g.game.zone, quick: true }) }, 'Quick'),
+        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again (Enter)`)));
   }
   function gatherVerdict(r) {
     const b = t => h('b', { class: 'gold' }, t + ' ');
@@ -1518,11 +1523,11 @@
     return h('div', null,
       h('div', { class: 'section-title' }, 'Choose your job'),
       h('p', { class: 'muted small' }, 'Pick carefully: a character keeps its job for good. To try another job, make another character.'),
-      J.list.map(x => h('div', { class: 'card' },
+      h('div', { class: 'growgrid' }, J.list.map(x => h('div', { class: 'card' },
         h('h3', null, x.name, x.exclusive ? h('span', { class: 'muted small' }, '  · only ' + x.noun + 's') : null),
         h('p', { class: 'muted small' }, x.blurb),
         h('p', { class: 'small' }, `Makes: ${x.makes}${bonusFor(x.id) ? ` · Your race gets +${J.raceBonusPct}% XP here.` : ''}`),
-        h('button', { class: 'btn sm primary', onclick: () => { S.sheet = { job: x.id }; render(); } }, `Become ${/^[AEIOU]/.test(x.noun) ? 'an' : 'a'} ${x.noun}`))));
+        h('button', { class: 'btn sm primary', onclick: () => { S.sheet = { job: x.id }; render(); } }, `Become ${/^[AEIOU]/.test(x.noun) ? 'an' : 'a'} ${x.noun}`)))));
   }
   function jobSheet(id, close) {
     const x = S.content.jobs.list.find(j => j.id === id);
@@ -2225,7 +2230,7 @@
       h('div', { class: 'btnrow', style: 'margin-top:14px' }, h('button', { class: 'btn', onclick: no }, 'Cancel'),
         h('button', { class: 'btn primary', onclick: () => { S.sheet = c.back || null; c.fn(); render(); } }, c.yes)));
   }
-  function closeSheet() { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } S.sheet = null; render(); }
+  function closeSheet() { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } if (S.sheet === 'gather' && S.gather && S.gather.result) S.gather = null; S.sheet = null; render(); }
   function sheetEl() {
     const close = closeSheet;
     let body;

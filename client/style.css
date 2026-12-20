@@ -631,3 +631,13 @@ button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55;
 .gchip small { color: #b9a27a; }
 .gfacts .forms { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .gfacts .arrow { color: #8a6a3a; }
+/* mining rock: a stone face in a timber frame instead of a flat grey box */
+.rock { border: 3px solid #5b3d17; box-shadow: 0 0 0 2px #8a6a3a, inset 0 0 40px #0008, 0 8px 18px #0007;
+  background:
+    radial-gradient(ellipse 30% 22% at 28% 30%, #8a8174 0, #8a817400 70%),
+    radial-gradient(ellipse 26% 18% at 70% 62%, #776e62 0, #776e6200 70%),
+    radial-gradient(ellipse 22% 16% at 40% 78%, #6c6458 0, #6c645800 70%),
+    radial-gradient(ellipse 18% 12% at 76% 24%, #948b7d 0, #948b7d00 70%),
+    radial-gradient(circle at 35% 30%, #6b6357, #3a352e 70%, #24201b); }
+.reel-water { border: 3px solid #5b3d17; box-shadow: 0 0 0 2px #8a6a3a; }
+.reel-bar { border: 3px solid #5b3d17; background: #1a120b; }
