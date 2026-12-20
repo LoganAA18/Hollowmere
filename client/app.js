@@ -104,7 +104,13 @@
         render();
         battleFx(wasBattle, wasMe);
         if (wasMe && S.me && wasMe.name === S.me.name) {
-          if (S.me.level > wasMe.level) setTimeout(() => sfx().play('levelup'), 900);
+          if (S.me.level > wasMe.level) setTimeout(() => {
+            sfx().play('levelup');
+            // a short gold banner over everything; clicks pass through it
+            const pts = S.me.points - (wasMe.points || 0);
+            const el = h('div', { class: 'lvlup', 'aria-live': 'polite' }, h('small', null, 'Level up'), h('b', null, `Level ${S.me.level}`), pts > 0 ? h('span', null, `+${pts} stat points to spend`) : null);
+            document.body.append(el); setTimeout(() => el.remove(), 2800);
+          }, 900);
           else if (S.me.gold > wasMe.gold && !S.battle) sfx().play('coin');
         }
         if (!wasMe && S.me) window.scrollTo(0, 0);
