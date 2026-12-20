@@ -474,7 +474,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #6b5236; border-top-color: var(--gold); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* result card */
-.bresult { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; width: min(420px, 86%); text-align: center; padding: 18px 20px 16px; border-radius: 10px;
+.bresult { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 5; width: min(420px, 86%); text-align: center; padding: 18px 20px 16px; border-radius: 10px;
   background: linear-gradient(#2e2117, #1b130c); border: 2px solid var(--trim); box-shadow: 0 0 0 1px #3a260d, 0 0 0 5px #241910, 0 0 0 6px #6b5236, 0 20px 50px rgba(0,0,0,.7); animation: rise .35s ease-out; }
 .bresult h2 { font-size: 28px; margin-bottom: 2px; }
 .bresult.victory h2, .bresult.tamed h2 { color: var(--gold-hi); text-shadow: 0 0 18px rgba(232,184,74,.45); }
