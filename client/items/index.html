@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b1a17">
+  <title>Hollowmere Item Editor</title>
+  <link rel="stylesheet" href="items.css">
+</head>
+<body>
+  <header id="bar">
+    <b class="brand">Item Editor</b>
+    <span class="muted small" id="who"></span>
+    <span class="grow"></span>
+    <a href="../editor/" target="_blank" rel="noopener">Map editor</a>
+    <a href="../">Back to the game</a>
+  </header>
+  <aside id="left">
+    <section>
+      <button class="primary block" id="newBtn">+ New item</button>
+      <input id="search" placeholder="Search your items" autocomplete="off">
+      <label class="tog small"><input type="checkbox" id="showRetired"> Show retired items</label>
+    </section>
+    <div id="list"></div>
+  </aside>
+  <main id="main"></main>
+  <aside id="right">
+    <section>
+      <h3>Preview</h3>
+      <div id="preview"></div>
+    </section>
+    <section id="compareBox"></section>
+    <section class="small muted">
+      <h3>How it works</h3>
+      <p>Saved items go live at once: players see them in shops, drops and trades without a restart.</p>
+      <p>Editing an item changes every copy players already own.</p>
+      <p>Items can't be deleted, because players may hold them. <b>Retire</b> takes an item out of shops and drops; copies players have keep working.</p>
+      <p>Every save is written to the staff log.</p>
+    </section>
+  </aside>
+  <div id="toast" hidden></div>
+  <script src="items.js"></script>
+</body>
+</html>

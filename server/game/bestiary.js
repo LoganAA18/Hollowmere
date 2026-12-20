@@ -220,6 +220,10 @@ function dropsFor(zone, rank) {
 
 const GEARED = 1.12;
 
+// Items admins made in the item editor can drop too (custom-items.js plugs this in).
+let extraDrops = () => [];
+const setExtraDrops = fn => { extraDrops = fn; };
+
 // ---------- building monsters ----------
 // The stats of monster `id` at `level`, as `rank`, when it comes with groupN foes in total.
 function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
@@ -242,7 +246,7 @@ function monsterAt(id, level, rank = 'normal', groupN = 1, zoneId = null) {
     agi: Math.round(CURVE.agi(level) * role.agi * r.agi),
     magic: !!role.magic,
     moves: d.moves,
-    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: dropsFor(zone, rank), gear: { level, rank, boss: rank === 'boss' ? id : null } } : null,
+    reward: zone ? { xp: Math.round(XP_AT(level) * r.xp * g.hp), gold: GOLD_AT(level).map(v => Math.round(v * r.gold)), drops: [...dropsFor(zone, rank), ...extraDrops(id, zoneId, rank)], gear: { level, rank, boss: rank === 'boss' ? id : null } } : null,
   };
 }
 
@@ -293,4 +297,4 @@ function monsterTable() {
   return out;
 }
 
-module.exports = { ROLES, RANKS, GROUP, ELITE_CHANCE, MOVES, MONSTER_DEFS, ZONE_DEFS, LOOT_ITEMS, XP_AT, GOLD_AT, dropsFor, monsterAt, encounter, helper, monsterTable };
+module.exports = { setExtraDrops, ROLES, RANKS, GROUP, ELITE_CHANCE, MOVES, MONSTER_DEFS, ZONE_DEFS, LOOT_ITEMS, XP_AT, GOLD_AT, dropsFor, monsterAt, encounter, helper, monsterTable };

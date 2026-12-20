@@ -33,10 +33,10 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     res.end(JSON.stringify(body));
   }
 
-  function readBody(req) {
+  function readBody(req, max = 10_000) {
     return new Promise((resolve, reject) => {
       let data = '';
-      req.on('data', c => { data += c; if (data.length > 10_000) { reject(new Error('too big')); req.destroy(); } });
+      req.on('data', c => { data += c; if (data.length > max) { reject(new Error('too big')); req.destroy(); } });
       req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch (e) { reject(e); } });
     });
   }
@@ -70,6 +70,33 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     return json(res, 404, { error: 'Not found' });
   }
 
+  // ---- staff pages (Logan, 2026-12-20): the map editor and the item editor are admins only ----
+  // The game page keeps the sign-in token in a cookie too (hm_token), so these pages can check it.
+  const STAFF_PAGES = ['/editor/', '/play/', '/items/'];
+  const accountOf = token => { const r = token && store.q.sessionUser.get(DB.hashToken(String(token))); return r ? r.user_id : null; };
+  const cookieToken = req => { const m = /(?:^|;\s*)hm_token=([^;]+)/.exec(req.headers.cookie || ''); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
+  const staffAttempts = new Map();
+  function staffLimited(ip) { // the editor saves often, so it gets its own, looser limit
+    const t = Date.now();
+    const a = staffAttempts.get(ip) || { n: 0, reset: t + 60_000 };
+    if (t > a.reset) { a.n = 0; a.reset = t + 60_000; }
+    a.n += 1; staffAttempts.set(ip, a);
+    return a.n > 120;
+  }
+  async function itemsApi(req, res) {
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+    if (staffLimited(req.socket.remoteAddress)) return json(res, 429, { error: 'Too many requests. Wait a minute.' });
+    let body;
+    try { body = await readBody(req, 40_000); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    const out = world.staff.itemApi(accountOf(body.token || cookieToken(req)), body);
+    return json(res, out.status, out.body);
+  }
+  function staffOnlyPage(res) {
+    res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(`<!doctype html><meta charset="utf-8"><title>Staff only</title><body style="font:16px system-ui;background:#1b1a17;color:#eee;display:grid;place-items:center;height:100vh;margin:0">
+<div style="max-width:28em;text-align:center"><h1>Staff only</h1><p>This tool is for Hollowmere admins. Sign in to the game with an admin account, then open it again from the Staff tab.</p><p><a style="color:#e3c341" href="/">Go to the game</a></p></div>`);
+  }
+
   function issue(userId) {
     const { token, tokenHash } = DB.newToken();
     store.q.insertSession.run(tokenHash, userId, Date.now());
@@ -91,8 +118,12 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
 
   const server = http.createServer((req, res) => {
     const m = req.url.match(/^\/api\/(\w+)$/);
+    if (m && m[1] === 'items') return itemsApi(req, res).catch(e => { console.error(e); json(res, 500, { error: 'Server error' }); });
     if (m) return api(req, res, m[1]).catch(e => { console.error(e); json(res, 500, { error: 'Server error' }); });
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+    let pathname = '/';
+    try { pathname = path.posix.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)); } catch { /* serveStatic answers */ }
+    if (STAFF_PAGES.some(pg => (pathname.toLowerCase() + '/').startsWith(pg)) && !world.staff.canUseEditors(accountOf(cookieToken(req)))) return staffOnlyPage(res);
     serveStatic(req, res);
   });
 

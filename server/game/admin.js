@@ -19,6 +19,7 @@ const C = require('./character');
 const Combat = require('./combat');
 const Energy = require('./energy');
 const Gear = require('./gear');
+const CI = require('./custom-items');
 
 const ROLES = ['player', 'mod', 'admin', 'owner'];
 const RANK = Object.fromEntries(ROLES.map((r, i) => [r, i]));
@@ -103,7 +104,7 @@ class Staff {
   view(p) {
     const role = p.role || 'player';
     if (role === 'player') return null;
-    return { role, name: ROLE_NAME[role], devKit: this.devKitFor(p), maps: this.world.maps.list ? this.world.maps.list() : [] };
+    return { role, name: ROLE_NAME[role], devKit: this.devKitFor(p), editors: this.rank(p) >= RANK.admin, maps: this.world.maps.list ? this.world.maps.list() : [] };
   }
   devKitFor(p) { return this.rank(p) >= RANK.admin; }
   badge(p) { return BADGE[p.role] || null; }
@@ -135,6 +136,39 @@ class Staff {
       o.send({ t: 'kicked', reason });
       this.world.disconnect(o.userId, o.send);
       o.close && o.close();
+    }
+  }
+
+  // ---- staff web pages (map editor, item editor) ----
+  // Who may open a staff page: the map editor and the item editor are for admins and up.
+  canUseEditors(accountId) { return accountId != null && !this.banOf(accountId) && RANK[this.roleOf(accountId)] >= RANK.admin; }
+
+  // The item editor page (/items/) talks to this over POST /api/items. Returns the JSON reply.
+  itemApi(accountId, body) {
+    if (!this.canUseEditors(accountId)) return { status: 403, body: { error: 'The item editor is for admins. Sign in to the game with an admin account first.' } };
+    const items = this.world.customItems;
+    const who = (this.account(accountId) || {}).username || `#${accountId}`;
+    const logIt = (action, target, detail) => { if (this.q.insertModLog) this.q.insertModLog.run(this.now(), who, accountId, action, target, String(detail).slice(0, 300)); };
+    try {
+      const action = String(body.action || 'list');
+      if (action === 'list') return { status: 200, body: { you: who, role: this.roleOf(accountId), items: items.list(), content: CI.editorContent() } };
+      if (action === 'save') {
+        const isNew = !(body.item && body.item.id);
+        const saved = items.save(body.item, who, this.now());
+        logIt(isNew ? 'item.create' : 'item.edit', saved.id, `${saved.name} (${saved.rarity} ${saved.type}, Lv ${saved.level})`);
+        this.world.broadcastContent();
+        return { status: 200, body: { item: saved, items: items.list(), content: CI.editorContent() } };
+      }
+      if (action === 'retire' || action === 'restore') {
+        const saved = items.setRetired(body.id, action === 'retire', this.now());
+        logIt(`item.${action}`, saved.id, saved.name);
+        this.world.broadcastContent();
+        return { status: 200, body: { item: saved, items: items.list(), content: CI.editorContent() } };
+      }
+      return { status: 400, body: { error: 'Unknown action.' } };
+    } catch (e) {
+      if (e instanceof CI.ItemError) return { status: 400, body: { error: e.message } };
+      throw e;
     }
   }
 

@@ -46,7 +46,10 @@
     staff: null, staffLog: [], staffDraft: '', staffForm: { name: '', reason: '', monster: '', level: '', item: '', qty: '1', map: '' }, // staff tools (admin.js)
   };
   function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
-  function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
+  function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} if (k === 'hm.token') tokenCookie(v); }
+  // The staff pages (map editor, item editor) check the sign-in token from a cookie (server.js).
+  function tokenCookie(v) { try { document.cookie = v ? `hm_token=${encodeURIComponent(v)}; path=/; SameSite=Strict` : 'hm_token=; path=/; max-age=0; SameSite=Strict'; } catch {} }
+  tokenCookie(S.token);
 
   // ---------- networking ----------
   async function auth(route, username, password) {
@@ -1222,6 +1225,12 @@
           btn('Make mod', run(() => `/setrole ${who()} mod`, 'name')),
           st.role === 'owner' ? btn('Make admin', run(() => `/setrole ${who()} admin`, 'name')) : null,
           btn('Make player', run(() => `/setrole ${who()} player`, 'name'))) : null),
+      st.editors ? h('div', { class: 'card staff-card' },
+        h('h3', null, 'Editors'),
+        h('p', { class: 'muted small' }, 'Admins only. They open in a new window.'),
+        h('div', { class: 'btnrow' },
+          h('a', { class: 'btn sm', href: 'items/', target: '_blank', rel: 'noopener' }, 'Item editor'),
+          h('a', { class: 'btn sm', href: 'editor/', target: '_blank', rel: 'noopener' }, 'Map editor'))) : null,
       st.devKit ? h('div', { class: 'card staff-card' },
         h('h3', null, 'Dev kit'),
         h('p', { class: 'muted small' }, 'Leave Player empty to use these on yourself.'),

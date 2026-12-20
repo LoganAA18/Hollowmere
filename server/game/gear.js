@@ -147,4 +147,4 @@ const setRegistry = r => { registry = r; };
 const isOneOfOneFree = id => !registry.isClaimed(id);
 const claimOneOfOne = (id, owner) => registry.claim(id, owner);
 
-module.exports = { ONE_OF_ONE_DEFS, oneOfOneItems, setRegistry, memoryRegistry, isOneOfOneFree, claimOneOfOne, RARITIES, RARITY, TIER_LEVEL, TIER_NAME, KINDS, ITEMS, RARITY_WEIGHTS, GEAR_CHANCE, CLASS_KINDS, gearId, gearStats, tierFor, roll, describe };
+module.exports = { LABEL, ONE_OF_ONE_DEFS, oneOfOneItems, setRegistry, memoryRegistry, isOneOfOneFree, claimOneOfOne, RARITIES, RARITY, TIER_LEVEL, TIER_NAME, KINDS, ITEMS, RARITY_WEIGHTS, GEAR_CHANCE, CLASS_KINDS, gearId, gearStats, tierFor, roll, describe };
