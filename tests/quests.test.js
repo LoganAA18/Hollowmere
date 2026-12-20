@@ -220,7 +220,7 @@ test('drafts show only to admins in the game; test tools work on your character'
 
 test('the quest editor page and API are staff only over HTTP', async () => {
   const { createServer } = require('../server/server');
-  const app = createServer({ dbFile: ':memory:' });
+  const app = createServer({ dbFile: ':memory:', mailer: { live: false, send: async () => {} } });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {

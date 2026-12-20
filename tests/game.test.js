@@ -532,10 +532,14 @@ test('clans: weekly upkeep pauses bonuses until it is paid', () => {
 });
 
 test('network: two players sign up, see each other, and chat', async () => {
-  const app = createServer({ dbFile: ':memory:' });
+  const app = createServer({ dbFile: ':memory:', mailer: { live: false, send: async () => {} } });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const reg = async (u) => (await (await fetch(`${base}/api/register`, { method: 'POST', body: JSON.stringify({ username: u, password: 'password123' }) })).json()).token;
+  const post = async (route, body) => (await fetch(`${base}/api/${route}`, { method: 'POST', body: JSON.stringify(body) })).json();
+  const reg = async (u) => {
+    const r = await post('register', { username: u, email: `${u}@example.com`, password: 'password123' });
+    return (await post('verify', { username: u, code: r.devCode })).token;
+  };
   const join = token => new Promise(resolve => {
     const ws = new WebSocket(`${base.replace('http', 'ws')}/ws?token=${token}`);
     const inbox = [];

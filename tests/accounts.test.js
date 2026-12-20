@@ -178,10 +178,12 @@ test('clan perks scale from small to mild over wing levels', () => {
 });
 
 test('server: character select over the network, up to 3, switch and play', async () => {
-  const app = createServer({ dbFile: ':memory:' });
+  const app = createServer({ dbFile: ':memory:', mailer: { live: false, send: async () => {} } });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const token = (await (await fetch(`${base}/api/register`, { method: 'POST', body: JSON.stringify({ username: 'multi', password: 'password123' }) })).json()).token;
+  const post = async (route, body) => (await fetch(`${base}/api/${route}`, { method: 'POST', body: JSON.stringify(body) })).json();
+  const signup = await post('register', { username: 'multi', email: 'multi@example.com', password: 'password123' });
+  const token = (await post('verify', { username: 'multi', code: signup.devCode })).token;
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws?token=${token}`);
   const inbox = [], waiters = [];
   ws.on('message', d => { inbox.push(JSON.parse(d)); waiters.splice(0).forEach(w => w()); });

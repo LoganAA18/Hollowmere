@@ -54,11 +54,14 @@
   tokenCookie(S.token);
 
   // ---------- networking ----------
-  async function auth(route, username, password) {
-    const r = await fetch(`api/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || 'Could not reach the server.');
-    return body.token;
+  // account API (server/accounts/accounts.js). Errors keep the server's extra fields (verify, username...).
+  async function api(route, body) {
+    let r;
+    try { r = await fetch(`api/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+    catch { throw new Error('Could not reach the server.'); }
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(out.error || 'Could not reach the server.'), { data: out });
+    return out;
   }
 
   function connect() {
@@ -281,31 +284,115 @@
       tab('town', 'Town'), tab('explore', S.battle && !S.battle.over ? 'Fight!' : 'Explore'), tab('hero', 'Hero'), tab('quests', 'Quests'), tab('bag', 'Bag'), tab('social', 'Social')));
   }
 
-  // ---------- auth ----------
+  // ---------- auth: sign in, sign up with email, confirm code, forgot password ----------
+  // S.authMode: login | register | verify | forgot | reset. S.authInfo carries the username/email between steps.
+  function signedIn(token) { S.token = token; store('hm.token', token); S.authMode = 'login'; S.authInfo = {}; S.account = null; connect(); }
   function authScreen() {
-    let mode = 'login';
-    const err = h('div', { class: 'err' });
-    const u = h('input', { autocomplete: 'username', autocapitalize: 'none', maxlength: 20, placeholder: 'Username' });
-    const p = h('input', { type: 'password', autocomplete: 'current-password', maxlength: 200, placeholder: 'Password' });
-    const submit = h('button', { class: 'btn primary block', type: 'submit', style: 'margin-top:16px' }, 'Sign in');
-    const seg = h('div', { class: 'seg' });
-    const setMode = m => {
-      mode = m; submit.textContent = m === 'login' ? 'Sign in' : 'Create account';
-      p.setAttribute('autocomplete', m === 'login' ? 'current-password' : 'new-password');
-      seg.replaceChildren(
-        h('button', { type: 'button', 'aria-pressed': m === 'login', onclick: () => setMode('login') }, 'Sign in'),
-        h('button', { type: 'button', 'aria-pressed': m === 'register', onclick: () => setMode('register') }, 'New account'));
-      err.textContent = '';
+    const mode = S.authMode || 'login', info = S.authInfo || (S.authInfo = {});
+    const go = (m, extra = {}) => { S.authMode = m; Object.assign(info, extra); render(); };
+    const err = h('div', { class: 'err' }, info.error || '');
+    const note = info.note ? h('p', { class: 'muted small' }, info.note) : null;
+    info.error = null; info.note = null;
+    const field = (label, attrs) => ({ label: h('label', null, label), el: h('input', attrs) });
+    const submit = h('button', { class: 'btn primary block', type: 'submit', style: 'margin-top:16px' });
+    const linkBtn = (text, onclick) => h('button', { type: 'button', class: 'linkish', onclick }, text);
+    const run = async (fn) => {
+      err.textContent = ''; submit.disabled = true;
+      try { await fn(); }
+      catch (x) {
+        const d = x.data || {};
+        if (d.verify) return go('verify', { username: d.username, email: d.email, devCode: d.devCode, error: d.devCode ? null : x.message });
+        err.textContent = x.message; submit.disabled = false;
+      }
     };
-    setMode('login');
-    const form = h('form', { onsubmit: async e => {
-      e.preventDefault(); err.textContent = ''; submit.disabled = true;
-      try { S.token = await auth(mode, u.value.trim(), p.value); store('hm.token', S.token); connect(); }
-      catch (x) { err.textContent = x.message; submit.disabled = false; }
-    } }, seg, h('label', null, 'Username'), u, h('label', null, 'Password'), p, submit, err);
+    let fields = [], onsubmit, extra = [];
+    const seg = h('div', { class: 'seg' },
+      h('button', { type: 'button', 'aria-pressed': mode === 'login', onclick: () => go('login') }, 'Sign in'),
+      h('button', { type: 'button', 'aria-pressed': mode === 'register', onclick: () => go('register') }, 'New account'));
+
+    if (mode === 'login' || mode === 'register') {
+      const u = field(mode === 'login' ? 'Username or email' : 'Username', { autocomplete: mode === 'login' ? 'username' : 'username', autocapitalize: 'none', maxlength: mode === 'login' ? 254 : 20, placeholder: mode === 'login' ? 'Username or email' : 'Username', value: info.username || '' });
+      const e = field('Email', { type: 'email', autocomplete: 'email', autocapitalize: 'none', maxlength: 254, placeholder: 'you@example.com' });
+      const p = field('Password', { type: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', maxlength: 200, placeholder: mode === 'login' ? 'Password' : 'At least 8 characters' });
+      fields = mode === 'login' ? [seg, u, p] : [seg, u, e, p];
+      submit.textContent = mode === 'login' ? 'Sign in' : 'Create account';
+      if (mode === 'register') extra.push(h('p', { class: 'muted small' }, "We'll email you a code to confirm the address. It's how you get back in if you forget your password."));
+      else extra.push(h('p', { style: 'text-align:center;margin-top:12px' }, linkBtn('Forgot password or username?', () => go('forgot'))));
+      onsubmit = () => run(async () => {
+        if (mode === 'login') return signedIn((await api('login', { username: u.el.value.trim(), password: p.el.value })).token);
+        const r = await api('register', { username: u.el.value.trim(), email: e.el.value.trim(), password: p.el.value });
+        go('verify', { username: r.username, email: r.email, devCode: r.devCode });
+      });
+    } else if (mode === 'verify') {
+      const c = field('Code', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, placeholder: '6-digit code', value: info.devCode || '' });
+      fields = [h('h2', null, 'Confirm your email'),
+        h('p', { class: 'muted' }, `We sent a 6-digit code to ${info.email || 'your email'}. Enter it to finish making ${info.username || 'your account'}.`),
+        info.devCode ? h('p', { class: 'muted small' }, 'This server has no email set up yet, so the code is filled in for you.') : null, c];
+      submit.textContent = 'Confirm';
+      extra.push(h('p', { style: 'text-align:center;margin-top:12px' },
+        linkBtn('Send a new code', () => run(async () => { const r = await api('resend', { username: info.username }); go('verify', { devCode: r.devCode || info.devCode, note: r.wait ? 'A code was just sent. Wait a minute before asking again.' : 'A new code is on its way.' }); })),
+        ' · ', linkBtn('Back to sign in', () => go('login', { devCode: null }))));
+      onsubmit = () => run(async () => signedIn((await api('verify', { username: info.username, code: c.el.value.trim() })).token));
+    } else if (mode === 'forgot') {
+      const e = field('Email or username', { autocomplete: 'email', autocapitalize: 'none', maxlength: 254, placeholder: 'you@example.com', value: info.login || '' });
+      fields = [h('h2', null, 'Get back into your account'),
+        h('p', { class: 'muted' }, "Enter your account's email or username. We'll email a code to reset your password, and remind you of your username."), e];
+      submit.textContent = 'Email me a code';
+      extra.push(h('p', { style: 'text-align:center;margin-top:12px' }, linkBtn('Back to sign in', () => go('login'))));
+      onsubmit = () => run(async () => { const r = await api('forgot', { email: e.el.value.trim() }); go('reset', { login: e.el.value.trim(), note: r.message }); });
+    } else if (mode === 'reset') {
+      const c = field('Code from the email', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, placeholder: '6-digit code' });
+      const p = field('New password', { type: 'password', autocomplete: 'new-password', maxlength: 200, placeholder: 'At least 8 characters' });
+      fields = [h('h2', null, 'Choose a new password'), c, p];
+      submit.textContent = 'Save password and sign in';
+      extra.push(h('p', { style: 'text-align:center;margin-top:12px' },
+        linkBtn('Send another code', () => run(async () => { const r = await api('forgot', { email: info.login }); go('reset', { note: r.message }); })),
+        ' · ', linkBtn('Back to sign in', () => go('login'))));
+      onsubmit = () => run(async () => signedIn((await api('reset', { email: info.login, code: c.el.value.trim(), password: p.el.value })).token));
+    }
+    const flat = fields.filter(Boolean).flatMap(f => (f && f.el ? [f.label, f.el] : [f]));
+    const form = h('form', { onsubmit: e => { e.preventDefault(); onsubmit(); } }, note, ...flat, submit, err, ...extra);
     return h('div', { class: 'screen' },
       h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'sub' }, 'A lamp-lit town. A drowned frontier. Other wanderers.')),
       h('div', { class: 'card' }, form));
+  }
+
+  // ---------- account email (character select): add or change the recovery email ----------
+  function loadAccount() {
+    if (S.account || S.accountLoading || !S.token) return;
+    S.accountLoading = true;
+    api('account', { token: S.token }).then(a => { S.account = a; }).catch(() => {}).finally(() => { S.accountLoading = false; render(); });
+  }
+  function accountCard() {
+    loadAccount();
+    const a = S.account;
+    if (!a) return null;
+    const ui = S.emailUi || (S.emailUi = { open: false, step: 'enter' });
+    const err = h('div', { class: 'err' });
+    const head = a.email
+      ? h('p', { class: 'muted small' }, `Recovery email: ${a.email}${a.verified ? '' : ' (not confirmed)'} `, h('button', { type: 'button', class: 'linkish', onclick: () => { ui.open = !ui.open; ui.step = 'enter'; render(); } }, ui.open ? 'Cancel' : 'Change'))
+      : h('div', null, h('b', null, 'Add an email to protect your account'),
+          h('p', { class: 'muted small' }, 'Without one, a forgotten password means a lost account.'),
+          ui.open ? null : h('button', { class: 'btn sm', onclick: () => { ui.open = true; ui.step = 'enter'; render(); } }, 'Add email'));
+    if (!ui.open) return h('div', { class: 'card', style: 'margin-top:16px' }, head);
+    let form;
+    if (ui.step === 'enter') {
+      const e = h('input', { type: 'email', autocomplete: 'email', maxlength: 254, placeholder: 'you@example.com' });
+      const p = h('input', { type: 'password', autocomplete: 'current-password', maxlength: 200, placeholder: 'Your password' });
+      form = h('form', { onsubmit: async ev => {
+        ev.preventDefault();
+        try { const r = await api('setemail', { token: S.token, password: p.value, email: e.value.trim() }); ui.step = 'code'; ui.to = r.email; render(); }
+        catch (x) { err.textContent = x.message; }
+      } }, h('label', null, 'Email'), e, h('label', null, 'Password'), p, h('button', { class: 'btn primary block', style: 'margin-top:12px' }, 'Send code'), err);
+    } else {
+      const c = h('input', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, placeholder: '6-digit code' });
+      form = h('form', { onsubmit: async ev => {
+        ev.preventDefault();
+        try { await api('confirmemail', { token: S.token, code: c.value.trim() }); S.account = null; ui.open = false; toast('Email saved.'); render(); }
+        catch (x) { err.textContent = x.message; }
+      } }, h('p', { class: 'muted small' }, `We sent a code to ${ui.to}.`), c, h('button', { class: 'btn primary block', style: 'margin-top:12px' }, 'Confirm'), err);
+    }
+    return h('div', { class: 'card', style: 'margin-top:16px' }, head, form);
   }
 
   // ---------- character select: up to 3 characters per account ----------
@@ -320,6 +407,7 @@
         h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => playChar(c.id) }, 'Play'))))),
       room ? h('button', { class: 'btn block', style: 'margin-top:16px', onclick: () => { S.creating = true; S.createPick = { race: null, name: '' }; render(); } }, `New character (${S.chars.length}/${S.charsMax})`)
         : h('p', { class: 'muted small', style: 'margin-top:16px' }, `All ${S.charsMax} slots are used.`),
+      accountCard(),
       h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
   }
   function switchChar() { S.charId = null; store('hm.char', null); send({ t: 'char.switch' }); }
@@ -1999,7 +2087,7 @@
   async function logout() {
     const token = S.token;
     S.token = null; store('hm.token', null);
-    Object.assign(S, { me: null, battle: null, content: null, creation: null, sheet: null, tab: 'town', chars: null, charId: null, creating: false });
+    Object.assign(S, { me: null, battle: null, content: null, creation: null, sheet: null, tab: 'town', chars: null, charId: null, creating: false, account: null, emailUi: null, authMode: 'login', authInfo: {} });
     store('hm.char', null);
     if (S.ws) { const ws = S.ws; S.ws = null; ws.close(); }
     fetch('api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {});

@@ -79,6 +79,7 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 6px
 /* auth */
 .hero-title { text-align: center; padding: 48px 0 24px; }
 .hero-title .sub { color: var(--muted); }
+.linkish { background: none; border: 0; padding: 0; color: var(--gold); text-decoration: underline; cursor: pointer; font: inherit; }
 .err { color: var(--danger); min-height: 22px; margin-top: 10px; font-size: 14px; }
 
 /* battle */
