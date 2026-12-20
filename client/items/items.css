@@ -11,9 +11,9 @@ body { display: grid; grid-template: auto 1fr / 280px 1fr 320px; grid-template-a
 #right { grid-area: right; overflow: auto; border-left: 1px solid var(--line); background: var(--panel); }
 #main { grid-area: main; overflow: auto; padding: 14px 22px 40px; }
 section { padding: 10px 12px; border-bottom: 1px solid var(--line); }
-h2 { margin: 0 0 12px; font: 600 21px Georgia, serif; color: var(--gold); }
-h3 { margin: 0 0 8px; font: 600 15px Georgia, serif; color: var(--gold); }
-.brand { font: 600 17px Georgia, serif; color: var(--gold); }
+h2 { margin: 0 0 12px; font: 700 20px Cinzel, Georgia, serif; color: var(--gold); }
+h3 { margin: 0 0 8px; font: 600 14px Cinzel, Georgia, serif; letter-spacing: .02em; color: var(--gold); }
+.brand { font: 700 16px Cinzel, Georgia, serif; color: var(--gold); }
 .grow { flex: 1; }
 .small { font-size: 12px; } .muted { color: var(--muted); }
 button, select, input, textarea { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; }
@@ -45,7 +45,7 @@ textarea { min-height: 60px; resize: vertical; }
 .err { color: #f0b3aa; }
 .warn { background: #3a2f1f; border: 1px solid #6b5631; border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; font-size: 13px; }
 .pv { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); }
-.pv .nm { font: 600 16px Georgia, serif; }
+.pv .nm { font: 700 16px "Alegreya Sans", Georgia, serif; }
 .pv p { margin: 6px 0 0; }
 .cmp td { padding: 2px 8px 2px 0; } .cmp th { text-align: left; font-weight: 600; color: var(--muted); padding-right: 8px; }
 .up { color: #7fd18b; } .down { color: #f0b3aa; }

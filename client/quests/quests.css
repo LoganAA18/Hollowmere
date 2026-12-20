@@ -33,7 +33,7 @@ body { grid-template-columns: 300px 1fr 360px; }
 .chk.info { background: #222b30; border: 1px solid #3d4f5a; }
 .chk.ok { background: #213326; border: 1px solid #3f6b45; }
 .journal { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); margin-bottom: 12px; }
-.journal .nm { font: 600 16px Georgia, serif; color: var(--gold); }
+.journal .nm { font: 600 15px Cinzel, Georgia, serif; color: var(--gold); }
 .journal ul { list-style: none; padding: 0; margin: 6px 0; }
 .journal li::before { content: '○ '; color: var(--gold); }
 .convo .line { margin: 0 0 10px; }

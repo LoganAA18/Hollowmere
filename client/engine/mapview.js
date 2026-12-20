@@ -142,7 +142,7 @@
       const ctx = this.ctx, T = this.map.tilewidth, s = this.scale, k = window.devicePixelRatio || 1;
       const bx = (a.px + .5) * T * s - cam.x, by = (a.py + 1) * T * s - cam.y - (this.overview ? 40 : 68) * s;
       const text = a.clan ? `${a.name} [${a.clan}]` : a.name;
-      ctx.font = `${12 * k}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `500 ${13 * k}px "Alegreya Sans", Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const w = ctx.measureText(text).width + 10 * k;
       ctx.fillStyle = 'rgba(27,26,23,.85)'; ctx.fillRect(bx - w / 2, by - 9 * k, w, 18 * k);
       ctx.fillStyle = color; ctx.fillText(text, bx, by);
@@ -157,7 +157,7 @@
       const r = 10 * k;
       ctx.fillStyle = 'rgba(27,26,23,.9)'; ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
       ctx.lineWidth = 2 * k; ctx.strokeStyle = m === '?' ? '#8fd18b' : '#f2c84b'; ctx.stroke();
-      ctx.font = `bold ${15 * k}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `bold ${15 * k}px "Alegreya Sans", Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = m === '?' ? '#8fd18b' : '#f2c84b'; ctx.fillText(m, bx, by + k);
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     }
