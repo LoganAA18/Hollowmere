@@ -1,0 +1,104 @@
+[
+  {
+    "id": "q_welcome",
+    "name": "Welcome to Reedhaven",
+    "status": "live",
+    "summary": "Mayor Ilsa wants you to meet the town before you head into the reeds.",
+    "giver": "reedhaven/mayor_ilsa",
+    "level": { "min": 1, "max": 100 },
+    "repeat": "once",
+    "dialog": {
+      "offer": "A new face! Reedhaven looks after its own, but you have to know who's who first.\n\nGo say hello to Wren by the inn and Pell at the trader's stall, then come back to me.",
+      "accept": "Off you go. Mind the mud.",
+      "progress": "Have you met Wren and Pell yet?",
+      "done": "Good. Now they know you, and you know where to rest and where to shop. Take these tonics, you'll need them out there."
+    },
+    "objectives": [
+      { "type": "talk", "npc": "reedhaven/wren", "text": "The Mayor sent you? Then the first bed at the Lantern Inn is half price. Sleep heals what tonics can't." },
+      { "type": "talk", "npc": "reedhaven/pell_the_trader", "text": "Tonics, rods, pickaxes, the basics. Anything fancier, find a smith or a brewer." }
+    ],
+    "rewards": { "xp": 40, "gold": 25, "items": [{ "item": "tonic", "qty": 3 }] },
+    "next": "q_meadow_pests"
+  },
+  {
+    "id": "q_meadow_pests",
+    "name": "Pests in the Meadow",
+    "status": "live",
+    "summary": "Sludgepups are crawling up from Fenbrook Meadow. Captain Brann wants them thinned out.",
+    "giver": "reedhaven/captain_brann",
+    "level": { "min": 1, "max": 100 },
+    "requires": ["q_welcome"],
+    "repeat": "once",
+    "dialog": {
+      "offer": "The Mayor says you can hold a blade. Prove it. Sludgepups are slopping out of Fenbrook Meadow, south past the gate. Put down six of them.",
+      "accept": "Six. Not five.",
+      "progress": "The meadow still smells like sludge. Keep at it.",
+      "done": "Not bad for a newcomer. The gate guards will stop laughing at you, at least."
+    },
+    "objectives": [
+      { "type": "kill", "target": "sludgepup", "rank": "any", "count": 6 }
+    ],
+    "rewards": { "xp": 90, "gold": 40 },
+    "next": "q_old_rust_hides"
+  },
+  {
+    "id": "q_old_rust_hides",
+    "name": "Scraps for Old Rust",
+    "status": "live",
+    "summary": "Old Rust the smith needs mudhide to wrap his grips. Reedskulks in the meadow carry it.",
+    "giver": "reedhaven/old_rust",
+    "level": { "min": 1, "max": 100 },
+    "requires": ["q_meadow_pests"],
+    "repeat": "once",
+    "dialog": {
+      "offer": "Brann tells me you fight. Fighters need weapons, weapons need grips, grips need hide. Bring me four Mudhide Scraps. The reedskulks out in the meadow are full of them.",
+      "progress": "Four scraps. My hands are steady, my patience is not.",
+      "done": "Good hide. Here, pick a weapon. Better than whatever you're swinging now."
+    },
+    "objectives": [
+      { "type": "collect", "item": "hide", "count": 4, "dropFrom": "reedskulk", "dropChance": 0.5 }
+    ],
+    "rewards": { "xp": 120, "gold": 30, "choice": [{ "item": "rustblade", "qty": 1 }, { "item": "reedbow", "qty": 1 }, { "item": "wispwand", "qty": 1 }] }
+  },
+  {
+    "id": "q_korga_tonics",
+    "name": "Tonics for the Clan Hall",
+    "status": "live",
+    "summary": "Mayor Ilsa is sending tonics to Korga at the Clan Hall. You're the courier.",
+    "giver": "reedhaven/mayor_ilsa",
+    "level": { "min": 2, "max": 100 },
+    "requires": ["q_welcome"],
+    "repeat": "once",
+    "ordered": true,
+    "dialog": {
+      "offer": "Korga keeps the Clan Hall door and never remembers to eat, let alone heal. Take these two tonics to her, and look at the Town Gate on the way so you know the road out.",
+      "progress": "Korga's by the Clan Hall, east of here.",
+      "done": "Korga sent word, and something that might be a thank you. Here's your fee."
+    },
+    "startItems": [{ "item": "tonic", "qty": 2 }],
+    "objectives": [
+      { "type": "visit", "map": "reedhaven", "x": 23, "y": 36, "radius": 2, "label": "the Town Gate" },
+      { "type": "deliver", "item": "tonic", "count": 2, "npc": "reedhaven/korga", "text": "From the Mayor? Hm. Tell her thanks. Or don't, she'll fuss." }
+    ],
+    "rewards": { "xp": 70, "gold": 35 }
+  },
+  {
+    "id": "q_meadow_patrol",
+    "name": "Meadow Patrol",
+    "status": "live",
+    "summary": "Captain Brann pays for a daily sweep of Fenbrook Meadow.",
+    "giver": "reedhaven/captain_brann",
+    "level": { "min": 2, "max": 100 },
+    "requires": ["q_meadow_pests"],
+    "repeat": "daily",
+    "dialog": {
+      "offer": "Want steady coin? Sweep the meadow. Ten of anything that bites, every day, and I pay.",
+      "progress": "Ten. Anything that bites.",
+      "done": "Meadow's quiet. Here's today's pay. Same again tomorrow."
+    },
+    "objectives": [
+      { "type": "kill", "target": "Fenbrook Meadow", "rank": "any", "count": 10 }
+    ],
+    "rewards": { "xp": 110, "gold": 60 }
+  }
+]

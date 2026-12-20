@@ -27,6 +27,7 @@
     hero: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6',
     bag: 'M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2',
     social: 'M4 5h16v11H9l-5 4z',
+    quests: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6',
   };
 
   // ---------- state ----------
@@ -43,6 +44,7 @@
     spend: {}, // stat points picked on the Hero page but not confirmed yet
     sheet: null, target: null,
     map: { id: null, obj: null, loading: null, pending: null, place: null },
+    quests: null, questMarks: null, questPick: {}, // quest journal, "!"/"?" over NPCs, chosen "pick one" rewards
     staff: null, staffLog: [], staffDraft: '', staffForm: { name: '', reason: '', monster: '', level: '', item: '', qty: '1', map: '' }, // staff tools (admin.js)
   };
   function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -94,6 +96,7 @@
         if (m.me) S.creating = false;
         S.me = m.me; S.clan = m.clan; S.battle = m.battle; S.party = m.party || null; S.creation = m.content || S.creation;
         S.staff = m.staff || null; if (!S.staff && S.socialTab === 'staff') S.socialTab = 'chat';
+        S.quests = m.quests || null; S.questMarks = m.questMarks || null; if (MV) MV.setMarks(S.questMarks);
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
         if (!wasMe && S.me) window.scrollTo(0, 0);
@@ -139,6 +142,12 @@
       case 'map.left': if (MV) MV.removePlayer(m.name); break;
       case 'map.pos': if (MV) MV.correct(m.x, m.y); updatePlaceBar(); break;
       case 'map.event': S.sheet = { visitor: m }; render(); break;
+      case 'npc.dialog': {
+        // keep the sheet you opened by walking up; fill in what they have for you
+        if (S.sheet && S.sheet.npc && S.sheet.npc.qkey === m.npc.key) S.sheet.dialog = m;
+        else S.sheet = { npc: { name: m.npc.name, dialog: m.npc.dialog, qkey: m.npc.key }, dialog: m };
+        render(); break;
+      }
       case 'map.use': enterPlace(m); break;
       case 'pub.state': S.pub = { id: m.pub.id, name: m.pub.name, people: m.people, messages: m.messages }; if (S.sheet === 'pub') render(); break;
       case 'pub.people':
@@ -230,7 +239,7 @@
     if (!S.content) return;
     app.append(topBar());
     const screen = h('main', { class: 'screen' });
-    const views = { town: townView, explore: exploreView, hero: heroView, bag: bagView, social: socialView };
+    const views = { town: townView, explore: exploreView, hero: heroView, quests: questsView, bag: bagView, social: socialView };
     screen.append(views[S.tab]());
     app.append(screen, tabsEl());
     if (S.sheet) app.append(sheetEl());
@@ -269,7 +278,7 @@
       onclick: () => { S.tab = id; if (id === 'social') S.unread = false; S.sheet = null; render(); window.scrollTo(0, 0); } },
       svg(ICONS[id]), label, id === 'social' && S.unread ? h('span', { class: 'dot' }) : null);
     return h('nav', { class: 'tabs' }, h('div', { class: 'inner' },
-      tab('town', 'Town'), tab('explore', S.battle && !S.battle.over ? 'Fight!' : 'Explore'), tab('hero', 'Hero'), tab('bag', 'Bag'), tab('social', 'Social')));
+      tab('town', 'Town'), tab('explore', S.battle && !S.battle.over ? 'Fight!' : 'Explore'), tab('hero', 'Hero'), tab('quests', 'Quests'), tab('bag', 'Bag'), tab('social', 'Social')));
   }
 
   // ---------- auth ----------
@@ -356,7 +365,11 @@
       spriteBase: 'sprites/map/',
       onStep: (x, y) => send({ t: 'map.step', x, y }),
       onArrive: () => { updatePlaceBar(); autoEnter(); },
-      onTalk: n => { S.sheet = { npc: n }; render(); },
+      onTalk: n => {
+        const qkey = `${S.map.id}/${n.key}`;
+        S.sheet = { npc: { ...n, qkey }, dialog: null }; render();
+        send({ t: 'npc.talk', key: qkey });
+      },
       onAction: () => { if (S.map.place) send({ t: 'map.use' }); },
     });
     window.__hmGame = { mv: MV };   // handy for testing in the console
@@ -377,6 +390,8 @@
     const p = S.map.pending;
     MV.setHero({ x: p.x, y: p.y, sprite: p.sprite, name: S.me ? S.me.name : 'You' });
     MV.setPlayers(p.players || []);
+    if (p.questMarks) S.questMarks = p.questMarks;
+    MV.setMarks(S.questMarks);
     updatePlaceBar();
     S.map.entered = S.map.place; // arriving on a door doesn't walk you straight back in
     endTravel();
@@ -1230,6 +1245,7 @@
         h('p', { class: 'muted small' }, 'Admins only. They open in a new window.'),
         h('div', { class: 'btnrow' },
           h('a', { class: 'btn sm', href: 'items/', target: '_blank', rel: 'noopener' }, 'Item editor'),
+          h('a', { class: 'btn sm', href: 'quests/', target: '_blank', rel: 'noopener' }, 'Quest editor'),
           h('a', { class: 'btn sm', href: 'editor/', target: '_blank', rel: 'noopener' }, 'Map editor'))) : null,
       st.devKit ? h('div', { class: 'card staff-card' },
         h('h3', null, 'Dev kit'),
@@ -1779,7 +1795,7 @@
     else if (S.sheet === 'gather') body = gatherSheet(close);
     else if (S.sheet === 'cauldron') body = cauldronSheet();
     else if (S.sheet.trade) body = tradeSheet(S.sheet.trade, close);
-    else if (S.sheet.npc) body = h('div', null, h('h2', null, S.sheet.npc.name), h('p', null, S.sheet.npc.dialog || '…'));
+    else if (S.sheet.npc) body = npcSheet(S.sheet);
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
     else if (S.sheet.warning) body = h('div', null, h('p', { class: 'muted small' }, `A message from ${S.sheet.warning.from} of the Hollowmere staff`), h('h2', null, 'Warning'), h('p', null, S.sheet.warning.text));
     else if (S.sheet.partyInvite) body = partyInviteSheet(S.sheet.partyInvite, close);
@@ -1829,6 +1845,79 @@
           send({ t: 'chat.send', channel: 'pub', text }); S.pubDraft = ''; input.value = ''; } },
           input, h('button', { class: 'btn primary', type: 'submit' }, 'Say'))));
   }
+  // ---------- quests (server/game/quests.js) ----------
+  // Dialog lines keep the line breaks the quest writer typed.
+  const said = t => String(t || '').split(/\n+/).filter(Boolean).map(line => h('p', { class: 'say' }, line));
+  const repeatTag = q => q.repeat === 'daily' ? h('span', { class: 'pill' }, 'Daily') : q.repeat === 'repeatable' ? h('span', { class: 'pill' }, 'Repeatable') : null;
+  function rewardLine(r, pickable) {
+    const bits = [];
+    if (r.xp) bits.push(h('span', { class: 'pill q-rew' }, `${r.xp} XP`));
+    if (r.gold) bits.push(h('span', { class: 'pill q-rew gold' }, `${r.gold} g`));
+    for (const it of r.items) bits.push(h('span', { class: 'pill q-rew' }, `${it.qty} × `, itemName(it.item)));
+    const out = [bits.length ? h('div', { class: 'q-rewards' }, h('span', { class: 'muted small' }, 'Reward: '), bits) : null];
+    if (r.choice.length) {
+      out.push(h('div', { class: 'q-rewards' }, h('span', { class: 'muted small' }, pickable ? 'Pick one: ' : 'And one of: '),
+        r.choice.map((it, i) => pickable
+          ? h('button', { class: 'pill q-rew q-pick', 'aria-pressed': S.questPick[pickable] === i, onclick: () => { S.questPick[pickable] = i; render(); } }, `${it.qty} × `, itemName(it.item))
+          : h('span', { class: 'pill q-rew' }, `${it.qty} × `, itemName(it.item)))));
+    }
+    return out;
+  }
+  function objectiveList(q) {
+    return h('ul', { class: 'q-objs' }, q.objectives.map(o => {
+      const counted = o.need > 1 && o.have != null ? ` (${Math.min(o.have, o.need)}/${o.need})` : '';
+      return h('li', { class: o.done ? 'done' : o.locked ? 'locked' : '' }, h('span', { class: 'tick' }, o.done ? '✓' : o.locked ? '·' : '○'), `${o.text}${counted}`);
+    }));
+  }
+  function npcSheet(sh) {
+    const n = sh.npc, d = sh.dialog;
+    const parts = [h('h2', null, n.name)];
+    if (d && d.lines.length) for (const l of d.lines) parts.push(h('div', { class: 'q-said' }, l.text ? said(l.text) : null, l.step ? h('p', { class: 'muted small' }, `${l.quest}: ${l.step}`) : null));
+    else if (!d || (!d.ready.length && !d.offers.length && !d.working.length)) parts.push(...said(n.dialog || '…'));
+    if (!d) return h('div', null, parts);
+    for (const q of d.ready) {
+      const needPick = q.rewards.choice.length && S.questPick[q.id] == null;
+      parts.push(h('div', { class: 'card q-card ready' },
+        h('div', { class: 'q-head' }, h('b', null, q.name), h('span', { class: 'pill q-ok' }, 'Ready'), repeatTag(q)),
+        said(q.say), rewardLine(q.rewards, q.id),
+        h('button', { class: 'btn primary block', disabled: needPick, onclick: () => send({ t: 'quest.finish', id: q.id, choice: S.questPick[q.id] }) }, needPick ? 'Pick a reward first' : 'Hand in')));
+    }
+    for (const q of d.offers) {
+      parts.push(h('div', { class: 'card q-card offer' },
+        h('div', { class: 'q-head' }, h('b', null, q.name), h('span', { class: 'pill q-new' }, 'New quest'), repeatTag(q), q.draft ? h('span', { class: 'pill' }, 'Draft (staff only)') : null),
+        said(q.say),
+        h('p', { class: 'section-title', style: 'margin:10px 0 4px' }, q.ordered ? 'Steps (in order)' : 'To do'), objectiveList(q),
+        q.startItems.length ? h('p', { class: 'muted small' }, `You'll be given ${q.startItems.map(r => `${r.qty} × ${r.name}`).join(', ')}.`) : null,
+        q.turnInKey !== n.qkey ? h('p', { class: 'muted small' }, `Hand it in to ${q.turnIn}${q.turnInMap ? ` (${q.turnInMap})` : ''}.`) : null,
+        rewardLine(q.rewards, null),
+        h('button', { class: 'btn primary block', onclick: () => send({ t: 'quest.accept', id: q.id }) }, 'Accept')));
+    }
+    for (const q of d.working) {
+      parts.push(h('div', { class: 'card q-card' },
+        h('div', { class: 'q-head' }, h('b', null, q.name), h('span', { class: 'pill' }, 'In progress')),
+        said(q.say), objectiveList(q)));
+    }
+    if (d.later.length) parts.push(h('div', { class: 'muted small', style: 'margin-top:8px' }, d.later.map(l => h('div', null, `${l.name}: ${l.why}`))));
+    return h('div', null, parts);
+  }
+  function questsView() {
+    const J = S.quests || { active: [], done: 0, max: 20 };
+    const out = [h('h2', { class: 'section-title' }, `Quest journal (${J.active.length}/${J.max})`)];
+    if (!J.active.length) out.push(h('div', { class: 'card' }, h('p', null, 'No quests right now.'),
+      h('p', { class: 'muted small' }, 'Look for people on the map with a yellow ! over their head. Walk up to them (or click them) to see what they need. A green ? means someone is waiting for you.')));
+    for (const q of J.active) {
+      out.push(h('div', { class: 'card q-card' + (q.ready ? ' ready' : '') },
+        h('div', { class: 'q-head' }, h('b', null, q.name), q.ready ? h('span', { class: 'pill q-ok' }, 'Ready to hand in') : null, repeatTag(q), q.draft ? h('span', { class: 'pill' }, 'Draft') : null),
+        q.summary ? h('p', { class: 'muted' }, q.summary) : null,
+        objectiveList(q),
+        h('p', { class: 'small' }, q.ready ? `Go back to ${q.turnIn}${q.turnInMap ? ` in ${q.turnInMap}` : ''}.` : `Hand in to ${q.turnIn}${q.turnInMap ? ` (${q.turnInMap})` : ''}.`),
+        rewardLine(q.rewards, null),
+        h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { if (confirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`)) send({ t: 'quest.abandon', id: q.id }); } }, 'Drop quest'))));
+    }
+    if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
+    return h('div', null, out);
+  }
+
   function visitorSheet(v) {
     const gift = v.gift ? `You received ${v.gift[1]} × ${item(v.gift[0]).name}.` : null;
     return h('div', null, h('p', { class: 'muted small' }, 'A rare visitor!'), h('h2', null, v.name), h('p', null, v.text), gift ? h('p', { class: 'gold' }, gift) : null);

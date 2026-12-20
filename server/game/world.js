@@ -21,6 +21,7 @@ const FEE_ACTIONS = new Set(['forge.start', 'forge.finish', 'brew.start', 'brew.
 const Party = require('./party');
 const { Staff } = require('./admin');
 const { CustomItems } = require('./custom-items');
+const Quests = require('./quests');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -101,6 +102,7 @@ class World {
     this.groupBattles = new Set(); // group fights still running (for the turn timer)
     this.staff = new Staff(this, staffOpts); // roles, moderation and the dev kit (admin.js)
     this.customItems = new CustomItems(store).load(); // items admins made in the item editor
+    this.quests = new Quests.Quests(store, maps).load(); // quests (admins write them in the quest editor)
   }
 
   // ---- connection lifecycle ----
@@ -174,6 +176,8 @@ class World {
       battle: p.ch ? Combat.view(p.ch, p.battle) : null,
       party: p.ch ? this.partyView(p) : null,
       staff: this.staff.view(p),
+      quests: p.ch ? this.quests.journal(p.ch) : null,
+      questMarks: p.ch && p.ch.pos ? this.questMarks(p) : null,
       content: p.ch ? null : this.creationContent(),
       defs: p.ch ? defsFor([...Object.keys(p.ch.inventory || {}), ...Object.values(p.ch.equipment || {}).filter(Boolean)]) : {},
     });
@@ -336,7 +340,7 @@ class World {
   mapJoin(p) {
     this.ensurePos(p);
     p.send({ t: 'map.state', map: p.ch.pos.map, x: p.ch.pos.x, y: p.ch.pos.y, sprite: spriteFor(p.ch.race),
-      players: this.sameMap(p).map(o => this.mapPlayer(o)) });
+      players: this.sameMap(p).map(o => this.mapPlayer(o)), questMarks: this.questMarks(p) });
     this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
   }
   // Move a player to another map. They arrive just inside the exit on the far side that
@@ -409,7 +413,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'bank.deposit', 'bank.withdraw', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'bank.deposit', 'bank.withdraw', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip', 'quest.accept', 'quest.finish', 'npc.talk',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take', 'clan.armory.give', 'clan.armory.borrow', 'clan.armory.return', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
@@ -481,6 +485,8 @@ const HANDLERS = {
     p.stepTokens -= 1;
     pos.x = x; pos.y = y;
     this.mapBroadcast(p, { t: 'map.moved', player: this.mapPlayer(p) });
+    const questNews = this.quests.step(p.ch, pos.map, x, y);
+    if (questNews.length) p.send({ t: 'toast', message: questNews.join(' ') });
     const ev = map.rollStep(x, y, this.rng);
     if (ev && ev.kind === 'npc') { this.rareVisit(p, ev.npc); return; }
     // out of energy: wandering monsters leave you alone, so you can always walk home
@@ -492,7 +498,7 @@ const HANDLERS = {
         : Combat.startEncounter(p.ch, ev.monster, ev.level, ev.zone, this.rng);
       if (b) { for (const o of crew) Energy.spend(o.ch, 'fight', t); this.joinBattle(crew, b); for (const o of crew) this.clans.onBattleStart(o); if (b.group) this.syncBattle(b, p); return; }
     }
-    return false;
+    return questNews.length ? undefined : false;
   },
 
   // Use the door / board / stall the player is standing on.
@@ -1381,6 +1387,75 @@ const HANDLERS = {
 
   // ---- clans: see clans.js ----
   ...Clans.HANDLERS,
+
+  // ---- quests (quests.js) ----
+  // Talking to an NPC on the map: finishes "talk to" steps and deliveries, then shows what
+  // they have for you: quests to take, quests to hand in, and quests still in progress.
+  'npc.talk'(p, { key }) {
+    const npc = this.npcNear(p, String(key || ''));
+    const lines = this.quests.talk(p.ch, npc.key);
+    this.sendDialog(p, npc, lines);
+  },
+  'quest.accept'(p, { id }) {
+    const q = this.quests.get(String(id || ''));
+    if (!q) throw new C.GameError('No such quest.');
+    const npc = this.npcNear(p, q.giver, `Talk to ${this.npcName(q.giver)} to take this quest.`);
+    questCall(() => this.quests.accept(p.ch, String(id), { tester: this.staff.devKitFor(p), now: this.now() }));
+    const lines = this.quests.talk(p.ch, npc.key); // a first step that is "talk to the giver" is done at once
+    const said = q.dialog.accept ? [{ quest: q.name, text: q.dialog.accept }] : [];
+    p.send({ t: 'toast', message: `New quest: ${q.name}${q.startItems.length ? ` (you got ${q.startItems.map(r => `${r.qty} × ${ITEMS[r.item].name}`).join(', ')})` : ''}` });
+    this.sendDialog(p, npc, [...said, ...lines]);
+  },
+  'quest.finish'(p, { id, choice }) {
+    const q = this.quests.get(String(id || ''));
+    if (!q) throw new C.GameError('No such quest.');
+    const npc = this.npcNear(p, q.turnIn || q.giver, `Hand this quest in to ${this.npcName(q.turnIn || q.giver)}.`);
+    const { lines } = questCall(() => this.quests.finish(p.ch, String(id), choice, this.now()));
+    for (const l of lines) p.send({ t: 'toast', message: l });
+    this.sendDialog(p, npc, q.dialog.done ? [{ quest: q.name, text: q.dialog.done, done: true }] : []);
+  },
+  'quest.abandon'(p, { id }) {
+    questCall(() => this.quests.abandon(p.ch, String(id || '')));
+    p.send({ t: 'toast', message: 'Quest dropped. You can take it again from the same person.' });
+  },
+};
+
+function questCall(fn) {
+  try { return fn(); } catch (e) { if (e instanceof Quests.QuestError) throw new C.GameError(e.message); throw e; }
+}
+
+World.prototype.questMarks = function (p) {
+  return this.quests.marks(p.ch, p.ch.pos.map, { tester: this.staff.devKitFor(p), now: this.now() });
+};
+World.prototype.npcName = function (key) {
+  const n = this.quests.directory().npcs.get(key);
+  return n ? n.name : 'them';
+};
+// The NPC with this key, if the player stands close enough to talk to them.
+World.prototype.npcNear = function (p, key, farText) {
+  const n = this.quests.directory().npcs.get(key);
+  const pos = p.ch.pos;
+  const far = !n || !pos || n.map !== pos.map || Math.max(Math.abs(n.x - pos.x), Math.abs(n.y - pos.y)) > Quests.TALK_RANGE;
+  if (far) throw new C.GameError(farText || 'Walk up to them first.');
+  return n;
+};
+World.prototype.sendDialog = function (p, npc, lines = []) {
+  const Q = this.quests, ch = p.ch, tester = this.staff.devKitFor(p), now = this.now();
+  const log = ch.quests || { active: {} };
+  const offers = [], ready = [], working = [], later = [];
+  for (const e of Q.list()) {
+    if (e.giver === npc.key && !(log.active || {})[e.id]) {
+      const why = Q.blocker(ch, e.id, { tester, now });
+      if (!why) offers.push({ ...Q.card(ch, e.id), say: e.dialog.offer });
+      else if (Q.visible(e, tester) && (tester || /level \d+\.$/.test(why)) && !/already done/.test(why)) later.push({ id: e.id, name: e.name, why, draft: e.status === 'draft' });
+    }
+    if ((log.active || {})[e.id] && (e.turnIn || e.giver) === npc.key) {
+      const c = Q.card(ch, e.id, { withProgress: true });
+      if (c.ready) ready.push({ ...c, say: e.dialog.done });
+      else working.push({ ...c, say: e.dialog.progress });
+    }
+  }
+  p.send({ t: 'npc.dialog', npc: { key: npc.key, name: npc.name, sprite: npc.sprite, dialog: npc.dialog }, lines, offers, ready, working, later, tester });
 };
 
 // One player's end of a fight (solo or group): clan bonuses and Merit, and
@@ -1395,6 +1470,8 @@ World.prototype.fightOver = function (p, b, goldBefore) {
   const say = b.group ? line => { b.notes = b.notes || {}; (b.notes[p.ch.name] = b.notes[p.ch.name] || []).push(line); } : null;
   this.clans.onBattleEnd(p, goldBefore, { say, xpShare: u && u.xpShare != null ? u.xpShare : 1 });
   if (b.result !== 'victory') return;
+  const questNews = this.quests.victory(p.ch, b.defeated, this.rng);
+  if (questNews.length) { if (say) questNews.forEach(say); p.send({ t: 'toast', message: questNews.join(' ') }); }
   for (const id of (u ? u.loot : b.loot) || []) {
     const sc = Scrolls.ITEMS[id];
     if (sc && this.store.q.discover.run(sc.recipe, p.ch.name, this.now()).changes) {
