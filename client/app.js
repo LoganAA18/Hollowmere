@@ -1579,7 +1579,7 @@
       const atCap = own >= R.cap;
       return h('div', { class: 'item' },
         h('div', { class: 'meta' }, h('b', null, `${R.names[k]}  ${m.stats[k] + add}`, add ? h('span', { class: 'gold' }, `  (+${add})`) : null),
-          h('span', { class: 'muted small' }, `${STAT_HELP[k]} · your points ${own}/${R.cap}${m.stats[k] + add > R.softCap ? ' · past soft cap' : ''}`)),
+          h('span', { class: 'muted small' }, `${STAT_HELP[k]} · ${own} of ${R.cap} max${m.stats[k] + add > R.softCap ? ' · past soft cap' : ''}`)),
         m.points ? h('div', { class: 'actions' },
           h('button', { class: 'btn sm', disabled: !add, 'aria-label': `Remove a point from ${R.names[k]}`, onclick: () => { S.spend[k] = add - 1; if (!S.spend[k]) delete S.spend[k]; render(); } }, '−'),
           h('button', { class: 'btn sm', disabled: left <= 0 || atCap, 'aria-label': `Add a point to ${R.names[k]}`, title: 'Shift-click adds 5', onclick: e => { S.spend[k] = add + Math.min(e.shiftKey ? 5 : 1, left, R.cap - own); render(); } }, '+'),
