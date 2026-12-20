@@ -561,7 +561,12 @@
         ' · ', linkBtn('Back to sign in', () => go('login'))));
       onsubmit = () => run(async () => signedIn((await api('reset', { email: info.login, code: c.el.value.trim(), password: p.el.value })).token));
     }
-    const flat = fields.filter(Boolean).flatMap(f => (f && f.el ? [f.label, f.el] : [f]));
+    // password boxes warn when Caps Lock is on
+    const capsHint = el => { const tip = h('p', { class: 'capsnote', hidden: true }, 'Caps Lock is on.');
+      const check = e => { if (e.getModifierState) tip.hidden = !e.getModifierState('CapsLock'); };
+      el.addEventListener('keydown', check); el.addEventListener('keyup', check); el.addEventListener('blur', () => { tip.hidden = true; });
+      return tip; };
+    const flat = fields.filter(Boolean).flatMap(f => (f && f.el ? (f.el.type === 'password' ? [f.label, f.el, capsHint(f.el)] : [f.label, f.el]) : [f]));
     const form = h('form', { onsubmit: e => { e.preventDefault(); onsubmit(); } }, note, ...flat, submit, err, ...extra);
     return h('div', { class: 'screen gate narrow' },
       h('div', { class: 'hero-title' }, h('img', { src: 'icon.svg', alt: '', width: 56, height: 56 }), h('h1', null, 'Hollowmere'), h('p', { class: 'sub' }, 'A lamp-lit town. A drowned frontier. Other wanderers.')),
@@ -610,13 +615,16 @@
   function playChar(id) { S.charId = String(id); store('hm.char', S.charId); send({ t: 'char.play', id }); render(); }
   function charsScreen() {
     const room = S.chars.length < S.charsMax;
+    // one character: put the Play button in focus so Enter starts the game
+    if (S.chars.length) requestAnimationFrame(() => { const b = document.querySelector('.charcard .btn'); if (b && document.activeElement === document.body) b.focus(); });
     return h('div', { class: 'screen gate narrow' },
-      h('h1', { style: 'margin-top:20px' }, 'Your characters'),
+      h('div', { class: 'hero-title small-brand' }, h('img', { src: 'icon.svg', alt: '', width: 44, height: 44 }), h('h1', null, 'Hollowmere')),
+      h('h2', null, 'Your characters'),
       h('p', { class: 'muted' }, `An account holds up to ${S.charsMax} characters. Each keeps its own gold, items, companions and bank: nothing moves between them.`),
-      h('div', { class: 'list' }, S.chars.map(c => h('div', { class: 'item' },
-        c.raceId ? h('div', { class: 'thumb' }, raceSprite(c.raceId)) : null,
-        h('div', { class: 'meta', style: 'flex:1' }, h('b', null, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
-        h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => playChar(c.id) }, 'Play'))))),
+      h('div', { class: 'list' }, S.chars.map(c => h('div', { class: 'item charcard', onclick: e => { if (!e.target.closest('button')) playChar(c.id); } },
+        c.raceId ? h('div', { class: 'cportrait' }, raceSprite(c.raceId)) : null,
+        h('div', { class: 'meta', style: 'flex:1' }, h('b', { class: 'cname' }, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => playChar(c.id) }, 'Play', h('kbd', null, 'Enter')))))),
       room ? h('button', { class: 'btn block', style: 'margin-top:16px', onclick: () => { S.creating = true; S.createPick = { race: null, name: '' }; render(); } }, `New character (${S.chars.length}/${S.charsMax})`)
         : h('p', { class: 'muted small', style: 'margin-top:16px' }, `All ${S.charsMax} slots are used.`),
       accountCard(),

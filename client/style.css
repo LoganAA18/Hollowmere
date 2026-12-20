@@ -679,3 +679,14 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, .zone:focu
 .meta > div:has(> .upnote) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; }
 .bagseg { display: inline-flex; }
 .bagseg button { flex: none; padding: 4px 16px; }
+.capsnote { margin: 4px 0 0; font-size: 12px; color: #e8b84a; }
+/* character select */
+.gate .hero-title.small-brand { padding: 36px 0 6px; }
+.small-brand h1 { font-size: 30px; margin: 6px 0 0; }
+.charcard { cursor: pointer; padding: 12px 14px; transition: border-color .15s, background .15s; }
+.charcard:hover { border-color: var(--gold); background: linear-gradient(#3a2a1b, #2a1d12); }
+.charcard .cportrait { width: 64px; height: 64px; flex: none; border-radius: 50%; border: 2px solid var(--trim, #8a6a3a); background: radial-gradient(#4a3522, #1a120b); overflow: hidden; display: block; }
+.charcard .cportrait img { display: block; width: 116px; height: auto; margin: 2px 0 0 -28px; }
+.charcard .cname { font: 700 19px var(--head); color: var(--gold-hi); letter-spacing: .02em; }
+.charcard .btn kbd { margin-left: 8px; }
+.gate .card p.muted.small:only-child { margin: 0; }
