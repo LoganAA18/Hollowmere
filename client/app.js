@@ -1749,7 +1749,8 @@
         h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)),
       p.name.toLowerCase() === S.me.name.toLowerCase() ? null : h('div', { class: 'actions' },
         canInvite(p.name) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'party.invite', name: p.name }) }, 'Invite') : null,
-        h('button', { class: 'btn sm', onclick: () => { S.peek = null; send({ t: 'trade.peek', name: p.name }); S.sheet = { trade: p.name }; render(); } }, 'Trade')))));
+        h('button', { class: 'btn sm', onclick: () => { S.peek = null; send({ t: 'trade.peek', name: p.name }); S.sheet = { trade: p.name }; render(); } }, 'Trade')))),
+      S.online.length <= 1 ? h('p', { class: 'muted small', style: 'margin-top:4px' }, "You're the only one here right now. Other players show up as soon as they log in, with buttons to invite them to your party or trade.") : null);
   }
 
   // ---------- staff tools (moderators, admins, owner) ----------
