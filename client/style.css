@@ -721,3 +721,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .msgs .ct { font-size: 11px; color: var(--muted); opacity: .75; margin-right: 6px; font-style: normal; font-variant-numeric: tabular-nums; }
 .msgs p.mine > b { color: var(--gold-hi); }
 .msgs p.mention { background: rgba(232,184,74,.1); border-left: 2px solid var(--gold); padding-left: 6px; border-radius: 3px; }
+/* three or four monsters: more air between the rows; a third monster stands centred behind the front two */
+.bfoes.n3, .bfoes.n4 { row-gap: 28px; }
+.bfoes.n3 .bfoe:nth-child(3) { grid-column: 1 / -1; }
+.stiles { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+.stile.long b { font-size: 12px; letter-spacing: -.01em; }

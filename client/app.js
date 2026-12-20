@@ -1301,7 +1301,7 @@
         raceSprite(m.race, 'bsprite')),
       h('div', { class: 'plate me' },
         h('div', { class: 'pl-head' }, h('b', null, m.name), h('span', null, `Lv ${m.level} ${m.title}`)),
-        plateBar('hp', m.hp, m.stats.hp), plateBar('mp', m.mp, m.stats.mp),
+        plateBar('hp', b.result === 'defeat' ? 0 : m.hp, m.stats.hp), plateBar('mp', b.result === 'defeat' ? 0 : m.mp, m.stats.mp), // after a defeat the server has already healed you at the inn
         h('div', { class: 'fxrow' },
           m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
           m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
@@ -1324,7 +1324,7 @@
       ico(icon), h('span', null, label), h('kbd', null, key), opts.badge != null ? h('em', null, String(opts.badge)) : null);
     const skillTile = (sk, i) => {
       const w = skillWait(sk);
-      return h('button', { class: 'stile' + (w ? ' wait' : ''), disabled: !can || !!w, onclick: () => useSkill(sk),
+      return h('button', { class: 'stile' + (w ? ' wait' : '') + (sk.name.length > 13 ? ' long' : ''), disabled: !can || !!w, onclick: () => useSkill(sk),
         title: `${sk.name}: ${sk.desc} (${sk.mp} MP${sk.once ? ', once per fight' : sk.cd ? `, cooldown ${sk.cd}` : ''}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})` },
         h('b', null, sk.name), h('span', null, `${sk.mp} MP`), i < SKILL_KEYS.length ? h('kbd', null, SKILL_KEYS[i]) : null,
         w ? h('i', { class: 'cd' }, w === 'MP' ? 'No MP' : w === 'Used' ? 'Used' : w.startsWith('R') ? `Round ${w.slice(1)}` : `${w} turn${w === '1' ? '' : 's'}`) : null);
