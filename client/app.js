@@ -1273,8 +1273,10 @@
       : b.yourTurn ? h('div', { class: 'bbanner' }, h('b', null, 'Your turn'), h('span', null, S.ally ? `Heals and items go to ${S.ally}` : live.length > 1 ? 'Pick a target, then an action' : 'Choose an action'))
       : h('div', { class: 'bbanner wait' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), b.turnOf ? `${b.turnOf}'s turn` : 'The creatures move...');
     const res = b.over && (RESULT_TEXT[b.result] || RESULT_TEXT.escaped);
+    // the result card animates in once, not again on every later redraw
+    const resKey = b.over ? `${b.zone}/${b.round}/${b.result}/${b.log.length}` : null, resFresh = resKey && S.resultSeen !== resKey; if (resKey) S.resultSeen = resKey;
     const rewards = b.over ? battleRewards(b) : [];
-    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` + (b.over ? ' over res-' + b.result : '') },
+    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` + (b.over ? ' over res-' + b.result + (resFresh ? ' enter' : '') : '') },
       h('div', { class: 'bsky', 'aria-hidden': 'true' }), h('div', { class: 'bhills', 'aria-hidden': 'true' }), h('div', { class: 'bground', 'aria-hidden': 'true' }),
       h('div', { class: 'border' }, h('span', { class: 'bround' }, `Round ${b.round}`),
         order.length && !b.over ? [h('span', { class: 'olabel' }, 'Next'), order.map((n, i) => [i ? h('span', { class: 'ochev', 'aria-hidden': 'true' }, '›') : null,
@@ -1360,6 +1362,19 @@
     if (b.pet && prev.pet && b.pet.hp !== prev.pet.hp) pops.push(['pet', b.pet.hp - prev.pet.hp]);
     if (b.group && prev.party) for (const a of b.party) { const o = prev.party.find(x => x.name === a.name); if (o && !a.you && o.hp !== a.hp) pops.push([`ally:${a.name}`, a.hp - o.hp]); }
     const crit = b.log.slice(-6).some(l => /^Critical/.test(l));
+    // HP bars: the DOM was rebuilt, so slide each changed bar from its old width and leave a fading trail for damage
+    const slide = (unit, was, now, max) => {
+      const el = document.querySelector(`[data-unit="${CSS.escape(unit)}"]`); if (!el || !max) return;
+      const bar = unit === 'me' ? document.querySelector('.plate.me .pbar.hp') : el.querySelector('.pbar.hp'); if (!bar) return;
+      const fill = bar.querySelector('i'), pct = v => `${Math.max(0, Math.min(100, v / max * 100))}%`;
+      if (now < was) { const trail = h('b', { class: 'trail', style: `width:${pct(was)}` }); bar.insertBefore(trail, fill); requestAnimationFrame(() => requestAnimationFrame(() => { trail.style.width = pct(now); })); setTimeout(() => trail.remove(), 1200); }
+      fill.style.transition = 'none'; fill.style.width = pct(was); void fill.offsetWidth; fill.style.transition = ''; fill.style.width = pct(now);
+    };
+    for (const f of b.foes) { const o = prev.foes.find(x => x.key === f.key); if (o && o.hp !== f.hp) slide(`foe:${f.key}`, o.hp, f.hp, f.maxHp); }
+    if (prevMe && prevMe.hp !== S.me.hp) slide('me', prevMe.hp, S.me.hp, S.me.stats.hp);
+    // your own swing: a quick lunge toward the foes
+    const lastPrev = prev.log[prev.log.length - 1], at = b.log.lastIndexOf(lastPrev), fresh = at >= 0 ? b.log.slice(at + 1) : b.log.slice(-4);
+    if (fresh.some(l => /^(Critical! You|You hit|You use)/.test(l))) { const sp = document.querySelector('.bme .bsprite'); if (sp) { sp.classList.remove('lunge'); void sp.offsetWidth; sp.classList.add('lunge'); } }
     pops.forEach(([unit, d], i) => setTimeout(() => {
       const el = document.querySelector(`[data-unit="${CSS.escape(unit)}"]`); if (!el) return;
       const r = (el.querySelector('.body, .bsprite') || el).getBoundingClientRect();

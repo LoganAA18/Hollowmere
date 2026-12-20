@@ -653,3 +653,15 @@ button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55;
   .herocols > div:last-child { position: sticky; top: 0; max-height: calc(100vh - 110px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #6b5236 transparent; padding-right: 4px; }
 }
 .bscene.res-defeat::after { background: rgba(10, 6, 3, .6); }
+/* HP bar trail: the lost chunk lingers in pale red, then drains */
+.pbar .trail { position: absolute; left: 0; top: 0; bottom: 0; background: #f6d3b5; opacity: .75; transition: width .7s .25s ease-in; }
+/* your swing */
+@keyframes lunge { 0% { translate: 0 0; } 35% { translate: 26px -4px; } 100% { translate: 0 0; } }
+.bsprite.lunge { animation: lunge .32s ease-out; }
+@media (prefers-reduced-motion: reduce) { .bsprite.lunge { animation: none; } .pbar .trail { transition: none; } }
+/* let the last blow land before the result card comes up */
+@keyframes rin { from { opacity: 0; translate: 0 10px; } }
+.bscene.over .bresult, .bscene.over::after { animation: none; }
+.bscene.over.enter .bresult { animation: rin .3s .55s both; }
+.bscene.over.enter::after { animation: fadein .3s .5s both; }
+@media (prefers-reduced-motion: reduce) { .bscene.over.enter .bresult, .bscene.over.enter::after { animation: none; } }
