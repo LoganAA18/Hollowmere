@@ -20,6 +20,7 @@ const Energy = require('./energy');
 const FEE_ACTIONS = new Set(['forge.start', 'forge.finish', 'brew.start', 'brew.finish', 'job.train']);
 const Party = require('./party');
 const { Staff } = require('./admin');
+const { CustomItems } = require('./custom-items');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -99,6 +100,7 @@ class World {
     this.nextPartyId = 1;
     this.groupBattles = new Set(); // group fights still running (for the turn timer)
     this.staff = new Staff(this, staffOpts); // roles, moderation and the dev kit (admin.js)
+    this.customItems = new CustomItems(store).load(); // items admins made in the item editor
   }
 
   // ---- connection lifecycle ----

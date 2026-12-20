@@ -34,3 +34,16 @@ One of One items can't be given: they can only be earned.
 
 ## Live server
 Logan (2026-12-19): admins keep the dev kit on the live server, so choose admins carefully. Everything they give is in the staff log.
+
+## Map editor and item editor (admins only)
+Both open from **Social > Staff > Editors**, or at `/editor/` and `/items/`. The server only serves them
+(and the `/play/` map preview) to a signed-in admin or the owner; everyone else gets a "Staff only" page.
+The game keeps the sign-in token in a `hm_token` cookie so these pages can check it.
+
+The **item editor** makes weapons, armor, charms, potions and materials on the live server, no code needed:
+name, rarity (name colour), level, price, stats, flavor text, which NPC shops sell it, and which zones or
+monsters drop it (elites 4x, bosses 12x the chance). "Fill with normal stats" copies the regular drop of the
+same level and rarity as a starting point, and the side panel compares the two.
+Items save in the `custom_items` table, go live at once and get ids starting `c_`.
+They can't be deleted (players may own copies); **Retire** takes one out of shops and drops instead.
+Every create, edit, retire and restore goes in the staff log. Code: `server/game/custom-items.js`.

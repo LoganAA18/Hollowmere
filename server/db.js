@@ -69,7 +69,18 @@ function open(file) {
       action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
   `);
 
+  // item editor (added 2026-12-20): items admins make on the live server
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS custom_items (
+      id TEXT PRIMARY KEY, data TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0,
+      author TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL);
+  `);
+
   const q = {
+    customItems: db.prepare('SELECT * FROM custom_items ORDER BY created'),
+    insertCustomItem: db.prepare('INSERT INTO custom_items (id, data, author, created, updated) VALUES (?, ?, ?, ?, ?)'),
+    updateCustomItem: db.prepare('UPDATE custom_items SET data = ?, updated = ? WHERE id = ?'),
+    retireCustomItem: db.prepare('UPDATE custom_items SET retired = ?, updated = ? WHERE id = ?'),
     insertUser: db.prepare('INSERT INTO users (username, salt, hash, created) VALUES (?, ?, ?, ?)'),
     userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM users WHERE id = ?'),
