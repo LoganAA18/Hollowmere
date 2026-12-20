@@ -355,7 +355,7 @@
     if (social) { S.socialTab = social; if (social === 'market') send({ t: 'market.browse' }); if (social === 'clan') send({ t: 'clan.list' }); }
     if (id === 'social' && S.socialTab === 'chat') S.unread = false;
     render();
-    const c = document.querySelector('.desk-main'); if (c) c.scrollTop = 0;
+    const c = document.querySelector('.desk-main'); if (c) { c.scrollTop = 0; c.classList.add('tabin'); }
   }
 
   function deskMenu() {

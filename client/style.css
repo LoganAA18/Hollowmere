@@ -748,3 +748,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .bestzone { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px;
   border: 1.5px solid var(--gold); background: linear-gradient(90deg, rgba(232,184,74,.16), rgba(232,184,74,.04)); }
 .bestzone b { color: var(--gold-hi); font-family: var(--head); letter-spacing: .03em; }
+/* a quick fade when you switch pages (only on a page change, not on every refresh) */
+.desk-main.tabin > * { animation: tabin .16s ease-out; }
+@keyframes tabin { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .desk-main.tabin > * { animation: none; } }
