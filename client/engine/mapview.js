@@ -31,6 +31,16 @@
 
       canvas.style.touchAction = 'none';
       canvas.addEventListener('pointerdown', e => this._tap(e));
+      // mouse wheel zooms in whole steps (pixel art stays crisp)
+      this.zoom = Number((typeof localStorage !== 'undefined' && localStorage.getItem('hm.zoom')) || 0) || null;
+      canvas.addEventListener('wheel', e => {
+        if (!this.map || this.overview) return;
+        e.preventDefault();
+        const z = Math.max(1, Math.min(4, this.scale + (e.deltaY < 0 ? 1 : -1)));
+        if (z === this.scale) return;
+        this.zoom = z; try { localStorage.setItem('hm.zoom', String(z)); } catch {}
+        this.resize();
+      }, { passive: false });
       this._onKeyDown = e => {
         if (!this.canvas.isConnected || this.paused || e.target.closest && e.target.closest('input, textarea, select')) return;
         if (KEYS[e.code]) { this.held.delete(KEYS[e.code]); this.held.add(KEYS[e.code]); e.preventDefault(); }
@@ -88,7 +98,7 @@
       this.H = this.canvas.height = Math.round(r.height * dpr);
       const T = this.map.tilewidth;
       // whole-pixel scale steps keep pixel art crisp
-      this.scale = Math.max(1, Math.round(Math.min(this.W, this.H) / (this.opts.tilesAcross * T)));
+      this.scale = this.zoom || Math.max(1, Math.round(Math.min(this.W, this.H) / (this.opts.tilesAcross * T)));
       if (this.overview) this.scale = Math.min(this.W / (this.map.width * T), this.H / (this.map.height * T));
       this.ctx.imageSmoothingEnabled = false;
     }

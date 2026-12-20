@@ -564,3 +564,9 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .worn { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px; background: linear-gradient(#2e2117, #21170f); border: 1.5px solid #8a6a3a; min-height: 74px; }
 .worn.empty { border-style: dashed; opacity: .75; }
 .worn .btn { align-self: flex-start; margin-top: 6px; }
+.fightveil { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: rgba(12,8,5,.55); backdrop-filter: saturate(.6); }
+.fightveil[hidden] { display: none; }
+.fightveil > div { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 26px; border-radius: 10px; background: linear-gradient(#2e2117, #1b130c); border: 2px solid var(--trim); box-shadow: 0 16px 40px rgba(0,0,0,.6); }
+.fightveil b { font: 700 20px var(--head); color: var(--gold-hi); } .fightveil span { color: var(--muted); font-size: 14px; margin-bottom: 6px; }
+.fightveil .btn { display: inline-flex; align-items: center; gap: 8px; }
+.fightveil .btn kbd { background: rgba(0,0,0,.18); color: #2a1a08; border-color: #5b3d17; }

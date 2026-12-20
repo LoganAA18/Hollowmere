@@ -455,10 +455,11 @@
       const pl = S.map.place;
       const go = (icon, title, sub, fn, main) => h('button', { class: 'go' + (main ? ' main' : ''), onclick: fn }, ico(icon), h('span', null, h('b', null, title), h('span', null, sub)));
       return h('section', { class: 'panel', id: 'herepanel' }, h('h2', { class: 'ph' }, "What's here"),
-        pl ? h('p', { class: 'placeblurb' }, `You're at ${pl.name}.`) : h('p', { class: 'placeblurb' }, 'Walk with W A S D or the arrow keys, or click where you want to go. Walk onto a door to go in.'),
+        pl ? h('p', { class: 'placeblurb' }, `You're at ${pl.name}.`) : h('p', { class: 'placeblurb' }, 'Walk with W A S D or the arrow keys, or click where you want to go. Walk onto a door to go in. Scroll the mouse wheel to zoom.'),
         h('div', { class: 'acts' },
           pl ? go('pin', pl.text || `Enter ${pl.name}`, 'Press Enter', () => send({ t: 'map.use' }), true) : null,
-          go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
+          S.battle && !S.battle.over ? go('explore', 'Back to the fight', 'Your fight is waiting', () => goTab('explore'), true)
+            : go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
           go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
           go('market', "Odd Marten's Stall", 'Supplies, and he buys anything', () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); }),
           go('gear', 'Bank', `${S.me.bank || 0} g kept safe`, () => { S.bankName = null; S.sheet = 'bank'; render(); }),
@@ -657,7 +658,10 @@
       return b;
     }));
     const mapBtn = h('button', { class: 'chip', onclick: () => { MV.setOverview(!MV.overview); mapBtn.textContent = MV.overview ? 'Close map' : 'Map'; } }, 'Map');
-    mapEl = h('div', { class: 'townmap' }, canvas, h('div', { class: 'maphud' }, h('span', { class: 'chip', id: 'mapwhere' }, ''), mapBtn), placeBar, pad);
+    const veil = h('div', { class: 'fightveil', id: 'fightveil', hidden: true },
+      h('div', null, h('b', null, "You're in a fight"), h('span', null, 'Finish it before you walk on.'),
+        h('button', { class: 'btn primary', onclick: () => goTab('explore') }, 'Back to the fight', h('kbd', null, 'X'))));
+    mapEl = h('div', { class: 'townmap' }, canvas, h('div', { class: 'maphud' }, h('span', { class: 'chip', id: 'mapwhere' }, ''), mapBtn), placeBar, pad, veil);
     MV = new HMMapView(canvas, {
       spriteBase: 'sprites/map/',
       onStep: (x, y) => send({ t: 'map.step', x, y }),
@@ -743,7 +747,7 @@
     const t = S.map.traveling;
     if (!t) return;
     // keep the name card up long enough to read, then lift the curtain
-    setTimeout(() => { S.map.traveling = null; if (MV) MV.paused = !!S.sheet; hideCurtain(); }, Math.max(0, 900 - (performance.now() - t.at)));
+    setTimeout(() => { S.map.traveling = null; if (MV) MV.paused = !!S.sheet || !!(S.battle && !S.battle.over); hideCurtain(); }, Math.max(0, 900 - (performance.now() - t.at)));
   }
   // Doors: a short fade with the building's name, then what's inside opens.
   function enterPlace(m) {
@@ -773,7 +777,10 @@
     const mv = mapView();
     // The places that used to be listed under the map are in the side panel ("What's here").
     const view = h('div', { class: 'townwrap' }, mapEl);
-    mv.paused = !!S.sheet;
+    const fighting = !!(S.battle && !S.battle.over);
+    mv.paused = !!S.sheet || fighting;
+    if (fighting) { mv.held.clear(); if (mv.hero) mv.hero.path = []; }
+    const veil = mapEl.querySelector('#fightveil'); if (veil) veil.hidden = !fighting;
     requestAnimationFrame(() => { mv.resize(); mv.start(); updatePlaceBar(); });
     return view;
   }
