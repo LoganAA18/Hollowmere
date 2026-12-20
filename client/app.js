@@ -899,7 +899,7 @@
         if (g.hook == null) {
           const bite = ms >= G.biteAt;
           if (fl) fl.classList.toggle('bite', bite);
-          if (note && bite) note.textContent = 'Bite! Hook it now: click or press Space.';
+          if (note && bite) { note.textContent = 'Bite! Hook it now: click or press Space.'; note.classList.add('alert'); }
           return ms >= G.biteAt + G.hookMs; // missed the hook: the normal catch
         }
         // replay the same physics as the server, one step at a time
@@ -918,7 +918,8 @@
         if (z) z.style.bottom = `${g.pos * 100}%`;
         if (fi) { fi.style.bottom = `${g.fish * 100}%`; fi.classList.toggle('in', g.fish >= g.pos && g.fish <= g.pos + G.zoneH); }
         if (m) m.style.width = `${(g.steps ? g.inside / g.steps : 0) * 100}%`;
-        if (note) note.textContent = 'Hold the mouse button or Space to lift the green zone. Let go to drop it. Keep the fish inside.';
+        if (note) { note.textContent = 'Hold the mouse button or Space to lift the green zone. Let go to drop it. Keep the fish inside.'; note.classList.remove('alert'); }
+        if (fl && !fl.classList.contains('hooked')) fl.classList.add('hooked');
         return ms >= end;
       },
       finish: g => { if (g.held != null) g.presses.push([g.held, null]); return { hook: g.hook, presses: g.presses }; },
@@ -1011,10 +1012,10 @@
       r.finds.length ? h('p', { class: 'gold' }, `Rare find: ${r.finds.join(' and ')}!`) : null,
       h('p', { class: 'muted small' }, `+${r.xp} ${S.me.job ? S.me.job.name : ''} XP`),
       S.me.job ? bar('xp', S.me.job.xp, S.me.job.xpNext, `${S.me.job.name} level ${S.me.job.level}`) : null,
-      h('p', { class: 'muted small' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
+      h('p', { class: 'muted small', style: 'margin-top:8px' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
       h('div', { class: 'btnrow', style: 'margin-top:12px' },
         h('button', { class: 'btn', title: 'Quick mode: the simple tap bar, with a smaller bonus', onclick: () => send({ t: 'gather.start', zone: g.game.zone, quick: true }) }, 'Quick'),
-        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again (Enter)`)));
+        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again`, h('kbd', null, 'Enter'))));
   }
   function gatherVerdict(r) {
     const b = t => h('b', { class: 'gold' }, t + ' ');

@@ -696,3 +696,24 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, .zone:focu
 .staff-card .btnrow { margin-top: 10px; }
 @media (min-width: 1200px) { .staff-card .btnrow { grid-template-columns: repeat(3, 1fr); } }
 a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+/* fishing pond: moving light on the water, reeds, a bobbing float with ripples */
+.reel-water { overflow: hidden; background: radial-gradient(ellipse 60% 40% at 28% 18%, rgba(140,200,220,.16), transparent 70%), linear-gradient(#25495b, #10283a 70%, #0b1d29); }
+.reel-water::before { content: ''; position: absolute; inset: -20px; background: repeating-linear-gradient(172deg, transparent 0 26px, rgba(255,255,255,.035) 26px 28px); animation: pondshine 9s linear infinite; }
+.reel-water::after { content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse 34px 13px at 12% 82%, #2f5a34 60%, transparent 63%), radial-gradient(ellipse 22px 9px at 19% 90%, #3a6a3c 60%, transparent 63%),
+    radial-gradient(ellipse 28px 11px at 86% 24%, #2f5a34 60%, transparent 63%), radial-gradient(ellipse 18px 7px at 80% 16%, #3a6a3c 60%, transparent 63%),
+    radial-gradient(ellipse 26px 10px at 74% 88%, #2a5230 60%, transparent 63%), radial-gradient(4px 4px at 18.5% 80%, #f1d9e6 70%, transparent 80%); opacity: .85; }
+@keyframes pondshine { to { transform: translateY(28px); } }
+.float { z-index: 1; animation: floatbob 1.8s ease-in-out infinite; }
+.float::after { content: ''; position: absolute; left: 50%; top: 70%; width: 30px; height: 10px; margin-left: -15px; border-radius: 50%; border: 1.5px solid rgba(220,240,255,.35); animation: ripple 2.2s ease-out infinite; }
+.float.bite { animation: floatdip .35s ease-in-out infinite; }
+.float.bite::after { border-color: rgba(255,255,255,.7); animation-duration: .7s; }
+.float.hooked { opacity: 0; transition: opacity .3s; }
+@keyframes floatbob { 50% { transform: translateY(2px); } }
+@keyframes floatdip { 50% { transform: translateY(6px); } }
+@keyframes ripple { from { transform: scale(.6); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+#reel-note.alert { color: var(--gold-hi); font-weight: 700; font-size: 15px; }
+@media (prefers-reduced-motion: reduce) { .reel-water::before, .float, .float::after { animation: none; } }
+/* key hints inside ordinary buttons: a gap from the label, darker on gold buttons */
+.btn > kbd { margin-left: 8px; }
+.btn.primary > kbd { background: rgba(0,0,0,.18); color: #2a1a08; border-color: #5b3d17; }
