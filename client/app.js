@@ -374,7 +374,7 @@
       deskMenu(),
       h('div', { class: 'deskright' },
         h('span', { class: 'online-pill' }, h('i'), `${S.online.length} online`),
-        h('button', { class: 'roundbtn', title: sfx().on ? 'Sound on (click to mute)' : 'Sound off (click to turn on)', 'aria-label': 'Sound', 'aria-pressed': String(sfx().on), onclick: () => { sfx().on = !sfx().on; render(); } }, ico(sfx().on ? 'sound' : 'mute')),
+        h('button', { class: 'roundbtn', title: sfx().on ? 'Sound on (M to mute)' : 'Sound off (M to turn on)', 'aria-label': 'Sound', 'aria-pressed': String(sfx().on), onclick: () => { sfx().on = !sfx().on; render(); } }, ico(sfx().on ? 'sound' : 'mute')),
         h('button', { class: 'roundbtn', title: 'Switch character', 'aria-label': 'Switch character', onclick: switchChar }, ico('players')),
         h('button', { class: 'roundbtn', title: 'Sign out', 'aria-label': 'Sign out', onclick: logout }, ico('out'))));
   }
@@ -518,6 +518,7 @@
     if (S.gather) return;
     const hit = DESK_MENU.find(([, , k]) => e.code === `Key${k}`);
     if (hit) { e.preventDefault(); goTab(hit[0]); return; }
+    if (e.code === 'KeyM') { e.preventDefault(); sfx().on = !sfx().on; toast(sfx().on ? 'Sound on.' : 'Sound off.'); render(); return; }
     if (e.code === 'Enter' && !(S.tab === 'town' && S.map.place) && !S.sheet && !(S.tab === 'explore' && S.battle)) { const box = document.getElementById('sidechatbox') || document.getElementById('chatbox'); if (box) { e.preventDefault(); box.focus(); } }
   });
 

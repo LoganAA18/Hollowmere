@@ -16,10 +16,12 @@ don't re-ask settled questions or undo them.
   hosted server later. Mobile was dropped on 2026-12-19. UI work should target
   PC (about 1280x800 and up, side panels, hotkeys).
 - **Client keys** (client/app.js): T Town, X Fight, H Hero, Q Quests, B Bag,
-  O Social; Esc closes windows; Enter focuses chat (not in battle). Battle:
+  O Social; M sound on/off; Esc closes windows; Enter focuses chat (not in battle). Battle:
   Space/A attack, 1-0 skills, I item, E tame, G guard, F flee, C Together,
   Tab/Shift+Tab target, Enter hunt again, Esc back to town. Mouse wheel zooms
   the town map. Use `askConfirm()` (in-game window), never browser `confirm()`.
+  Sound effects are synthesized in `client/engine/sfx.js` (`HMSfx.play(name)`);
+  they are placeholders until real sound art exists.
 - **Online multiplayer from day one**: accounts, global/clan/pub chat, parties,
   clans, player trading. **All rules run on the server**; the client only shows
   state and sends commands.
