@@ -643,7 +643,7 @@ button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55;
 .reel-bar { border: 3px solid #5b3d17; background: #1a120b; }
 .race-info .pill { border-radius: 8px; line-height: 1.5; }
 /* fight over: dim the scene behind the result card */
-.bscene.over::after { content: ''; position: absolute; inset: 0; z-index: 4; background: rgba(10, 6, 3, .55); pointer-events: none; animation: fadein .3s ease-out; }
+.bscene.over::after { content: ''; position: absolute; inset: 0; z-index: 4; background: rgba(10, 6, 3, .3); pointer-events: none; animation: fadein .3s ease-out; }
 @keyframes fadein { from { opacity: 0; } }
 .bme.fallen .bsprite { filter: grayscale(.8) brightness(.6); transform: rotate(-80deg) translate(-30%, 20%); transition: transform .5s ease-in, filter .5s; }
 .bresult .btnrow:has(> :only-child) { grid-template-columns: 1fr; }
@@ -652,3 +652,4 @@ button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55;
 @media (min-width: 1440px) {
   .herocols > div:last-child { position: sticky; top: 0; max-height: calc(100vh - 110px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #6b5236 transparent; padding-right: 4px; }
 }
+.bscene.res-defeat::after { background: rgba(10, 6, 3, .6); }

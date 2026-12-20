@@ -1274,7 +1274,7 @@
       : h('div', { class: 'bbanner wait' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), b.turnOf ? `${b.turnOf}'s turn` : 'The creatures move...');
     const res = b.over && (RESULT_TEXT[b.result] || RESULT_TEXT.escaped);
     const rewards = b.over ? battleRewards(b) : [];
-    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` + (b.over ? ' over' : '') },
+    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` + (b.over ? ' over res-' + b.result : '') },
       h('div', { class: 'bsky', 'aria-hidden': 'true' }), h('div', { class: 'bhills', 'aria-hidden': 'true' }), h('div', { class: 'bground', 'aria-hidden': 'true' }),
       h('div', { class: 'border' }, h('span', { class: 'bround' }, `Round ${b.round}`),
         order.length && !b.over ? [h('span', { class: 'olabel' }, 'Next'), order.map((n, i) => [i ? h('span', { class: 'ochev', 'aria-hidden': 'true' }, '›') : null,
