@@ -32,7 +32,7 @@
       canvas.style.touchAction = 'none';
       canvas.addEventListener('pointerdown', e => this._tap(e));
       this._onKeyDown = e => {
-        if (!this.canvas.isConnected || e.target.closest && e.target.closest('input, textarea, select')) return;
+        if (!this.canvas.isConnected || this.paused || e.target.closest && e.target.closest('input, textarea, select')) return;
         if (KEYS[e.code]) { this.held.delete(KEYS[e.code]); this.held.add(KEYS[e.code]); e.preventDefault(); }
         if ((e.code === 'Enter' || e.code === 'Space') && this.opts.onAction) { this.opts.onAction(); e.preventDefault(); }
       };

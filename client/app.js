@@ -102,6 +102,7 @@
         S.quests = m.quests || null; S.questMarks = m.questMarks || null; if (MV) MV.setMarks(S.questMarks);
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
+        battleFx(wasBattle, wasMe);
         if (!wasMe && S.me) window.scrollTo(0, 0);
         break;
       }
@@ -432,8 +433,14 @@
   function sidePanel() {
     const out = [];
     if (S.tab === 'town') out.push(herePanel());
+    if (S.tab === 'explore' && S.battle) out.push(battleLogPanel());
     if (!(S.tab === 'social' && S.socialTab === 'chat')) out.push(sideChat());
     return out.length ? h('aside', { class: 'sidepanel' }, out) : null;
+  }
+  function battleLogPanel() {
+    const b = S.battle;
+    return h('section', { class: 'panel blogpanel' }, h('h2', { class: 'ph' }, 'Battle log', h('span', { class: 'muted small' }, `Round ${b.round}`)),
+      h('div', { class: 'blog', id: 'blog' }, b.log.map(line => h('p', { class: logClass(line) }, line))));
   }
   function refreshHere() {
     const old = document.getElementById('herepanel'); if (old) old.replaceWith(herePanel());
@@ -471,11 +478,16 @@
   // Letter keys switch pages; Enter jumps into the chat box. Never while typing.
   addEventListener('keydown', e => {
     if (!S.me || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    // Escape closes the open window (even from inside its text boxes), or leaves the chat box.
+    if (e.code === 'Escape') {
+      if (S.sheet && !S.gather) { e.preventDefault(); closeSheet(); return; }
+      if (document.activeElement && document.activeElement.closest('input, textarea')) { document.activeElement.blur(); return; }
+    }
     const t = e.target; if (t && t.closest && t.closest('input, textarea, select, [contenteditable]')) return;
     if (S.gather) return;
     const hit = DESK_MENU.find(([, , k]) => e.code === `Key${k}`);
     if (hit) { e.preventDefault(); goTab(hit[0]); return; }
-    if (e.code === 'Enter' && !(S.tab === 'town' && S.map.place) && !S.sheet) { const box = document.getElementById('sidechatbox') || document.getElementById('chatbox'); if (box) { e.preventDefault(); box.focus(); } }
+    if (e.code === 'Enter' && !(S.tab === 'town' && S.map.place) && !S.sheet && !(S.tab === 'explore' && S.battle)) { const box = document.getElementById('sidechatbox') || document.getElementById('chatbox'); if (box) { e.preventDefault(); box.focus(); } }
   });
 
   // ---------- auth: sign in, sign up with email, confirm code, forgot password ----------
@@ -1156,62 +1168,194 @@
     return h('p', { class: 'small', style: 'margin-top:8px' }, h('b', { class: 'gold' }, item(e.id).name), e.fights > 0 ? ` · ${e.fights} fights left` : ' · wears off at your next fight');
   }
 
+  // ---------- battle screen (Lantern & Wood v2 layout) ----------
+  // A painted scene (hero left, creatures right, nameplates, turn order), a result card when it ends,
+  // and an action bar with keys: Space/A attack, 1-0 skills, I item, E tame, G guard, F flee, Tab next target.
+  const SKILL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+  const BIOME_OF = id => ((S.content && S.content.zones.find(z => z.id === id)) || {}).biome || 'fen';
+  const battleItems = () => Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat && !item(id).elixir);
+  const RESULT_TEXT = {
+    victory: ['Victory!', 'The way is clear.'], tamed: ['Tamed!', 'A new companion joins you.'], escaped: ['It got away', 'The creature slipped off into the wild.'],
+    fled: ['You got away', 'You live to fight another day.'], defeat: ['Defeated', 'You were carried back to rest.'],
+  };
+  // why a skill can't be pressed right now (short label), or ''
+  function skillWait(sk) {
+    const b = S.battle, round = b.round || 1, readyAt = b.readyAt || {};
+    if (sk.once && (b.used || []).includes(sk.id)) return 'Used';
+    if (round < (sk.fromRound || 1)) return `R${sk.fromRound}`;
+    if (round < (readyAt[sk.id] || 0)) return `${readyAt[sk.id] - round}`;
+    if (S.me.mp < sk.mp) return 'MP';
+    return '';
+  }
+  function useSkill(sk) {
+    const b = S.battle; if (!b || !b.yourTurn || skillWait(sk)) return;
+    const mate = b.group && S.ally && b.party.find(a => a.name === S.ally);
+    const onMate = !!mate && sk.target === 'self' && !!(sk.heal || sk.cleanse || sk.ally) && (!mate.down || !!sk.revive);
+    act({ type: 'skill', skill: sk.id, target: S.target, ally: onMate ? mate.name : undefined });
+  }
+  function cycleTarget(dir = 1) {
+    const live = (S.battle && S.battle.foes.filter(f => f.hp > 0)) || [];
+    if (live.length < 2) return;
+    const i = live.findIndex(f => f.key === S.target);
+    S.target = live[(i + dir + live.length) % live.length].key; render();
+  }
+  function battleRewards(b) {
+    const out = [];
+    for (const line of b.log) {
+      let m;
+      if ((m = /^Victory! \+(\d+) XP, \+(\d+) gold/.exec(line))) { out.push(['xp', `+${m[1]} XP`], ['gold', `+${m[2]} gold`]); }
+      else if ((m = /^Found: (.*)\.$/.exec(line))) m[1].split(', ').forEach(t => out.push(['loot', t]));
+      else if ((m = /short (\d+) gold and (\d+) XP/.exec(line))) out.push(['lost', `-${m[1]} gold`], ['lost', `-${m[2]} XP`]);
+      else if (/^You reached level/.test(line)) out.push(['level', line.replace(/^You reached /, '').replace(/[.!].*$/, '!').replace(/^l/, 'L')]);
+    }
+    return out;
+  }
+  function logClass(line) {
+    if (/^(Victory|You reached level|Your path deepens)/.test(line)) return 'good';
+    if (/^Found:|joins you|tamed/i.test(line)) return 'loot';
+    if (/^Critical/.test(line)) return 'crit';
+    if (/hits you|You take|you for \d|fallen|You fall|knocked out/.test(line)) return 'hurt';
+    if (/recover|mends|heal/i.test(line)) return 'heal';
+    if (/^You /.test(line)) return 'mine';
+    return '';
+  }
   function battleView() {
     const b = S.battle, m = S.me;
     const live = b.foes.filter(f => f.hp > 0);
     if (!live.find(f => f.key === S.target)) S.target = live[0] && live[0].key;
-    const consumables = Object.entries(m.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat);
     const pills = fx => fx.map(e => h('span', { class: 'pill fx' + (e.bad ? ' bad' : ' good'), title: S.content.effects[e.id].desc }, `${e.name} ${e.turns}`));
-    const foeCard = f => h('div', { class: 'card foe-mini' + (f.hp <= 0 ? ' down' : '') + (f.key === S.target && !b.over ? ' targeted' : ''),
-      role: f.hp > 0 ? 'button' : null, tabindex: f.hp > 0 ? 0 : null, 'aria-pressed': f.key === S.target,
-      onclick: f.hp > 0 ? () => { S.target = f.key; render(); } : null },
-      h('div', { class: 'portrait' + (f.boss ? ' boss' : '') }, f.name[0]),
-      h('div', { class: 'foe-info' },
-        h('div', { class: 'row' }, h('b', null, f.name), f.rank && f.rank !== 'normal' ? h('span', { class: 'pill' + (f.rank === 'boss' ? ' fx bad' : '') }, f.rank === 'boss' ? 'Boss' : 'Elite') : null, h('span', { class: 'muted small' }, `Lv ${f.level}`)),
-        bar('hp', f.hp, f.maxHp, f.hp > 0 ? 'HP' : 'Defeated'),
-        f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null));
-    // group fights: one small card per player, with whose turn it is
-    // tap a teammate to aim heals, revives and items at them (tap yourself to clear)
+    const plateBar = (kind, cur, max) => h('div', { class: `pbar ${kind}` }, h('i', { style: `width:${max > 0 ? Math.max(0, Math.min(100, cur / max * 100)) : 0}%` }), h('span', null, `${Math.max(0, cur)} / ${max}`));
+    const foeEl = f => h('div', { class: 'bfoe' + (f.hp <= 0 ? ' down' : '') + (f.key === S.target && !b.over ? ' targeted' : '') + (f.boss || f.rank === 'boss' ? ' boss' : f.rank === 'elite' ? ' elite' : ''),
+      'data-unit': `foe:${f.key}`, role: f.hp > 0 && !b.over ? 'button' : null, tabindex: f.hp > 0 && !b.over ? 0 : null, 'aria-pressed': f.key === S.target, 'aria-label': `${f.name}, level ${f.level}, ${f.hp} of ${f.maxHp} HP`,
+      onclick: f.hp > 0 && !b.over ? () => { S.target = f.key; render(); } : null },
+      h('div', { class: 'plate' },
+        h('div', { class: 'pl-head' }, h('b', null, f.name), h('span', null, `Lv ${f.level}`),
+          f.rank && f.rank !== 'normal' ? h('span', { class: 'rank ' + f.rank }, f.rank === 'boss' ? 'Boss' : 'Elite') : null),
+        plateBar('hp', f.hp, f.maxHp),
+        f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null),
+      h('div', { class: 'body' }, h('span', null, f.name[0]), f.key === S.target && !b.over && live.length > 1 ? h('i', { class: 'aim', 'aria-hidden': 'true' }) : null));
+    // group fights: one small card per player; tap a teammate to aim heals, revives and items at them
     if (b.group && S.ally && !b.party.some(a => a.name === S.ally && !a.left)) S.ally = null;
     const allyCard = a => h('div', { class: 'card ally-mini' + (a.down ? ' fallen' : '') + (a.left ? ' down' : '') + (a.turn ? ' targeted' : '') + (S.ally === a.name ? ' chosen' : ''),
-      role: a.left ? null : 'button', tabindex: a.left ? null : 0, 'aria-pressed': S.ally === a.name,
+      'data-unit': a.you ? 'me' : `ally:${a.name}`, role: a.left ? null : 'button', tabindex: a.left ? null : 0, 'aria-pressed': S.ally === a.name,
       onclick: a.left ? null : () => { S.ally = a.you || S.ally === a.name ? null : a.name; render(); } },
       h('div', { class: 'row' }, h('b', null, a.you ? `${a.name} (you)` : a.name), h('span', { class: 'muted small' }, a.left ? 'Left' : a.down ? 'Down' : `Lv ${a.level}`)),
-      bar('hp', a.hp, a.maxHp, 'HP'),
+      plateBar('hp', a.hp, a.maxHp),
       a.pet ? h('span', { class: 'muted small' }, a.pet.down ? `${a.pet.name}: knocked out` : `${a.pet.name} ${a.pet.hp}/${a.pet.maxHp}`) : null,
       a.effects.length && !a.you ? h('div', { class: 'fxrow' }, pills(a.effects)) : null);
-    return h('div', null,
-      live.length > 1 && !b.over ? h('p', { class: 'muted small' }, 'Tap a creature to target it.') : null,
-      h('div', { class: 'foes' }, b.foes.map(foeCard)),
+    const order = (b.next || []).slice(0, 5);
+    const banner = b.over ? null
+      : b.aiPlays ? h('div', { class: 'bbanner wait' }, 'The party AI plays your turns')
+      : b.yourTurn ? h('div', { class: 'bbanner' }, h('b', null, 'Your turn'), h('span', null, S.ally ? `Heals and items go to ${S.ally}` : live.length > 1 ? 'Pick a target, then an action' : 'Choose an action'))
+      : h('div', { class: 'bbanner wait' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), b.turnOf ? `${b.turnOf}'s turn` : 'The creatures move...');
+    const res = b.over && (RESULT_TEXT[b.result] || RESULT_TEXT.escaped);
+    const rewards = b.over ? battleRewards(b) : [];
+    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` },
+      h('div', { class: 'bsky', 'aria-hidden': 'true' }), h('div', { class: 'bhills', 'aria-hidden': 'true' }), h('div', { class: 'bground', 'aria-hidden': 'true' }),
+      h('div', { class: 'border' }, h('span', { class: 'bround' }, `Round ${b.round}`),
+        order.length && !b.over ? [h('span', { class: 'olabel' }, 'Next'), order.map((n, i) => [i ? h('span', { class: 'ochev', 'aria-hidden': 'true' }, '›') : null,
+          h('span', { class: 'ochip' + (n === 'You' ? ' you' : b.group && b.party.some(a => a.name === n) ? ' ally' : '') }, n)])] : null),
+      h('div', { class: 'bhero', 'data-unit': 'me' },
+        b.pet ? h('div', { class: 'bpet' + (b.pet.down ? ' down' : ''), 'data-unit': 'pet', title: b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp} HP` }, ico('paw')) : null,
+        raceSprite(m.race, 'bsprite')),
+      h('div', { class: 'bfoes n' + Math.min(b.foes.length, 4) }, b.foes.map(foeEl)),
+      h('div', { class: 'plate me' },
+        h('div', { class: 'pl-head' }, h('b', null, m.name), h('span', null, `Lv ${m.level} ${m.title}`)),
+        plateBar('hp', m.hp, m.stats.hp), plateBar('mp', m.mp, m.stats.mp),
+        h('div', { class: 'fxrow' },
+          m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
+          m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
+          m.race === 'automaton' ? h('span', { class: 'pill' }, `Charge ${b.me.charge}/3`) : null,
+          b.pet ? h('span', { class: 'pill' + (b.pet.down ? ' fx bad' : '') }, b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp}`) : null,
+          b.spirit ? h('span', { class: 'pill fx good' }, 'Spirit beast') : null,
+          pills(b.me.effects))),
+      banner,
+      res ? h('div', { class: 'bresult ' + b.result },
+        h('h2', null, res[0]), h('p', null, res[1]),
+        rewards.length ? h('div', { class: 'rewards' }, rewards.map(([k, t]) => h('span', { class: 'rw ' + k }, t))) : null,
+        h('div', { class: 'btnrow' },
+          h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town', h('kbd', null, 'Esc')),
+          b.place ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0 || b.result === 'defeat', onclick: huntAgain }, 'Hunt again', h('kbd', null, 'Enter'))),
+        m.hp > 0 && m.hp < m.stats.hp * 0.35 && !b.place ? h('p', { class: 'muted small', style: 'margin:8px 0 0' }, 'Your health is low. A Marsh Tonic or a bed at the inn would help.') : null) : null);
+    const can = b.yourTurn && !b.over;
+    const items = battleItems();
+    const tile = (label, key, icon, fn, opts = {}) => h('button', { class: 'atile' + (opts.cls ? ' ' + opts.cls : ''), disabled: !can || opts.off, title: opts.title || `${label} (${key})`, onclick: fn },
+      ico(icon), h('span', null, label), h('kbd', null, key), opts.badge != null ? h('em', null, String(opts.badge)) : null);
+    const skillTile = (sk, i) => {
+      const w = skillWait(sk);
+      return h('button', { class: 'stile' + (w ? ' wait' : ''), disabled: !can || !!w, onclick: () => useSkill(sk),
+        title: `${sk.name}: ${sk.desc} (${sk.mp} MP${sk.once ? ', once per fight' : sk.cd ? `, cooldown ${sk.cd}` : ''}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})` },
+        h('b', null, sk.name), h('span', null, `${sk.mp} MP`), i < SKILL_KEYS.length ? h('kbd', null, SKILL_KEYS[i]) : null,
+        w ? h('i', { class: 'cd' }, w === 'MP' ? 'No MP' : w === 'Used' ? 'Used' : w.startsWith('R') ? `Round ${w.slice(1)}` : `${w}`) : null);
+    };
+    const bar = b.over ? null : h('div', { class: 'abar' },
+      h('button', { class: 'attack', disabled: !can, title: 'Attack (Space or A)', onclick: () => act({ type: 'attack', target: S.target }) }, ico('explore'), h('span', null, 'Attack'), h('kbd', null, 'Space')),
+      h('div', { class: 'atiles' },
+        tile('Item', 'I', 'potion', () => { S.sheet = 'battleItems'; render(); }, { off: !items.length, badge: items.reduce((a, [, n]) => a + n, 0) || null }),
+        tile('Tame', 'E', 'paw', () => act({ type: 'tame', target: S.target }), { title: 'Tame (E): weaken it first for a better chance' }),
+        tile('Guard', 'G', 'gear', () => act({ type: 'guard' }), { title: 'Guard (G): take much less damage for 2 turns' }),
+        b.pet && b.pet.together && !b.pet.down ? tile('Together', 'C', 'heart', () => act({ type: 'together', target: S.target }), { cls: 'gold', title: 'Together (C): bond 10 combo with your companion, once per fight' }) : null,
+        tile('Flee', 'F', 'out', () => act({ type: 'flee' }), { cls: 'flee' })),
+      h('div', { class: 'stiles' }, m.skills.length ? m.skills.map(skillTile) : h('p', { class: 'muted small' }, 'No skills yet.')));
+    return h('div', { class: 'battle' },
+      scene,
       b.group ? h('div', { class: 'party-strip' }, b.party.map(allyCard)) : null,
-      b.group && !b.over ? h('p', { class: 'muted small' }, S.ally ? `Heals and items go to ${S.ally}. Tap them again to aim at yourself.` : 'Tap a teammate to heal or revive them.') : null,
-      h('div', { class: 'turnbar small' },
-        h('span', { class: 'muted' }, `Round ${b.round} · `),
-        b.over ? h('span', null, 'Fight over') : b.aiPlays ? h('span', { title: 'Outside clan battles, the party AI plays the partner who joined' }, 'The party AI plays your turns') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : b.turnOf ? h('span', null, `${b.turnOf}'s turn`) : h('span', null, '...'),
-        b.next && b.next.length && !b.over ? h('span', { class: 'muted' }, `  ·  Next: ${b.next.slice(0, 4).join(', ')}`) : null),
-      h('div', { class: 'fxrow' },
-        m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
-        m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
-        m.race === 'automaton' ? h('span', { class: 'pill' }, `Charge ${b.me.charge}/3`) : null,
-        b.pet ? h('span', { class: 'pill' + (b.pet.down ? ' fx bad' : '') }, b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp} HP`) : null,
-        b.spirit ? h('span', { class: 'pill fx good' }, 'Spirit beast') : null,
-        pills(b.me.effects)),
-      h('div', { class: 'log', id: 'blog' }, b.log.map(line => h('p', null, line))),
-      b.over
-        ? h('div', { class: 'btnrow dock' },
-            h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town'),
-            b.place ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0 || b.result === 'defeat', onclick: () => { send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); } }, 'Hunt again'))
-        : h('div', { class: 'actions-grid dock' },
-            h('button', { class: 'btn primary', disabled: !b.yourTurn, onclick: () => act({ type: 'attack', target: S.target }) }, 'Attack'),
-            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => { S.sheet = 'skills'; render(); } }, `Skills (${m.skills.length})`),
-            h('button', { class: 'btn', disabled: !b.yourTurn || !consumables.length, onclick: () => { S.sheet = 'battleItems'; render(); } }, 'Item'),
-            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'tame', target: S.target }) }, 'Tame'),
-            h('button', { class: 'btn', disabled: !b.yourTurn, title: 'Brace: take much less damage for 2 turns (good against a big wind-up)', onclick: () => act({ type: 'guard' }) }, 'Guard'),
-            b.pet && b.pet.together && !b.pet.down ? h('button', { class: 'btn primary', disabled: !b.yourTurn, title: 'Bond 10 combo with your companion, once per fight', onclick: () => act({ type: 'together', target: S.target }) }, 'Together') : null,
-            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'flee' }) }, 'Flee')));
+      bar);
+  }
+  function huntAgain() { const b = S.battle; if (!b || b.place || S.me.hp <= 0 || b.result === 'defeat') return; send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); }
+  // The fight's keys. Only on the battle screen, never while typing or with a window open.
+  addEventListener('keydown', e => {
+    const b = S.battle;
+    if (!b || S.tab !== 'explore' || S.sheet || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target; if (t && t.closest && t.closest('input, textarea, select')) return;
+    if (b.over) {
+      if (e.code === 'Enter' && !e.repeat) { e.preventDefault(); huntAgain(); }
+      else if (e.code === 'Escape') { e.preventDefault(); send({ t: 'fight.leave' }); S.tab = 'town'; }
+      return;
+    }
+    if (e.code === 'Tab') { e.preventDefault(); cycleTarget(e.shiftKey ? -1 : 1); return; }
+    if (e.repeat || !b.yourTurn) return;
+    const k = e.key.toLowerCase(), si = SKILL_KEYS.indexOf(e.key);
+    if (si >= 0) { const sk = S.me.skills[si]; if (sk) { e.preventDefault(); useSkill(sk); } return; }
+    if (e.code === 'Space' || k === 'a') { e.preventDefault(); act({ type: 'attack', target: S.target }); }
+    else if (k === 'i' && battleItems().length) { e.preventDefault(); S.sheet = 'battleItems'; render(); }
+    else if (k === 'e') { e.preventDefault(); act({ type: 'tame', target: S.target }); }
+    else if (k === 'g') { e.preventDefault(); act({ type: 'guard' }); }
+    else if (k === 'f') { e.preventDefault(); act({ type: 'flee' }); }
+    else if (k === 'c' && b.pet && b.pet.together && !b.pet.down) { e.preventDefault(); act({ type: 'together', target: S.target }); }
+  });
+  // Floating numbers: compare HP before and after each update and float the change over whoever it hit.
+  function battleFx(prev, prevMe) {
+    const b = S.battle;
+    if (!b || !prev || prev.zone !== b.zone || b.round < prev.round || !S.me || S.tab !== 'explore') return;
+    const pops = [];
+    for (const f of b.foes) { const o = prev.foes.find(x => x.key === f.key); if (o && o.hp !== f.hp) pops.push([`foe:${f.key}`, f.hp - o.hp]); }
+    if (prevMe && prevMe.hp !== S.me.hp) pops.push(['me', S.me.hp - prevMe.hp]);
+    if (b.pet && prev.pet && b.pet.hp !== prev.pet.hp) pops.push(['pet', b.pet.hp - prev.pet.hp]);
+    if (b.group && prev.party) for (const a of b.party) { const o = prev.party.find(x => x.name === a.name); if (o && !a.you && o.hp !== a.hp) pops.push([`ally:${a.name}`, a.hp - o.hp]); }
+    const crit = b.log.slice(-6).some(l => /^Critical/.test(l));
+    pops.forEach(([unit, d], i) => setTimeout(() => {
+      const el = document.querySelector(`[data-unit="${CSS.escape(unit)}"]`); if (!el) return;
+      const r = (el.querySelector('.body, .bsprite') || el).getBoundingClientRect();
+      const pop = h('div', { class: 'pop' + (d > 0 ? ' heal' : unit === 'me' || unit.startsWith('ally') ? ' ouch' : crit && unit.startsWith('foe') ? ' crit' : '') }, d > 0 ? `+${d}` : String(d));
+      pop.style.left = `${r.left + r.width / 2 + (Math.random() * 24 - 12)}px`; pop.style.top = `${r.top + Math.min(r.height * 0.35, 60)}px`;
+      document.body.append(pop); setTimeout(() => pop.remove(), 1100);
+      if (d < 0) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+    }, unit.startsWith('foe') ? 0 : 280 + i * 40));
+  }
+  // Outside a fight this is a read-only list of what you know and what's coming.
+  function skillBook() {
+    const m = S.me;
+    return h('div', null, h('h2', null, 'Skills'),
+      h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
+      h('div', { class: 'list' }, m.skills.map((sk, i) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`)),
+        i < SKILL_KEYS.length ? h('kbd', { title: 'Key in a fight' }, SKILL_KEYS[i]) : null))),
+      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null);
   }
   function skillsSheet(close) {
     const m = S.me;
+    if (!S.battle || S.battle.over) return skillBook();
     const b = S.battle, round = b.round || 1, readyAt = b.readyAt || {};
     // why a skill can't be pressed right now (short label for the button), or ''
     const wait = sk => {
@@ -1258,7 +1402,7 @@
       h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
       m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
       h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
-      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + m.upcomingSkills.map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
+      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'In a fight'),
       h('div', { class: 'stats' }, stat('hp', 'Max HP'), stat('mp', 'Max MP'), stat('atk', 'Attack'), stat('matk', 'Spell power'),
         stat('def', s.armor != null ? `Defense (${s.armor} armor)` : 'Defense'), stat('mdef', s.ward != null ? `Ward (${s.ward} class)` : 'Magic defense'), stat('spd', 'Speed'),
@@ -2043,8 +2187,9 @@
   }
 
   // ---------- bottom sheets ----------
+  function closeSheet() { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } S.sheet = null; render(); }
   function sheetEl() {
-    const close = () => { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } S.sheet = null; render(); };
+    const close = closeSheet;
     let body;
     if (S.sheet === 'shop') body = shopSheet();
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
@@ -2205,7 +2350,7 @@
   }
 
   function battleItemsSheet(close) {
-    const list = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat && !item(id).elixir);
+    const list = battleItems();
     return h('div', null, h('h2', null, 'Use an item'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
       h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc)),
       h('div', { class: 'actions' }, (() => {
