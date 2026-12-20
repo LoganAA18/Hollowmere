@@ -1,0 +1,58 @@
+/* Quest editor: builds on the item editor's look (../items/items.css). */
+body { grid-template-columns: 300px 1fr 360px; }
+.seg { display: flex; gap: 4px; margin: 6px 0; flex-wrap: wrap; }
+.seg button { flex: 1; min-height: 28px; padding: 2px 6px; font-size: 12px; }
+.seg button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+.item .row1 { display: flex; gap: 6px; align-items: center; }
+.item .row1 b { flex: 1; font-weight: 600; }
+.item.child { padding-left: 26px; }
+.item.child::before { content: '↳'; position: absolute; margin-left: -16px; color: var(--muted); }
+.st { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
+.st.live { color: #9fe0a6; border-color: #3f6b45; }
+.st.draft { color: #f2c84b; border-color: #6b5631; }
+.st.retired { color: #a89f8d; }
+.warncount { color: #f2c84b; font-size: 12px; }
+.card h3 { display: flex; align-items: center; gap: 8px; }
+.card h3 .hint { font: 12px system-ui, sans-serif; color: var(--muted); font-weight: normal; }
+.obj { border: 1px solid var(--line); border-radius: 9px; padding: 10px; margin-bottom: 8px; background: var(--panel-2); }
+.obj .objtop { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.obj .objtop .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--gold); color: var(--gold); font-weight: 600; flex: none; }
+.obj .objtop select { flex: 1; }
+.obj .objtop button { min-width: 32px; padding: 4px; }
+.obj .say-as { font-size: 12px; color: var(--muted); margin-top: 6px; font-style: italic; }
+.addrow { display: flex; gap: 6px; flex-wrap: wrap; }
+.addrow button { font-size: 12px; }
+.picked { font-size: 12px; margin-top: 3px; min-height: 16px; }
+.tabs-r { display: flex; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.tabs-r button { flex: 1; border: 0; border-radius: 0; background: none; min-height: 38px; font-size: 13px; color: var(--muted); }
+.tabs-r button[aria-pressed="true"] { color: var(--gold); box-shadow: inset 0 -2px 0 var(--gold); }
+.tabs-r .badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 99px; background: #6b5631; color: #fff; font-size: 11px; margin-left: 4px; }
+#rbody { padding: 12px; }
+.chk { border-radius: 8px; padding: 7px 9px; margin-bottom: 6px; font-size: 13px; }
+.chk.warn { background: #3a2f1f; border: 1px solid #6b5631; }
+.chk.info { background: #222b30; border: 1px solid #3d4f5a; }
+.chk.ok { background: #213326; border: 1px solid #3f6b45; }
+.journal { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); margin-bottom: 12px; }
+.journal .nm { font: 600 16px Georgia, serif; color: var(--gold); }
+.journal ul { list-style: none; padding: 0; margin: 6px 0; }
+.journal li::before { content: '○ '; color: var(--gold); }
+.convo .line { margin: 0 0 10px; }
+.convo .who { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.convo .bubble { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; }
+.convo .bubble.empty { color: var(--muted); font-style: italic; }
+.rew { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.rew span { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); }
+.tree { font-size: 13px; }
+.tree .node { padding: 3px 0; cursor: pointer; }
+.tree .node:hover b { text-decoration: underline; }
+.tree .node.me b { color: var(--gold); }
+.tree .node .muted { font-size: 12px; }
+.sugg { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.sugg button { min-height: 24px; padding: 1px 8px; font-size: 12px; margin-left: 4px; }
+#modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 20; }
+#modal[hidden] { display: none; }
+#modal .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; max-width: 92vw; max-height: 92vh; display: flex; flex-direction: column; gap: 8px; }
+#modal canvas { image-rendering: pixelated; cursor: crosshair; border: 1px solid var(--line); border-radius: 6px; max-width: 86vw; max-height: 74vh; }
+.pickgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; }
+.testbox p { margin: 4px 0; }
+kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11px; }

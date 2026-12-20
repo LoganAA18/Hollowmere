@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b1a17">
+  <title>Hollowmere Quest Editor</title>
+  <link rel="stylesheet" href="../items/items.css">
+  <link rel="stylesheet" href="quests.css">
+</head>
+<body>
+  <header id="bar">
+    <b class="brand">Quest Editor</b>
+    <span class="muted small" id="who"></span>
+    <span class="grow"></span>
+    <span class="muted small" id="tester"></span>
+    <a href="../items/" target="_blank" rel="noopener">Item editor</a>
+    <a href="../editor/" target="_blank" rel="noopener">Map editor</a>
+    <a href="../">Back to the game</a>
+  </header>
+  <aside id="left">
+    <section>
+      <button class="primary block" id="newBtn">+ New quest</button>
+      <input id="search" placeholder="Search quests, NPCs, items" autocomplete="off">
+      <div class="seg" id="filter"></div>
+      <div class="btnrow small">
+        <button id="exportBtn" title="Download every quest as a JSON file (a backup, or to move quests to another server)">Export</button>
+        <button id="importBtn" title="Load quests from an exported file. They come in as drafts.">Import</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </div>
+    </section>
+    <div id="list"></div>
+  </aside>
+  <main id="main"></main>
+  <aside id="right">
+    <div class="tabs-r" id="rtabs"></div>
+    <div id="rbody"></div>
+  </aside>
+  <div id="modal" hidden></div>
+  <div id="toast" hidden></div>
+  <script src="../engine/tilemap.js"></script>
+  <script src="quests.js"></script>
+</body>
+</html>

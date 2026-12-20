@@ -20,6 +20,7 @@ const Combat = require('./combat');
 const Energy = require('./energy');
 const Gear = require('./gear');
 const CI = require('./custom-items');
+const Q = require('./quests');
 
 const ROLES = ['player', 'mod', 'admin', 'owner'];
 const RANK = Object.fromEntries(ROLES.map((r, i) => [r, i]));
@@ -170,6 +171,78 @@ class Staff {
       if (e instanceof CI.ItemError) return { status: 400, body: { error: e.message } };
       throw e;
     }
+  }
+
+  // The quest editor page (/quests/) talks to this over POST /api/quests. Returns the JSON reply.
+  questApi(accountId, body) {
+    if (!this.canUseEditors(accountId)) return { status: 403, body: { error: 'The quest editor is for admins. Sign in to the game with an admin account first.' } };
+    const quests = this.world.quests;
+    const who = (this.account(accountId) || {}).username || `#${accountId}`;
+    const logIt = (action, target, detail) => { if (this.q.insertModLog) this.q.insertModLog.run(this.now(), who, accountId, action, target, String(detail).slice(0, 300)); };
+    const known = () => quests.rows;
+    const withChecks = e => ({ ...e, checks: Q.checks(e, quests.directory(), known(), e.id), suggest: Q.suggest(e) });
+    const all = () => quests.list().map(withChecks);
+    const refreshPlayers = () => { for (const o of this.world.online.values()) if (o.ch) this.world.sendState(o); };
+    try {
+      const action = String(body.action || 'list');
+      if (action === 'list') return { status: 200, body: { you: who, role: this.roleOf(accountId), quests: all(), content: Q.editorContent(quests), tester: this.testerChar(accountId) } };
+      if (action === 'check') { // warnings for an unsaved draft
+        const dir = quests.directory();
+        const data = Q.normalize(body.quest, dir, known(), body.quest && body.quest.id ? String(body.quest.id) : null);
+        return { status: 200, body: { checks: Q.checks(data, dir, known(), body.quest && body.quest.id ? String(body.quest.id) : null), suggest: Q.suggest(data) } };
+      }
+      if (action === 'save') {
+        const isNew = !(body.quest && body.quest.id);
+        const saved = quests.save(body.quest, who, this.now());
+        logIt(isNew ? 'quest.create' : 'quest.edit', saved.id, `${saved.name} (${saved.status}, Lv ${saved.level.min}-${saved.level.max}, ${saved.objectives.length} objectives)`);
+        refreshPlayers();
+        return { status: 200, body: { quest: withChecks(saved), quests: all() } };
+      }
+      if (action === 'status') {
+        const saved = quests.setStatus(body.id, String(body.status || ''), this.now());
+        logIt(`quest.${saved.status}`, saved.id, saved.name);
+        refreshPlayers();
+        return { status: 200, body: { quest: withChecks(saved), quests: all() } };
+      }
+      if (action === 'import') { // a list of quests from "Export": new copies, as drafts
+        const list = Array.isArray(body.quests) ? body.quests.slice(0, 200) : [];
+        if (!list.length) return { status: 400, body: { error: 'Nothing to import.' } };
+        const made = [];
+        for (const raw of list) {
+          const { id, author, created, updated, checks, suggest, ...rest } = raw || {};
+          try { made.push(quests.save({ ...rest, status: 'draft', requires: (rest.requires || []).filter(r => quests.rows.has(r)), next: quests.rows.has(rest.next) ? rest.next : '' }, who, this.now()).id); }
+          catch (e) { if (e instanceof Q.QuestError) return { status: 400, body: { error: `"${(raw && raw.name) || '?'}": ${e.message}${made.length ? ` (${made.length} imported before it)` : ''}`, quests: all() } }; throw e; }
+        }
+        logIt('quest.import', made.join(', ').slice(0, 120), `${made.length} quests`);
+        return { status: 200, body: { imported: made, quests: all() } };
+      }
+      if (action === 'test') { // try a quest on the character you are playing right now
+        const p = [...this.world.online.values()].find(o => o.accountId === accountId && o.ch);
+        if (!p) return { status: 400, body: { error: 'Sign in to the game with one of your characters first (keep it open in another tab).' } };
+        const id = String(body.id || ''), op = String(body.op || '');
+        if (!quests.get(id)) return { status: 400, body: { error: 'Save the quest first.' } };
+        if (p.battle && !p.battle.over) return { status: 400, body: { error: `${p.ch.name} is in a fight. Finish it first.` } };
+        let msg;
+        if (op === 'give') { quests.accept(p.ch, id, { tester: true, now: this.now(), force: true }); msg = `${p.ch.name} has the quest now. Check the journal in the game.`; }
+        else if (op === 'finish') { quests.forceDone(p.ch, id); msg = `Every objective is marked done for ${p.ch.name}. Hand it in to the NPC to test the rewards.`; }
+        else if (op === 'reset') { quests.reset(p.ch, id); msg = `${p.ch.name} can take the quest again from the start.`; }
+        else return { status: 400, body: { error: 'Unknown test.' } };
+        logIt(`quest.test.${op}`, id, p.ch.name);
+        this.world.save(p); this.world.sendState(p);
+        return { status: 200, body: { message: msg, tester: this.testerChar(accountId) } };
+      }
+      return { status: 400, body: { error: 'Unknown action.' } };
+    } catch (e) {
+      if (e instanceof Q.QuestError) return { status: 400, body: { error: e.message } };
+      throw e;
+    }
+  }
+  // The character an admin is playing (quest tests run on it), with its quest log.
+  testerChar(accountId) {
+    const p = [...this.world.online.values()].find(o => o.accountId === accountId && o.ch);
+    if (!p) return null;
+    const L = p.ch.quests || {};
+    return { name: p.ch.name, level: p.ch.level, active: Object.keys(L.active || {}), done: Object.keys(L.done || {}) };
   }
 
   // ---- entry point: "/cmd args..." from chat or the Staff tab ----

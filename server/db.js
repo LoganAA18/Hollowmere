@@ -76,7 +76,17 @@ function open(file) {
       author TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL);
   `);
 
+  // quests and the quest editor (added 2026-12-20)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS quests (
+      id TEXT PRIMARY KEY, data TEXT NOT NULL,
+      author TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL);
+  `);
+
   const q = {
+    quests: db.prepare('SELECT * FROM quests ORDER BY created, id'),
+    insertQuest: db.prepare('INSERT INTO quests (id, data, author, created, updated) VALUES (?, ?, ?, ?, ?)'),
+    updateQuest: db.prepare('UPDATE quests SET data = ?, updated = ? WHERE id = ?'),
     customItems: db.prepare('SELECT * FROM custom_items ORDER BY created'),
     insertCustomItem: db.prepare('INSERT INTO custom_items (id, data, author, created, updated) VALUES (?, ?, ?, ?, ?)'),
     updateCustomItem: db.prepare('UPDATE custom_items SET data = ?, updated = ? WHERE id = ?'),

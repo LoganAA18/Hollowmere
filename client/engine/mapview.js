@@ -18,6 +18,7 @@
       this.hero = null;
       this.players = new Map();    // name -> actor
       this.npcs = [];
+      this.marks = {};             // quest marks over NPCs: { npc key: '!' | '?' }
       this.held = new Set();
       this.paused = false;         // e.g. while a dialog is open
       this.overview = false;
@@ -46,7 +47,7 @@
     // ---------- setup ----------
     setMap(map) {
       this.map = map;
-      this.npcs = map.npcs().map(n => ({ ...n, x: n.tx, y: n.ty, px: n.tx, py: n.ty, flip: n.facing === 'left' }));
+      this.npcs = map.npcs().map(n => ({ ...n, key: MapView.npcKey(n), x: n.tx, y: n.ty, px: n.tx, py: n.ty, flip: n.facing === 'left' }));
       this.players.clear();
       this.resize();
     }
@@ -67,6 +68,9 @@
     removePlayer(name) { this.players.delete(name); }
     press(dir) { this.held.add(dir); }
     release(dir) { this.held.delete(dir); }
+    // The NPC's quest key on its map (matches server/game/quests.js npcKey without the map).
+    static npcKey(n) { return String(n.npcId || n.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30) || 'npc'; }
+    setMarks(marks) { this.marks = marks || {}; }
     setOverview(on) { this.overview = on; this.resize(); }
 
     start() { if (!this._running) { this._running = true; this._last = performance.now(); requestAnimationFrame(this._frame); } }
@@ -127,6 +131,19 @@
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     }
 
+    // A bobbing "!" (quest to take) or "?" (something to hand in) over an NPC's head.
+    _mark(a, cam, m, now, labelled) {
+      const ctx = this.ctx, T = this.map.tilewidth, s = this.scale, k = window.devicePixelRatio || 1;
+      const bob = Math.sin(now / 260) * 2 * k;
+      const bx = (a.px + .5) * T * s - cam.x, by = (a.py + 1) * T * s - cam.y - (this.overview ? 40 : 68) * s - (labelled ? 22 * k : 0) + bob;
+      const r = 10 * k;
+      ctx.fillStyle = 'rgba(27,26,23,.9)'; ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 2 * k; ctx.strokeStyle = m === '?' ? '#8fd18b' : '#f2c84b'; ctx.stroke();
+      ctx.font = `bold ${15 * k}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = m === '?' ? '#8fd18b' : '#f2c84b'; ctx.fillText(m, bx, by + k);
+      ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    }
+
     draw(now) {
       const ctx = this.ctx, map = this.map, T = map.tilewidth, s = this.scale;
       const cam = this.camera();
@@ -147,6 +164,7 @@
       const h = this.hero;
       const near = a => this.overview || !h || Math.abs(a.x - h.x) + Math.abs(a.y - h.y) <= 3;
       for (const n of this.npcs) if (near(n)) this._label(n, cam, '#e2c47e');
+      for (const n of this.npcs) if (this.marks[n.key]) this._mark(n, cam, this.marks[n.key], now, near(n));
       for (const p of this.players.values()) this._label(p, cam, '#a9c9e8');
       if (h && h.path.length) {
         const g = h.path[h.path.length - 1];

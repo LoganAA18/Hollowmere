@@ -72,7 +72,7 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
 
   // ---- staff pages (Logan, 2026-12-20): the map editor and the item editor are admins only ----
   // The game page keeps the sign-in token in a cookie too (hm_token), so these pages can check it.
-  const STAFF_PAGES = ['/editor/', '/play/', '/items/'];
+  const STAFF_PAGES = ['/editor/', '/play/', '/items/', '/quests/'];
   const accountOf = token => { const r = token && store.q.sessionUser.get(DB.hashToken(String(token))); return r ? r.user_id : null; };
   const cookieToken = req => { const m = /(?:^|;\s*)hm_token=([^;]+)/.exec(req.headers.cookie || ''); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
   const staffAttempts = new Map();
@@ -83,12 +83,13 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     a.n += 1; staffAttempts.set(ip, a);
     return a.n > 120;
   }
-  async function itemsApi(req, res) {
+  async function itemsApi(req, res, kind = 'items') {
     if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
     if (staffLimited(req.socket.remoteAddress)) return json(res, 429, { error: 'Too many requests. Wait a minute.' });
     let body;
-    try { body = await readBody(req, 40_000); } catch { return json(res, 400, { error: 'Bad request.' }); }
-    const out = world.staff.itemApi(accountOf(body.token || cookieToken(req)), body);
+    try { body = await readBody(req, kind === 'quests' ? 1_000_000 : 40_000); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    const account = accountOf(body.token || cookieToken(req));
+    const out = kind === 'quests' ? world.staff.questApi(account, body) : world.staff.itemApi(account, body);
     return json(res, out.status, out.body);
   }
   function staffOnlyPage(res) {
@@ -118,6 +119,7 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
 
   const server = http.createServer((req, res) => {
     const m = req.url.match(/^\/api\/(\w+)$/);
+    if (m && m[1] === 'quests') return itemsApi(req, res, 'quests').catch(e => { console.error(e); json(res, 500, { error: 'Server error' }); });
     if (m && m[1] === 'items') return itemsApi(req, res).catch(e => { console.error(e); json(res, 500, { error: 'Server error' }); });
     if (m) return api(req, res, m[1]).catch(e => { console.error(e); json(res, 500, { error: 'Server error' }); });
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
