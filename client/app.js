@@ -1538,24 +1538,27 @@
 
   const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, energy cap', dex: 'defense, energy refill', spi: 'mana, magic defense, healing', luk: 'drops, taming, crits' };
   const focusText = f => Object.entries(f).sort((a, b) => b[1] - a[1]).map(([k]) => S.content.rules.stats.names[k]).join(', ');
+  const growthFacts = rows => h('dl', { class: 'gfacts' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  const skillChips = list => list.map(x => h('span', { class: 'gchip' }, x.name, h('small', null, ` Lv ${x.level}`)));
   function growthCards() {
     const m = S.me;
     if (m.canChooseClass) return h('div', null,
       h('div', { class: 'section-title' }, 'Choose your class'),
       h('p', { class: 'muted small' }, 'This is for good. Each class gives bonus stats now and at every promotion.'),
-      S.content.classes.map(k => h('div', { class: 'card' },
+      h('div', { class: 'growgrid' }, S.content.classes.map(k => h('div', { class: 'card' },
         h('h3', null, k.name), h('p', { class: 'muted small' }, k.blurb),
-        h('p', { class: 'small' }, `Bonus stats go to: ${focusText(k.focus)} · Your skills: ${m.classPreview[k.id].map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
-        h('button', { class: 'btn sm primary', onclick: () => send({ t: 'class.choose', cls: k.id }) }, `Become a ${k.name}`))));
+        growthFacts([['Bonus stats', focusText(k.focus)], ['Skills', skillChips(m.classPreview[k.id])]]),
+        h('button', { class: 'btn sm primary', onclick: () => askConfirm(`Become a ${k.name}? You can't change class later.`, `Become a ${k.name}`, () => send({ t: 'class.choose', cls: k.id })) }, `Become a ${k.name}`)))));
     if (m.canChoosePath) {
       const k = S.content.classes.find(c => c.id === m.cls);
       return h('div', null,
         h('div', { class: 'section-title' }, 'Choose your path'),
         h('p', { class: 'muted small' }, 'Your path decides your looks and titles at 25, 50, 75 and 100. You also get one free stat reset.'),
-        k.paths.map(pt => h('div', { class: 'card' },
+        h('div', { class: 'growgrid' }, k.paths.map(pt => h('div', { class: 'card' },
           h('h3', null, pt.name), h('p', { class: 'muted small' }, pt.blurb),
-          h('p', { class: 'small' }, `${(pt.raceForms[m.race] || pt.forms).join(' → ')} · Bonus stats: ${focusText(pt.focus)} · Skills: ${m.pathPreview[pt.id].map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
-          h('button', { class: 'btn sm primary', onclick: () => send({ t: 'path.choose', path: pt.id }) }, `Walk the ${pt.name} path`))));
+          growthFacts([['Titles', h('span', { class: 'forms' }, (pt.raceForms[m.race] || pt.forms).map((f, i) => [i ? h('span', { class: 'arrow' }, '→') : null, h('span', { class: 'gchip' }, f)]))],
+            ['Bonus stats', focusText(pt.focus)], ['Skills', skillChips(m.pathPreview[pt.id])]]),
+          h('button', { class: 'btn sm primary', onclick: () => askConfirm(`Walk the ${pt.name} path? You can't change path later.`, `Walk the ${pt.name} path`, () => send({ t: 'path.choose', path: pt.id })) }, `Walk the ${pt.name} path`)))));
     }
     return null;
   }
@@ -1622,7 +1625,7 @@
   function playersView() {
     return h('div', { class: 'list' }, S.online.map(p => h('div', { class: 'item' },
       p.raceId ? h('div', { class: 'thumb' }, raceSprite(p.raceId)) : null,
-      h('div', { class: 'meta' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted small' }, ` [${p.clan}]`) : null),
+      h('div', { class: 'meta' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted small' }, ` [${p.clan}]`) : null, p.name.toLowerCase() === S.me.name.toLowerCase() ? h('span', { class: 'muted small' }, ' (you)') : null),
         h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)),
       p.name.toLowerCase() === S.me.name.toLowerCase() ? null : h('div', { class: 'actions' },
         canInvite(p.name) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'party.invite', name: p.name }) }, 'Invite') : null,
@@ -1712,7 +1715,8 @@
     const P = S.party;
     if (!P) return h('div', null,
       h('p', { class: 'muted' }, 'Team up with up to 3 other players. When anyone in your party starts a fight, everyone on the same map who is free jumps in. Each of you takes your own turns.'),
-      h('p', { class: 'muted small' }, 'Invite someone from the Online list.'));
+      S.online.length > 1 ? [h('h3', null, 'Who\'s online'), playersView()]
+        : h('p', { class: 'muted small' }, 'No one else is online right now. Players you can invite show up here.'));
     const lead = P.leader === S.me.name;
     return h('div', null,
       h('p', { class: 'muted small' }, `Party of ${P.members.length}/${P.max}. Members on your map join your fights; the rest are marked away.`),

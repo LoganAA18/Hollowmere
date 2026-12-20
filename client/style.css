@@ -617,3 +617,17 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .desk-main .chat .msgs p { color: #e8dcc0; }
 .qactions { display: flex; justify-content: flex-end; margin-top: 6px; }
 button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55; }
+/* wide centre column: lone buttons shouldn't stretch across the whole screen */
+.desk-main button.btn.block { width: auto; min-width: 260px; padding: 0 28px; }
+.item .thumb + .meta { flex: 1; }
+/* class / path choice cards */
+.growgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.growgrid .card { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.growgrid .card .btn { margin-top: auto; align-self: flex-start; }
+.gfacts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 4px 0 10px; font-size: 13px; }
+.gfacts dt { color: #b9a27a; text-transform: uppercase; letter-spacing: .06em; font-size: 11px; padding-top: 3px; }
+.gfacts dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: #e8dcc0; }
+.gchip { display: inline-block; padding: 2px 8px; border-radius: 10px; background: #1a120b; border: 1px solid #6b5236; color: #f3dfae; font-size: 12px; }
+.gchip small { color: #b9a27a; }
+.gfacts .forms { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.gfacts .arrow { color: #8a6a3a; }
