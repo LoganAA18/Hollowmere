@@ -1834,7 +1834,7 @@
   function partyView() {
     const P = S.party;
     if (!P) return h('div', null,
-      h('p', { class: 'muted' }, 'Team up with up to 3 other players. When anyone in your party starts a fight, everyone on the same map who is free jumps in. Each of you takes your own turns.'),
+      h('p', { class: 'muted' }, 'Team up with one other player. When either of you starts a fight, a partner on the same map who is free jumps in. The one who started plays their own turns; the party AI fights for the partner, so nobody waits.'),
       S.online.length > 1 ? [h('h3', null, 'Who\'s online'), playersView()]
         : h('p', { class: 'muted small' }, 'No one else is online right now. Players you can invite show up here.'));
     const lead = P.leader === S.me.name;
