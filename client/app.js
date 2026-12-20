@@ -1589,7 +1589,7 @@
     const sub = (id, label, onOpen) => h('button', { 'aria-pressed': S.socialTab === id, onclick: () => { S.socialTab = id; onOpen && onOpen(); render(); } }, label);
     const body = { chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView, staff: staffView }[S.socialTab]();
     return h('div', null,
-      h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online ${S.online.length}`), sub('party', S.party ? `Party ${S.party.members.length}` : 'Party'),
+      h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online (${S.online.length})`), sub('party', S.party ? `Party (${S.party.members.length})` : 'Party'),
         sub('market', 'Trading post', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' })),
         S.staff ? sub('staff', 'Staff') : null),
       body);
@@ -2366,7 +2366,7 @@
         objectiveList(q),
         h('p', { class: 'small' }, q.ready ? `Go back to ${q.turnIn}${q.turnInMap ? ` in ${q.turnInMap}` : ''}.` : `Hand in to ${q.turnIn}${q.turnInMap ? ` (${q.turnInMap})` : ''}.`),
         rewardLine(q.rewards, null),
-        h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
+        h('div', { class: 'qactions' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
     }
     if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
     return h('div', null, out);

@@ -611,3 +611,9 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .busy { margin: -4px 0 12px; padding: 8px 12px; border-radius: 6px; background: #4a1d16; border: 1px solid #a04a36; color: #ffd9cf; font-size: 14px; }
 /* during a fight, toasts sit under the header so they never cover the action bar */
 #toast.top { bottom: auto; top: 76px; }
+/* Social chat on PC: same framed look as the side panels */
+.desk-main .chat { height: calc(100vh - 190px); }
+.desk-main .chat .msgs { background: linear-gradient(#2e2117, #1e150d); border: 1.5px solid #8a6a3a; border-radius: 8px; box-shadow: inset 0 1px 0 #4a3826; }
+.desk-main .chat .msgs p { color: #e8dcc0; }
+.qactions { display: flex; justify-content: flex-end; margin-top: 6px; }
+button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55; }
