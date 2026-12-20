@@ -665,3 +665,5 @@ button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55;
 .bscene.over.enter .bresult { animation: rin .3s .55s both; }
 .bscene.over.enter::after { animation: fadein .3s .5s both; }
 @media (prefers-reduced-motion: reduce) { .bscene.over.enter .bresult, .bscene.over.enter::after { animation: none; } }
+/* keyboard users: a clear gold ring on whatever has focus (mouse clicks don't show it) */
+button:focus-visible, a:focus-visible, [role="button"]:focus-visible, .zone:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 2px; }

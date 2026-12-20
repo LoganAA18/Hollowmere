@@ -797,6 +797,8 @@
     if (S.battle) return battleView();
     return h('div', null,
       h('h2', null, 'Beyond the gate'),
+      S.me.hp <= 0 ? h('p', { class: 'busy' }, "You're too hurt to fight. Rest at the inn first.")
+        : noEnergy('fight') ? h('p', { class: 'busy' }, `You're out of energy for hunting. It comes back ${S.me.energy.perHour} an hour` + (S.me.energy.fullInMin ? ` (full in ${S.me.energy.fullInMin >= 60 ? `${Math.floor(S.me.energy.fullInMin / 60)}h ${S.me.energy.fullInMin % 60}m` : `${S.me.energy.fullInMin}m`}).` : '.')) : null,
       h('p', { class: 'muted' }, 'Pick a place to hunt. Each search finds one creature.' + (S.me.energy && S.me.energy.cost.fight ? ` A hunt costs ${S.me.energy.cost.fight} energy; mining, fishing and crafting cost ${S.me.energy.cost.gather} per try.` : '')),
       h('div', { class: 'zones' }, S.content.zones.map(z => {
         const locked = S.me.level < z.minLevel, lv = S.me.level;
@@ -826,6 +828,7 @@
     return { ready: list.filter(s => s.left > 0 || (s.refillAt && Date.now() >= s.refillAt)).length, total: R.spotsPerZone };
   }
   const hasTool = kind => Object.entries(S.me.inventory || {}).some(([id, n]) => { const it = item(id); return n > 0 && it.type === 'tool' && it.tool === kind; });
+  const noEnergy = kind => { const e = S.me.energy; return !!(e && !e.free && e.cost && e.cost[kind] && e.now < e.cost[kind]); };
   function gatherInfo(z, locked) {
     const g = gatherHere(z);
     if (!g || locked) return null;
