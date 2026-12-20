@@ -35,7 +35,7 @@
       canvas.addEventListener('pointermove', e => {
         if (!this.map || e.pointerType === 'touch') return;
         const t = this._tileAt(e); this.hover = t;
-        canvas.style.cursor = this.npcs.some(n => n.x === t.x && (n.y === t.y || n.y === t.y + 1)) ? 'pointer' : '';
+        canvas.style.cursor = this.npcs.some(n => n.x === t.x && (n.y === t.y || n.y === t.y + 1)) || (this.map.placeAt && this.map.placeAt(t.x, t.y)) ? 'pointer' : '';
       });
       canvas.addEventListener('pointerleave', () => { this.hover = null; canvas.style.cursor = ''; });
       // mouse wheel zooms in whole steps (pixel art stays crisp)
@@ -149,6 +149,17 @@
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     }
 
+    _tag(tx, ty, text, cam) {
+      const ctx = this.ctx, T = this.map.tilewidth, s = this.scale, k = window.devicePixelRatio || 1;
+      const bx = (tx + .5) * T * s - cam.x, by = ty * T * s - cam.y - 12 * k;
+      ctx.font = `700 ${13 * k}px "Alegreya Sans", Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const w = ctx.measureText(text).width + 14 * k;
+      ctx.fillStyle = 'rgba(27,20,12,.92)'; ctx.fillRect(bx - w / 2, by - 10 * k, w, 20 * k);
+      ctx.strokeStyle = '#c99a45'; ctx.lineWidth = k; ctx.strokeRect(bx - w / 2 + .5, by - 10 * k + .5, w - 1, 20 * k - 1);
+      ctx.fillStyle = '#f3d58c'; ctx.fillText(text, bx, by + k);
+      ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    }
+
     // A bobbing "!" (quest to take) or "?" (something to hand in) over an NPC's head.
     _mark(a, cam, m, now, labelled) {
       const ctx = this.ctx, T = this.map.tilewidth, s = this.scale, k = window.devicePixelRatio || 1;
@@ -181,8 +192,13 @@
       for (const l of over) map.drawLayer(ctx, l, x0, y0, x1, y1, -cam.x, -cam.y, s);
       const h = this.hero;
       const near = a => this.overview || !h || Math.abs(a.x - h.x) + Math.abs(a.y - h.y) <= 3;
-      for (const n of this.npcs) if (near(n)) this._label(n, cam, '#e2c47e');
-      for (const n of this.npcs) if (this.marks[n.key]) this._mark(n, cam, this.marks[n.key], now, near(n));
+      const hv = this.hover && !this.overview ? this.hover : null;
+      const pointed = n => hv && n.x === hv.x && (n.y === hv.y || n.y === hv.y + 1);
+      for (const n of this.npcs) if (near(n) || pointed(n)) this._label(n, cam, '#e2c47e');
+      for (const n of this.npcs) if (this.marks[n.key]) this._mark(n, cam, this.marks[n.key], now, near(n) || pointed(n));
+      // pointing at a door or place shows its name over the spot
+      const place = hv && this.map.placeAt ? this.map.placeAt(hv.x, hv.y) : null;
+      if (place) this._tag(hv.x, hv.y, place.name, cam);
       for (const p of this.players.values()) this._label(p, cam, '#a9c9e8');
       if (this.hover && !this.overview && !(h && h.path.length) && !this.paused) {
         ctx.strokeStyle = 'rgba(255,240,200,.28)'; ctx.lineWidth = Math.max(1, s);
