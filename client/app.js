@@ -2047,7 +2047,7 @@
     const TP = S.content.tradingPost;
     if (!TP.durations[S.listDur]) S.listDur = '1d';
     const fee = () => { const x = TP.durations[S.listDur]; return Math.max(x.min, Math.round((Number(priceInput.value) || 0) * x.rate)); };
-    const note = h('p', { class: 'muted small' });
+    const note = h('p', { class: 'muted small', style: 'margin-top:8px' });
     const upd = () => { const p = Number(priceInput.value) || 0; note.textContent = `Listing fee ${fee()} g (not refunded). If it sells for ${p} g you get ${p - taxOf(p)} g after the ${Math.round(TP.tax * 100)}% tax.` + (p && fee() >= p - taxOf(p) ? ' The fee is more than you would make: selling to the trader is better here.' : ''); };
     priceInput.addEventListener('input', upd); upd();
     // no re-render here, so a typed price stays put
@@ -2546,11 +2546,18 @@
     const it = item(id), have = S.me.inventory[id] || 0;
     if (!have) { setTimeout(close); return h('div'); }
     const npc = Math.max(1, Math.floor(it.price * S.content.sellRate));
-    const qty = h('input', { type: 'number', min: 1, max: have, value: 1, inputmode: 'numeric' });
-    const price = h('input', { type: 'number', min: 1, value: it.price * 1, inputmode: 'numeric' });
-    return h('div', null, h('h2', null, it.name), h('p', { class: 'muted small' }, `You have ${have}.`),
-      h('label', null, 'How many'), qty,
-      h('button', { class: 'btn block', style: 'margin-top:12px', onclick: () => send({ t: 'shop.sell', item: id, qty: Number(qty.value) }) }, `Sell to the trader (${npc} g each)`),
+    const r = rarityOf(id);
+    const n = () => Math.max(1, Math.min(have, Math.floor(Number(qty.value) || 1)));
+    const sellBtn = h('button', { class: 'btn block', style: 'margin-top:12px', onclick: () => send({ t: 'shop.sell', item: id, qty: n() }) });
+    let priceTyped = false; // until you type a price, the asking price follows the amount
+    const label = () => { if (!priceTyped && price) { price.value = it.price * n(); price.dispatchEvent(new Event('input')); } sellBtn.textContent = n() > 1 ? `Sell ${n()} to the trader for ${npc * n()} g (${npc} g each)` : `Sell to the trader for ${npc} g`; };
+    const qty = h('input', { type: 'number', min: 1, max: have, value: 1, inputmode: 'numeric', oninput: label });
+    const price = h('input', { type: 'number', min: 1, value: it.price * 1, inputmode: 'numeric', onkeydown: () => { priceTyped = true; } });
+    label();
+    return h('div', null, h('h2', r && !r.shadow ? { style: `color:${r.color}` } : null, it.name), h('p', { class: 'muted small' }, it.desc ? `${it.desc.replace(/\.$/, '')} · you have ${have}.` : `You have ${have}.`),
+      h('label', null, 'How many'), h('div', { class: 'row', style: 'display:flex;gap:6px;align-items:center' }, qty,
+        have > 1 ? h('button', { class: 'btn sm', type: 'button', style: 'flex:none;white-space:nowrap', onclick: () => { qty.value = have; label(); } }, `All ${have}`) : null),
+      sellBtn,
       h('div', { class: 'section-title' }, 'Or list at the trading post'),
       h('label', null, 'Asking price in gold (for all of them)'), price, durationPicker(price),
       h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: () => { send({ t: 'market.list', item: id, qty: Number(qty.value), price: Number(price.value), duration: S.listDur || '1d' }); close(); } }, 'List at the trading post'));
