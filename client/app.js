@@ -1229,7 +1229,7 @@
       let m;
       if ((m = /^Victory! \+(\d+) XP, \+(\d+) gold/.exec(line))) { out.push(['xp', `+${m[1]} XP`], ['gold', `+${m[2]} gold`]); }
       else if ((m = /^Found: (.*)\.$/.exec(line))) m[1].split(', ').forEach(t => out.push(['loot', t]));
-      else if ((m = /short (\d+) gold and (\d+) XP/.exec(line))) out.push(['lost', `-${m[1]} gold`], ['lost', `-${m[2]} XP`]);
+      else if ((m = /short (\d+) gold and (\d+) XP/.exec(line))) { if (+m[1]) out.push(['lost', `-${m[1]} gold`]); if (+m[2]) out.push(['lost', `-${m[2]} XP`]); }
       else if (/^You reached level/.test(line)) out.push(['level', line.replace(/^You reached /, '').replace(/[.!].*$/, '!').replace(/^l/, 'L')]);
     }
     return out;
@@ -1274,13 +1274,13 @@
       : h('div', { class: 'bbanner wait' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), b.turnOf ? `${b.turnOf}'s turn` : 'The creatures move...');
     const res = b.over && (RESULT_TEXT[b.result] || RESULT_TEXT.escaped);
     const rewards = b.over ? battleRewards(b) : [];
-    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` },
+    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` + (b.over ? ' over' : '') },
       h('div', { class: 'bsky', 'aria-hidden': 'true' }), h('div', { class: 'bhills', 'aria-hidden': 'true' }), h('div', { class: 'bground', 'aria-hidden': 'true' }),
       h('div', { class: 'border' }, h('span', { class: 'bround' }, `Round ${b.round}`),
         order.length && !b.over ? [h('span', { class: 'olabel' }, 'Next'), order.map((n, i) => [i ? h('span', { class: 'ochev', 'aria-hidden': 'true' }, '›') : null,
           h('span', { class: 'ochip' + (n === 'You' ? ' you' : b.group && b.party.some(a => a.name === n) ? ' ally' : '') }, n)])] : null),
       h('div', { class: 'bfoes n' + Math.min(b.foes.length, 4) }, b.foes.map(foeEl)),
-      h('div', { class: 'bme' },
+      h('div', { class: 'bme' + (b.result === 'defeat' ? ' fallen' : '') },
       h('div', { class: 'bhero', 'data-unit': 'me' },
         b.pet ? h('div', { class: 'bpet' + (b.pet.down ? ' down' : ''), 'data-unit': 'pet', title: b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp} HP` }, ico('paw')) : null,
         raceSprite(m.race, 'bsprite')),
@@ -1299,8 +1299,9 @@
         h('h2', null, res[0]), h('p', null, res[1]),
         rewards.length ? h('div', { class: 'rewards' }, rewards.map(([k, t]) => h('span', { class: 'rw ' + k }, t))) : null,
         h('div', { class: 'btnrow' },
-          h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town', h('kbd', null, 'Esc')),
-          b.place ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0 || b.result === 'defeat', onclick: huntAgain }, 'Hunt again', h('kbd', null, 'Enter'))),
+          h('button', { class: 'btn' + (b.result === 'defeat' ? ' primary' : ''), onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town', h('kbd', null, 'Esc')),
+          b.place || b.result === 'defeat' ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0, onclick: huntAgain }, 'Hunt again', h('kbd', null, 'Enter'))),
+        b.result === 'defeat' ? h('p', { class: 'muted small', style: 'margin:8px 0 0' }, 'Gold in the bank is never lost. Keep what you don\'t need there.') : null,
         m.hp > 0 && m.hp < m.stats.hp * 0.35 && !b.place ? h('p', { class: 'muted small', style: 'margin:8px 0 0' }, 'Your health is low. A Marsh Tonic or a bed at the inn would help.') : null) : null);
     const can = b.yourTurn && !b.over;
     const items = battleItems();
@@ -1334,8 +1335,8 @@
     if (!b || S.tab !== 'explore' || S.sheet || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target; if (t && t.closest && t.closest('input, textarea, select')) return;
     if (b.over) {
-      if (e.code === 'Enter' && !e.repeat) { e.preventDefault(); huntAgain(); }
-      else if (e.code === 'Escape') { e.preventDefault(); send({ t: 'fight.leave' }); S.tab = 'town'; }
+      if (e.code === 'Enter' && !e.repeat && b.result !== 'defeat') { e.preventDefault(); huntAgain(); }
+      else if (e.code === 'Escape' || (e.code === 'Enter' && b.result === 'defeat')) { e.preventDefault(); send({ t: 'fight.leave' }); S.tab = 'town'; }
       return;
     }
     if (e.code === 'Tab') { e.preventDefault(); cycleTarget(e.shiftKey ? -1 : 1); return; }
@@ -1934,7 +1935,7 @@
     if (!TP.durations[S.listDur]) S.listDur = '1d';
     const fee = () => { const x = TP.durations[S.listDur]; return Math.max(x.min, Math.round((Number(priceInput.value) || 0) * x.rate)); };
     const note = h('p', { class: 'muted small' });
-    const upd = () => { const p = Number(priceInput.value) || 0; note.textContent = `Listing fee ${fee()} g (not refunded). If it sells for ${p} g you get ${p - taxOf(p)} g after the ${Math.round(TP.tax * 100)}% tax.`; };
+    const upd = () => { const p = Number(priceInput.value) || 0; note.textContent = `Listing fee ${fee()} g (not refunded). If it sells for ${p} g you get ${p - taxOf(p)} g after the ${Math.round(TP.tax * 100)}% tax.` + (p && fee() >= p - taxOf(p) ? ' The fee is more than you would make: selling to the trader is better here.' : ''); };
     priceInput.addEventListener('input', upd); upd();
     // no re-render here, so a typed price stays put
     const row = h('div', { class: 'btnrow', style: 'flex-wrap:wrap;gap:6px' }, Object.entries(TP.durations).map(([id, x]) =>
