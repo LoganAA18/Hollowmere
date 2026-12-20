@@ -717,3 +717,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 /* key hints inside ordinary buttons: a gap from the label, darker on gold buttons */
 .btn > kbd { margin-left: 8px; }
 .btn.primary > kbd { background: rgba(0,0,0,.18); color: #2a1a08; border-color: #5b3d17; }
+/* chat: small time stamp, your own name in gold, lines that mention you highlighted */
+.msgs .ct { font-size: 11px; color: var(--muted); opacity: .75; margin-right: 6px; font-style: normal; font-variant-numeric: tabular-nums; }
+.msgs p.mine > b { color: var(--gold-hi); }
+.msgs p.mention { background: rgba(232,184,74,.1); border-left: 2px solid var(--gold); padding-left: 6px; border-radius: 3px; }

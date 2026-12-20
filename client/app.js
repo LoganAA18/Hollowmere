@@ -1659,9 +1659,13 @@
       body);
   }
 
+  const chatTime = ts => { if (!ts) return null; const d = new Date(ts);
+    return h('time', { class: 'ct', datetime: d.toISOString(), title: d.toLocaleString() }, d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })); };
   function chatLine(msg) {
-    if (msg.name === '*') return h('p', { class: 'sys' }, msg.text);
-    return h('p', null, msg.badge ? h('span', { class: 'badge', title: 'Hollowmere staff' }, msg.badge) : null, h('b', null, msg.name), ' ', msg.text);
+    if (msg.name === '*') return h('p', { class: 'sys' }, chatTime(msg.ts), msg.text);
+    const me = S.me && S.me.name, mine = me && msg.name.toLowerCase() === me.toLowerCase();
+    const named = me && !mine && new RegExp(`\\b${me.replace(/[^\w]/g, '')}\\b`, 'i').test(msg.text);
+    return h('p', { class: (mine ? 'mine' : '') + (named ? ' mention' : '') }, chatTime(msg.ts), msg.badge ? h('span', { class: 'badge', title: 'Hollowmere staff' }, msg.badge) : null, h('b', null, msg.name), ' ', msg.text);
   }
   function appendChat(msg, boxId = 'msgs') {
     const box = document.getElementById(boxId); if (!box) return;
