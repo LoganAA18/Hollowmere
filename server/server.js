@@ -13,7 +13,7 @@ const { createAccounts } = require('./accounts/accounts');
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.tsj': 'application/json', '.tmj': 'application/json' };
+  '.tsj': 'application/json', '.tmj': 'application/json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 
 function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'hollowmere.db'), mailer = createMailer(), onMail = null, env = process.env } = {}) {
   if (dbFile !== ':memory:') fs.mkdirSync(path.dirname(dbFile), { recursive: true });

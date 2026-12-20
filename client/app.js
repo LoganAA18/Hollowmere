@@ -117,14 +117,14 @@
         render();
         break;
       }
-      case 'online': S.online = m.players; if (S.tab === 'social') render(); break;
+      case 'online': S.online = m.players; if (S.tab === 'social' || !document.activeElement || !document.activeElement.closest('input, textarea, select')) render(); break;
       case 'chat.history': S.chat[m.channel === 'global' ? 'global' : 'clan'] = m.messages; render(); break;
       case 'chat': {
         const key = m.channel === 'global' ? 'global' : 'clan';
         S.chat[key].push(m.message);
         if (S.chat[key].length > 200) S.chat[key].shift();
         if (S.tab === 'social' && S.socialTab === 'chat' && S.chatChannel === key) appendChat(m.message);
-        else { S.unread = true; renderTabs(); }
+        else { if (S.chatChannel === key) appendChat(m.message, 'sidemsgs'); S.unread = true; renderTabs(); }
         break;
       }
       case 'market': S.market = m.listings; S.myBids = m.myBids || []; S.box = m.box || []; S.supply = m.supply || []; render(); break;
@@ -240,12 +240,18 @@
       return;
     }
     if (!S.content) return;
-    app.append(topBar());
-    const screen = h('main', { class: 'screen' });
+    const keepScroll = (document.querySelector('.desk-main') || {}).scrollTop || 0;
+    const sideBox = document.getElementById('sidemsgs'), sideAtBottom = !sideBox || sideBox.scrollHeight - sideBox.scrollTop - sideBox.clientHeight < 40;
+    const charBox = document.querySelector('.charpanel'), charScroll = charBox ? charBox.scrollTop : 0;
+    const screen = h('main', { class: 'screen desk-main' + (S.tab === 'town' ? ' is-town' : '') });
     const views = { town: townView, explore: exploreView, hero: heroView, quests: questsView, bag: bagView, social: socialView };
     screen.append(views[S.tab]());
-    app.append(screen, tabsEl());
+    app.append(h('div', { class: 'desk' }, deskHeader(), h('div', { class: 'deskbody' }, charPanel(), screen, sidePanel())));
     if (S.sheet) app.append(sheetEl());
+    screen.scrollTop = keepScroll;
+    const cp = document.querySelector('.charpanel'); if (cp) cp.scrollTop = charScroll;
+    const sb = document.getElementById('sidemsgs'); if (sb && sideAtBottom) sb.scrollTop = sb.scrollHeight;
+    if (focusedId === 'sidechatbox') { const box = document.getElementById('sidechatbox'); if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }
     if (S.tab === 'social' && S.socialTab === 'chat') {
       const msgs = document.getElementById('msgs'); if (msgs) msgs.scrollTop = msgs.scrollHeight;
       if (focusedChat) { const box = document.getElementById('chatbox'); box && box.focus(); }
@@ -257,7 +263,10 @@
     if (S.tab === 'explore' && S.battle) { const log = document.getElementById('blog'); if (log) log.scrollTop = log.scrollHeight; }
   }
 
-  function renderTabs() { const old = document.querySelector('.tabs'); if (old) old.replaceWith(tabsEl()); }
+  function renderTabs() {
+    const old = document.querySelector('.deskmenu'); if (old) old.replaceWith(deskMenu());
+    const oldT = document.querySelector('.tabs'); if (oldT) oldT.replaceWith(tabsEl());
+  }
 
   function topBar() {
     const m = S.me;
@@ -283,6 +292,191 @@
     return h('nav', { class: 'tabs' }, h('div', { class: 'inner' },
       tab('town', 'Town'), tab('explore', S.battle && !S.battle.over ? 'Fight!' : 'Explore'), tab('hero', 'Hero'), tab('quests', 'Quests'), tab('bag', 'Bag'), tab('social', 'Social')));
   }
+
+  // ---------- PC layout: top menu, character panel, main view, side panel ----------
+  // Built for a desktop window (mouse and keyboard). Letter keys switch pages: see DESK_MENU.
+  const DESK_ICONS = {
+    town: 'M3 11 12 4l9 7M5 10v10h14V10M10 20v-5h4v5',
+    explore: 'M4 20 15 9M14 4l6 6-3 1-4-4zM20 20 9 9M10 4 4 10l3 1 4-4z',
+    hero: 'M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 21c.8-4.5 3.6-7 7-7s6.2 2.5 7 7',
+    quests: 'M6 3h10l3 3v15H6zM9 9h7M9 13h7M9 17h4',
+    bag: 'M6 9h12l-1.2 11H7.2zM9 9V7a3 3 0 0 1 6 0v2',
+    social: 'M4 5h16v11H10l-5 4v-4H4z',
+    market: 'M4 9h16l-1-4H5zM5 9v11h14V9M9 20v-6h6v6',
+    clan: 'M5 3h14v9c0 5-7 9-7 9s-7-4-7-9zM12 7v9M8.5 10.5h7',
+    party: 'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20c.6-3.4 3-5 6-5s5.4 1.6 6 5M14.5 15.2c.5-.1 1-.2 1.5-.2 3 0 5.4 1.6 6 5',
+    trade: 'M4 8h13l-3-3M20 16H7l3 3',
+    players: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
+    stats: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z',
+    skills: 'M13 2 5 14h6l-1 8 8-12h-6z',
+    gear: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z',
+    heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
+    potion: 'M10 3h4v4l3 3v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9l3-3z',
+    bolt: 'M13 2 5 14h6l-1 8 8-12h-6z',
+    star: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z',
+    pin: 'M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+    paw: 'M7 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM12 7.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7.5 18c0-3 2-5.5 4.5-5.5s4.5 2.5 4.5 5.5c0 1.5-1.5 2-4.5 2s-4.5-.5-4.5-2z',
+    down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6', out: 'M14 4h6v16h-6M10 8l-4 4 4 4M6 12h10',
+  };
+  const ico = (name, cls = '') => { const s = svg(DESK_ICONS[name] || ''); if (cls) s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true'); return s; };
+  const DESK_MENU = [['town', 'Town', 'T'], ['explore', 'Explore', 'X'], ['hero', 'Hero', 'H'], ['quests', 'Quests', 'Q'], ['bag', 'Bag', 'B'], ['social', 'Social', 'O']];
+  S.fold = Object.assign({ pet: true, quest: true, online: true }, JSON.parse(load('hm.fold') || '{}'));
+
+  function goTab(id, social) {
+    S.tab = id; S.sheet = null;
+    if (social) { S.socialTab = social; if (social === 'market') send({ t: 'market.browse' }); if (social === 'clan') send({ t: 'clan.list' }); }
+    if (id === 'social' && S.socialTab === 'chat') S.unread = false;
+    render();
+    const c = document.querySelector('.desk-main'); if (c) c.scrollTop = 0;
+  }
+
+  function deskMenu() {
+    const fight = S.battle && !S.battle.over;
+    return h('nav', { class: 'deskmenu', 'aria-label': 'Main menu' }, DESK_MENU.map(([id, label, key]) =>
+      h('button', { class: 'dm' + (S.tab === id ? ' on' : '') + (id === 'explore' && fight ? ' fight' : ''), 'aria-current': S.tab === id ? 'page' : null,
+        title: `${label} (${key})`, onclick: () => goTab(id) },
+        ico(id), id === 'explore' && fight ? 'Fight!' : label, h('kbd', null, key),
+        id === 'social' && S.unread ? h('i', { class: 'dm-dot', 'aria-label': 'new messages' }) : null)));
+  }
+  function deskHeader() {
+    return h('header', { class: 'deskhead' },
+      h('div', { class: 'desklogo' },
+        h('img', { src: 'icon.svg', alt: '', width: 28, height: 28 }),
+        h('span', null, 'Hollowmere')),
+      deskMenu(),
+      h('div', { class: 'deskright' },
+        h('span', { class: 'online-pill' }, h('i'), `${S.online.length} online`),
+        h('button', { class: 'roundbtn', title: 'Switch character', 'aria-label': 'Switch character', onclick: switchChar }, ico('players')),
+        h('button', { class: 'roundbtn', title: 'Sign out', 'aria-label': 'Sign out', onclick: logout }, ico('out'))));
+  }
+
+  function meter(kind, icon, cur, max, title) {
+    const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;
+    return h('div', { class: `meter ${kind}`, title },
+      h('span', { class: 'mi' }, ico(icon)),
+      h('div', { class: 'mt', role: 'meter', 'aria-label': title, 'aria-valuemin': 0, 'aria-valuemax': max, 'aria-valuenow': cur },
+        h('i', { style: `width:${pct}%` }), h('span', null, `${cur} / ${max}`), h('em', null, `${pct}%`)));
+  }
+  function fold(key, title, count, body) {
+    const open = !!S.fold[key];
+    return h('div', { class: 'fold' + (open ? ' open' : ''), id: `fold-${key}` },
+      h('button', { class: 'fh', 'aria-expanded': open, onclick: () => { S.fold[key] = !open; store('hm.fold', JSON.stringify(S.fold)); render(); } },
+        title, count != null ? h('span', { class: 'fcount' }, String(count)) : null, ico(open ? 'up' : 'down')),
+      open ? h('div', { class: 'fb' }, body) : null);
+  }
+  function onlineList() {
+    if (!S.online.length) return h('p', { class: 'muted small' }, 'Nobody else is online right now.');
+    return h('div', { class: 'whos' }, S.online.slice(0, 30).map(p => h('button', { class: 'who', title: `Lv ${p.level} ${p.race} ${p.title}`,
+      onclick: () => goTab('social', 'players') },
+      p.raceId ? h('img', { class: 'px', src: `sprites/races/${p.raceId}.png`, alt: '' }) : h('span', { class: 'who-ph' }),
+      h('span', { class: 'who-t' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted' }, ` [${p.clan}]`) : null), h('span', null, h('i', { class: 'dot g' }), `Lv ${p.level} ${p.race}`)))));
+  }
+  function petFold() {
+    const m = S.me, pet = (m.pets || []).find(p => p.uid === m.activePet);
+    const body = pet
+      ? h('div', { class: 'petrow' }, h('span', { class: 'slot' }, ico('paw')),
+          h('div', null, h('b', null, pet.nickname), h('span', { class: 'muted small' }, `Lv ${pet.level} ${S.content.monsters[pet.id] ? S.content.monsters[pet.id].name : pet.id} · ${pet.hp}/${pet.maxHp} HP`)))
+      : h('div', { class: 'petrow' }, h('span', { class: 'slot dashed' }, ico('paw')),
+          h('p', { class: 'muted small' }, (m.pets || []).length ? 'No companion with you. Pick one on the Hero page.' : 'No companion yet. Weaken a monster in a fight, then tame it.'));
+    return fold('pet', 'Companion', null, body);
+  }
+  function questFold() {
+    const J = S.quests || { active: [] }, q = J.active.find(x => x.ready) || J.active[0];
+    const body = q
+      ? h('button', { class: 'qmini', onclick: () => goTab('quests') }, h('b', null, q.name),
+          h('span', { class: 'muted small' }, q.ready ? `Ready: hand in to ${q.turnIn}` : (q.summary || `Hand in to ${q.turnIn}`)),
+          J.active.length > 1 ? h('span', { class: 'muted small' }, `+${J.active.length - 1} more in your journal`) : null)
+      : h('p', { class: 'muted small' }, 'No quests yet. Look for people on the map with a yellow ! over their head.');
+    return fold('quest', 'Active quest', J.active.length || null, body);
+  }
+
+  function charPanel() {
+    const m = S.me, e = m.energy;
+    const quick = (icon, label, fn, badge) => h('button', { class: 'qk', title: label, onclick: fn }, ico(icon), h('span', null, label), badge ? h('i', { class: 'qk-badge' }, badge) : null);
+    const left = m.points ? m.points - pendingTotal() : 0;
+    return h('aside', { class: 'charpanel', 'aria-label': 'Your character' },
+      h('div', { class: 'idcard' },
+        h('div', { class: 'medal' }, h('img', { class: 'px', src: `sprites/races/${m.race}.png`, alt: '' }), h('span', { class: 'lvl' }, `Lv ${m.level}`)),
+        h('div', { class: 'charname' }, m.name, S.clan ? h('span', { class: 'clantag' }, `[${S.clan.tag}]`) : null),
+        h('div', { class: 'classbox' },
+          h('div', { class: 'classname' }, `${raceName(m.race)} ${m.title}`),
+          h('div', { class: 'pts' },
+            h('button', { title: left ? `${left} stat points to spend` : 'Your stats', onclick: () => goTab('hero') }, 'Stats', left ? h('i', null, String(left)) : null),
+            h('button', { onclick: () => { S.sheet = 'skills'; render(); } }, 'Skills'),
+            h('button', { onclick: () => goTab('bag') }, 'Gear')))),
+      h('div', { class: 'meters' },
+        meter('hp', 'heart', m.hp, m.stats.hp, 'Health'),
+        meter('mp', 'potion', m.mp, m.stats.mp, 'Mana'),
+        e ? meter('en', 'bolt', e.now, e.max, e.free ? `Energy (free until level ${e.freeBelow})` : e.fullInMin ? `Energy: +${e.perHour} an hour, full in ${e.fullInMin >= 60 ? `${Math.floor(e.fullInMin / 60)}h ${e.fullInMin % 60}m` : `${e.fullInMin}m`}` : 'Energy') : null,
+        meter('xp', 'star', m.xp, m.xpNext, 'Experience to the next level')),
+      h('div', { class: 'purse' },
+        h('div', { class: 'prow' }, h('span', { class: 'coin', 'aria-hidden': 'true' }), h('b', null, String(m.gold)), h('span', null, 'Gold')),
+        m.bank ? h('div', { class: 'prow sub' }, h('span', null, `${m.bank} g in the bank`)) : null),
+      whereBtn(),
+      h('div', { class: 'quick', 'aria-label': 'Shortcuts' },
+        quick('bag', 'Bag', () => goTab('bag')),
+        quick('quests', 'Quests', () => goTab('quests'), S.quests && S.quests.active.some(q => q.ready) ? '!' : null),
+        quick('market', 'Market', () => goTab('social', 'market')),
+        quick('trade', 'Trades', () => goTab('social', 'trades'), S.trades && S.trades.length ? String(S.trades.length) : null),
+        quick('clan', 'Clan', () => goTab('social', 'clan')),
+        quick('party', 'Party', () => goTab('social', 'party'), S.party ? String(S.party.members.length) : null),
+        quick('players', 'Players', () => goTab('social', 'players')),
+        quick('social', 'Chat', () => goTab('social', 'chat'), S.unread ? '•' : null)),
+      h('button', { class: 'clanbar', onclick: () => goTab('social', 'clan') }, ico('clan'),
+        h('span', null, S.clan ? S.clan.name : 'No clan yet'), h('em', null, S.clan ? 'Open' : 'Find one')),
+      petFold(), questFold(),
+      fold('online', 'Online', S.online.length, onlineList()));
+  }
+
+  // Right side: what you can do where you stand (in town), then a small chat.
+  function sidePanel() {
+    const out = [];
+    if (S.tab === 'town') out.push(herePanel());
+    if (!(S.tab === 'social' && S.socialTab === 'chat')) out.push(sideChat());
+    return out.length ? h('aside', { class: 'sidepanel' }, out) : null;
+  }
+  function refreshHere() {
+    const old = document.getElementById('herepanel'); if (old) old.replaceWith(herePanel());
+    const w = document.getElementById('wherebtn'); if (w) w.replaceWith(whereBtn());
+  }
+  function whereBtn() {
+    const where = S.map.obj ? (HMMap.props(S.map.obj.json).name || S.content.town.name) : S.content.town.name;
+    return h('button', { class: 'where', id: 'wherebtn', onclick: () => goTab('town') }, ico('pin'),
+      h('span', null, h('b', null, where), h('span', null, S.battle && !S.battle.over ? 'In a fight' : S.map.place ? S.map.place.name : 'Out and about')));
+  }
+  function herePanel() {
+      const pl = S.map.place;
+      const go = (icon, title, sub, fn, main) => h('button', { class: 'go' + (main ? ' main' : ''), onclick: fn }, ico(icon), h('span', null, h('b', null, title), h('span', null, sub)));
+      return h('section', { class: 'panel', id: 'herepanel' }, h('h2', { class: 'ph' }, "What's here"),
+        pl ? h('p', { class: 'placeblurb' }, `You're at ${pl.name}.`) : h('p', { class: 'placeblurb' }, 'Walk with W A S D or the arrow keys, or click where you want to go. Walk onto a door to go in.'),
+        h('div', { class: 'acts' },
+          pl ? go('pin', pl.text || `Enter ${pl.name}`, 'Press Enter', () => send({ t: 'map.use' }), true) : null,
+          go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
+          go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
+          go('market', "Odd Marten's Stall", 'Supplies, and he buys anything', () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); }),
+          go('gear', 'Bank', `${S.me.bank || 0} g kept safe`, () => { S.bankName = null; S.sheet = 'bank'; render(); }),
+          go('trade', 'Market Board', 'Buy from and sell to players', () => goTab('social', 'market'))));
+  }
+  function sideChat() {
+    const key = S.chatChannel;
+    const input = h('input', { id: 'sidechatbox', maxlength: 200, placeholder: 'Press Enter to chat', value: S.chatDraft, oninput: e => { S.chatDraft = e.target.value; } });
+    return h('section', { class: 'panel sidechat' },
+      h('div', { class: 'ph' }, h('span', null, key === 'clan' ? `Clan chat` : 'World chat'),
+        S.clan ? h('button', { class: 'linkish', onclick: () => { S.chatChannel = key === 'clan' ? 'global' : 'clan'; render(); } }, key === 'clan' ? 'World' : 'Clan') : null),
+      h('div', { class: 'msgs', id: 'sidemsgs' }, S.chat[key].length ? S.chat[key].slice(-60).map(chatLine) : h('p', { class: 'muted small' }, 'No messages yet.')),
+      h('form', { onsubmit: ev => { ev.preventDefault(); const text = S.chatDraft.trim(); if (!text) return; send({ t: 'chat.send', channel: key, text }); S.chatDraft = ''; input.value = ''; } },
+        input, h('button', { class: 'btn primary sm', type: 'submit' }, 'Send')));
+  }
+
+  // Letter keys switch pages; Enter jumps into the chat box. Never while typing.
+  addEventListener('keydown', e => {
+    if (!S.me || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const t = e.target; if (t && t.closest && t.closest('input, textarea, select, [contenteditable]')) return;
+    if (S.gather) return;
+    const hit = DESK_MENU.find(([, , k]) => e.code === `Key${k}`);
+    if (hit) { e.preventDefault(); goTab(hit[0]); return; }
+    if (e.code === 'Enter' && !(S.tab === 'town' && S.map.place) && !S.sheet) { const box = document.getElementById('sidechatbox') || document.getElementById('chatbox'); if (box) { e.preventDefault(); box.focus(); } }
+  });
 
   // ---------- auth: sign in, sign up with email, confirm code, forgot password ----------
   // S.authMode: login | register | verify | forgot | reset. S.authInfo carries the username/email between steps.
@@ -489,7 +683,9 @@
     const bar = document.getElementById('placebar');
     if (!MV || !MV.hero || !S.map.obj) return;
     const pl = S.map.obj.placeAt(MV.hero.x, MV.hero.y);
+    const changed = (S.map.place && S.map.place.obj) !== (pl && pl.obj);
     S.map.place = pl;
+    if (changed) refreshHere();
     const where = document.getElementById('mapwhere');
     if (where) where.textContent = HMMap.props(S.map.obj.json).name || (S.content && S.content.town.name) || '';
     if (!bar) return;
@@ -559,24 +755,9 @@
   }
 
   function townView() {
-    const t = S.content.town;
     const mv = mapView();
-    const view = h('div', null,
-      mapEl,
-      h('div', { class: 'section-title' }, 'Quick menu'),
-      h('div', { class: 'list' },
-        place('The Lantern Inn', 'Rest and recover.', h('button', { class: 'btn sm', onclick: () => { S.innName = null; S.sheet = 'inn'; render(); } }, 'Rest')),
-        place("Odd Marten's Stall", 'Supplies, simple gear, and he buys anything.',
-          h('button', { class: 'btn sm', onclick: () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); } }, 'Trade')),
-        place('Bank', `${S.me.bank || 0} g kept safe. Gold here is never lost when you fall.`,
-          h('button', { class: 'btn sm', onclick: () => { S.bankName = null; S.sheet = 'bank'; render(); } }, 'Open')),
-        place('Market Board', 'Buy from and sell to other players.',
-          h('button', { class: 'btn sm', onclick: () => { S.tab = 'social'; S.socialTab = 'market'; send({ t: 'market.browse' }); render(); } }, 'Open')),
-        place('Clan Hall', S.clan ? `You belong to ${S.clan.name}.` : 'Found or join a clan.',
-          h('button', { class: 'btn sm', onclick: () => { S.tab = 'social'; S.socialTab = 'clan'; send({ t: 'clan.list' }); render(); } }, 'Visit')),
-        place('Town Gate', 'Head out into the fen.',
-          h('button', { class: 'btn sm primary', onclick: () => { S.tab = 'explore'; render(); } }, 'Leave'))),
-      h('p', { class: 'muted small', style: 'margin-top:10px' }, `${t.name}: ${S.online.length} online.`));
+    // The places that used to be listed under the map are in the side panel ("What's here").
+    const view = h('div', { class: 'townwrap' }, mapEl);
     mv.paused = !!S.sheet;
     requestAnimationFrame(() => { mv.resize(); mv.start(); updatePlaceBar(); });
     return view;
