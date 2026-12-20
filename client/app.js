@@ -2377,7 +2377,7 @@
       h('div', { class: 'sheet small', role: 'alertdialog' }, confirmSheet(S.sheet.confirm)));
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
-      h('div', { class: 'sheet', role: 'dialog' }, busy, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
+      h('div', { class: 'sheet', role: 'dialog' }, h('button', { class: 'sheet-x', type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, '×'), busy, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
   }
 
   // Bank: gold here is safe when you fall; a defeat takes 20% of the gold you carry.

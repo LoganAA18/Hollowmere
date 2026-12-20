@@ -766,3 +766,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 @keyframes motefall { to { background-position: 30px 131px, 60px 339px, 70px 375px; } }
 @keyframes motedrift { to { background-position: 151px 10px, 237px 40px, 539px 29px; } }
 @media (prefers-reduced-motion: reduce) { .bsky::after { animation: none; } }
+/* a close X that stays in the corner while a long window scrolls */
+.sheet-x { position: sticky; top: 0; float: right; z-index: 3; width: 30px; height: 30px; margin: -6px -4px 0 10px; border-radius: 50%;
+  border: 1px solid var(--trim); background: #2a1d12; color: var(--gold, #e9c46a); font-size: 20px; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0 0 2px; }
+.sheet-x:hover { background: #3a2817; color: #fff3d0; }
