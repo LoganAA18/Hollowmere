@@ -752,3 +752,17 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .desk-main.tabin > * { animation: tabin .16s ease-out; }
 @keyframes tabin { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .desk-main.tabin > * { animation: none; } }
+/* drifting motes in the battle sky, by biome: fireflies, pollen, spray, dust, snow, embers */
+.bsky::after { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: var(--mote-o, .55);
+  background-image: radial-gradient(circle, var(--mote, rgba(240,230,170,.9)) 0 1.4px, transparent 2.4px), radial-gradient(circle, var(--mote, rgba(240,230,170,.9)) 0 1px, transparent 2px), radial-gradient(circle, var(--mote, rgba(240,230,170,.9)) 0 .8px, transparent 1.8px);
+  background-size: 151px 131px, 97px 113px, 211px 173px; background-position: 0 0, 43px 61px, 117px 29px; animation: var(--mote-anim, moterise) var(--mote-s, 14s) linear infinite; }
+.biome-fen { --mote: rgba(214,240,140,.95); --mote-o: .5; --mote-anim: moterise; --mote-s: 16s; }
+.biome-forest { --mote: rgba(236,220,140,.8); --mote-o: .4; --mote-anim: motefall; --mote-s: 20s; }
+.biome-coast { --mote: rgba(230,245,255,.7); --mote-o: .3; --mote-anim: motedrift; --mote-s: 18s; }
+.biome-desert { --mote: rgba(255,225,170,.8); --mote-o: .35; --mote-anim: motedrift; --mote-s: 9s; }
+.biome-snow { --mote: rgba(255,255,255,.95); --mote-o: .75; --mote-anim: motefall; --mote-s: 10s; }
+.biome-volcanic { --mote: rgba(255,150,70,.95); --mote-o: .6; --mote-anim: moterise; --mote-s: 8s; }
+@keyframes moterise { to { background-position: 20px -131px, 13px -226px, 157px -317px; } }
+@keyframes motefall { to { background-position: 30px 131px, 60px 339px, 70px 375px; } }
+@keyframes motedrift { to { background-position: 151px 10px, 237px 40px, 539px 29px; } }
+@media (prefers-reduced-motion: reduce) { .bsky::after { animation: none; } }
