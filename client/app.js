@@ -102,6 +102,7 @@
         S.quests = m.quests || null; S.questMarks = m.questMarks || null; if (MV) MV.setMarks(S.questMarks);
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
+        battleFx(wasBattle, wasMe);
         if (!wasMe && S.me) window.scrollTo(0, 0);
         break;
       }
@@ -185,7 +186,7 @@
   let toastTimer;
   function toast(text, bad) {
     const t = document.getElementById('toast');
-    t.textContent = text; t.className = 'show' + (bad ? ' bad' : '');
+    t.textContent = text; t.className = 'show' + (bad ? ' bad' : '') + ((S.battle && !S.battle.over && S.tab === 'explore') || document.querySelector('.namebar') ? ' at-top' : '');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 2600);
   }
 
@@ -261,6 +262,7 @@
       if (focusedId === 'pubbox') { const box = document.getElementById('pubbox'); box && box.focus(); }
     }
     if (S.tab === 'explore' && S.battle) { const log = document.getElementById('blog'); if (log) log.scrollTop = log.scrollHeight; }
+    const tst = document.getElementById('toast'); if (tst) tst.classList.toggle('at-top', !!(S.battle && !S.battle.over && S.tab === 'explore'));
   }
 
   function renderTabs() {
@@ -324,6 +326,7 @@
 
   function goTab(id, social) {
     S.tab = id; S.sheet = null;
+    if (social === 'trades') social = 'market'; // player-to-player trades live on the Trading post page
     if (social) { S.socialTab = social; if (social === 'market') send({ t: 'market.browse' }); if (social === 'clan') send({ t: 'clan.list' }); }
     if (id === 'social' && S.socialTab === 'chat') S.unread = false;
     render();
@@ -401,7 +404,7 @@
         h('div', { class: 'classbox' },
           h('div', { class: 'classname' }, `${raceName(m.race)} ${m.title}`),
           h('div', { class: 'pts' },
-            h('button', { title: left ? `${left} stat points to spend` : 'Your stats', onclick: () => goTab('hero') }, 'Stats', left ? h('i', null, String(left)) : null),
+            h('button', { title: left ? `${left} stat points to spend` : 'Your stats', onclick: () => { goTab('hero'); const el = document.getElementById('statsec'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }, 'Stats', left ? h('i', null, String(left)) : null),
             h('button', { onclick: () => { S.sheet = 'skills'; render(); } }, 'Skills'),
             h('button', { onclick: () => goTab('bag') }, 'Gear')))),
       h('div', { class: 'meters' },
@@ -432,8 +435,14 @@
   function sidePanel() {
     const out = [];
     if (S.tab === 'town') out.push(herePanel());
+    if (S.tab === 'explore' && S.battle) out.push(battleLogPanel());
     if (!(S.tab === 'social' && S.socialTab === 'chat')) out.push(sideChat());
     return out.length ? h('aside', { class: 'sidepanel' }, out) : null;
+  }
+  function battleLogPanel() {
+    const b = S.battle;
+    return h('section', { class: 'panel blogpanel' }, h('h2', { class: 'ph' }, 'Battle log', h('span', { class: 'muted small' }, `Round ${b.round}`)),
+      h('div', { class: 'blog', id: 'blog' }, b.log.map(line => h('p', { class: logClass(line) }, line))));
   }
   function refreshHere() {
     const old = document.getElementById('herepanel'); if (old) old.replaceWith(herePanel());
@@ -448,10 +457,11 @@
       const pl = S.map.place;
       const go = (icon, title, sub, fn, main) => h('button', { class: 'go' + (main ? ' main' : ''), onclick: fn }, ico(icon), h('span', null, h('b', null, title), h('span', null, sub)));
       return h('section', { class: 'panel', id: 'herepanel' }, h('h2', { class: 'ph' }, "What's here"),
-        pl ? h('p', { class: 'placeblurb' }, `You're at ${pl.name}.`) : h('p', { class: 'placeblurb' }, 'Walk with W A S D or the arrow keys, or click where you want to go. Walk onto a door to go in.'),
+        pl ? h('p', { class: 'placeblurb' }, `You're at ${pl.name}.`) : h('p', { class: 'placeblurb' }, 'Walk with W A S D or the arrow keys, or click where you want to go. Walk onto a door to go in. Scroll the mouse wheel to zoom.'),
         h('div', { class: 'acts' },
           pl ? go('pin', pl.text || `Enter ${pl.name}`, 'Press Enter', () => send({ t: 'map.use' }), true) : null,
-          go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
+          S.battle && !S.battle.over ? go('explore', 'Back to the fight', 'Your fight is waiting', () => goTab('explore'), true)
+            : go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
           go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
           go('market', "Odd Marten's Stall", 'Supplies, and he buys anything', () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); }),
           go('gear', 'Bank', `${S.me.bank || 0} g kept safe`, () => { S.bankName = null; S.sheet = 'bank'; render(); }),
@@ -464,18 +474,25 @@
       h('div', { class: 'ph' }, h('span', null, key === 'clan' ? `Clan chat` : 'World chat'),
         S.clan ? h('button', { class: 'linkish', onclick: () => { S.chatChannel = key === 'clan' ? 'global' : 'clan'; render(); } }, key === 'clan' ? 'World' : 'Clan') : null),
       h('div', { class: 'msgs', id: 'sidemsgs' }, S.chat[key].length ? S.chat[key].slice(-60).map(chatLine) : h('p', { class: 'muted small' }, 'No messages yet.')),
-      h('form', { onsubmit: ev => { ev.preventDefault(); const text = S.chatDraft.trim(); if (!text) return; send({ t: 'chat.send', channel: key, text }); S.chatDraft = ''; input.value = ''; } },
+      // Enter sends and hands the keys back to the game (Enter again to keep talking)
+      h('form', { onsubmit: ev => { ev.preventDefault(); const text = S.chatDraft.trim(); if (!text) { input.blur(); return; } send({ t: 'chat.send', channel: key, text }); S.chatDraft = ''; input.value = ''; input.blur(); } },
         input, h('button', { class: 'btn primary sm', type: 'submit' }, 'Send')));
   }
 
   // Letter keys switch pages; Enter jumps into the chat box. Never while typing.
   addEventListener('keydown', e => {
     if (!S.me || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    // Escape closes the open window (even from inside its text boxes), or leaves the chat box.
+    if (e.code === 'Escape') {
+      if (S.sheet && S.sheet.confirm) { e.preventDefault(); S.sheet = S.sheet.confirm.back || null; render(); return; }
+      if (S.sheet && !S.gather) { e.preventDefault(); closeSheet(); return; }
+      if (document.activeElement && document.activeElement.closest('input, textarea')) { document.activeElement.blur(); return; }
+    }
     const t = e.target; if (t && t.closest && t.closest('input, textarea, select, [contenteditable]')) return;
     if (S.gather) return;
     const hit = DESK_MENU.find(([, , k]) => e.code === `Key${k}`);
     if (hit) { e.preventDefault(); goTab(hit[0]); return; }
-    if (e.code === 'Enter' && !(S.tab === 'town' && S.map.place) && !S.sheet) { const box = document.getElementById('sidechatbox') || document.getElementById('chatbox'); if (box) { e.preventDefault(); box.focus(); } }
+    if (e.code === 'Enter' && !(S.tab === 'town' && S.map.place) && !S.sheet && !(S.tab === 'explore' && S.battle)) { const box = document.getElementById('sidechatbox') || document.getElementById('chatbox'); if (box) { e.preventDefault(); box.focus(); } }
   });
 
   // ---------- auth: sign in, sign up with email, confirm code, forgot password ----------
@@ -546,8 +563,8 @@
     }
     const flat = fields.filter(Boolean).flatMap(f => (f && f.el ? [f.label, f.el] : [f]));
     const form = h('form', { onsubmit: e => { e.preventDefault(); onsubmit(); } }, note, ...flat, submit, err, ...extra);
-    return h('div', { class: 'screen' },
-      h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'sub' }, 'A lamp-lit town. A drowned frontier. Other wanderers.')),
+    return h('div', { class: 'screen gate narrow' },
+      h('div', { class: 'hero-title' }, h('img', { src: 'icon.svg', alt: '', width: 56, height: 56 }), h('h1', null, 'Hollowmere'), h('p', { class: 'sub' }, 'A lamp-lit town. A drowned frontier. Other wanderers.')),
       h('div', { class: 'card' }, form));
   }
 
@@ -593,11 +610,12 @@
   function playChar(id) { S.charId = String(id); store('hm.char', S.charId); send({ t: 'char.play', id }); render(); }
   function charsScreen() {
     const room = S.chars.length < S.charsMax;
-    return h('div', { class: 'screen', style: 'padding-bottom:32px' },
+    return h('div', { class: 'screen gate narrow' },
       h('h1', { style: 'margin-top:20px' }, 'Your characters'),
       h('p', { class: 'muted' }, `An account holds up to ${S.charsMax} characters. Each keeps its own gold, items, companions and bank: nothing moves between them.`),
       h('div', { class: 'list' }, S.chars.map(c => h('div', { class: 'item' },
-        h('div', { class: 'meta' }, h('b', null, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
+        c.raceId ? h('div', { class: 'thumb' }, raceSprite(c.raceId)) : null,
+        h('div', { class: 'meta', style: 'flex:1' }, h('b', null, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
         h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => playChar(c.id) }, 'Play'))))),
       room ? h('button', { class: 'btn block', style: 'margin-top:16px', onclick: () => { S.creating = true; S.createPick = { race: null, name: '' }; render(); } }, `New character (${S.chars.length}/${S.charsMax})`)
         : h('p', { class: 'muted small', style: 'margin-top:16px' }, `All ${S.charsMax} slots are used.`),
@@ -610,20 +628,22 @@
   function createScreen() {
     const c = S.creation, pick = S.createPick;
     const fmtBonus = b => Object.entries(b).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${(c.statNames && c.statNames[k]) || k.toUpperCase()}`).join(', ');
-    const name = h('input', { value: pick.name, maxlength: 16, placeholder: 'Your name', autocapitalize: 'words',
-      oninput: e => { pick.name = e.target.value; } });
+    const begin = () => { if (!pick.race) return; S.charId = null; send({ t: 'char.create', name: pick.name, race: pick.race }); };
+    const name = h('input', { id: 'newname', value: pick.name, maxlength: 16, placeholder: 'Your name (3 to 16 letters, numbers or _)', autocapitalize: 'words',
+      oninput: e => { pick.name = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') begin(); } });
     const ready = pick.race;
-    return h('div', { class: 'screen', style: 'padding-bottom:32px' },
+    return h('div', { class: 'screen gate wide' },
       h('h1', { style: 'margin-top:20px' }, 'Who are you?'),
       h('p', { class: 'muted' }, `Pick your people. Everyone starts as a Novice and chooses a class at level ${c.classLevel || 10}.`),
       h('div', { class: 'section-title' }, 'People'),
       h('div', { class: 'race-grid' }, c.races.map(r => h('div', { class: 'card pick race', role: 'button', tabindex: 0, 'aria-pressed': pick.race === r.id,
-        onclick: () => { pick.race = r.id; render(); } },
+        onclick: () => { pick.race = r.id; render(); const n = document.getElementById('newname'); if (n && !n.value) n.focus(); },
+        onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick.race = r.id; render(); } } },
         h('div', { class: 'race-art' }, raceSprite(r.id)),
         h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)), h('p', { class: 'small' }, h('b', null, r.signature), ` · ${r.passive} ${r.twist}`))))),
-      h('div', { class: 'section-title' }, 'Name'), name,
-      h('button', { class: 'btn primary block', style: 'margin-top:16px', disabled: !ready,
-        onclick: () => { S.charId = null; send({ t: 'char.create', name: pick.name, race: pick.race }); } }, ready ? 'Begin' : 'Pick a people'),
+      h('div', { class: 'namebar' },
+        h('div', null, h('div', { class: 'section-title' }, ready ? `Name your ${raceName(pick.race) || c.races.find(r => r.id === pick.race).name}` : 'Name'), name),
+        h('button', { class: 'btn primary', disabled: !ready, onclick: begin }, ready ? 'Begin' : 'Pick your people first')),
       S.chars && S.chars.length ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { S.creating = false; render(); } }, 'Back to your characters') : null,
       h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
   }
@@ -642,7 +662,10 @@
       return b;
     }));
     const mapBtn = h('button', { class: 'chip', onclick: () => { MV.setOverview(!MV.overview); mapBtn.textContent = MV.overview ? 'Close map' : 'Map'; } }, 'Map');
-    mapEl = h('div', { class: 'townmap' }, canvas, h('div', { class: 'maphud' }, h('span', { class: 'chip', id: 'mapwhere' }, ''), mapBtn), placeBar, pad);
+    const veil = h('div', { class: 'fightveil', id: 'fightveil', hidden: true },
+      h('div', null, h('b', null, "You're in a fight"), h('span', null, 'Finish it before you walk on.'),
+        h('button', { class: 'btn primary', onclick: () => goTab('explore') }, 'Back to the fight', h('kbd', null, 'X'))));
+    mapEl = h('div', { class: 'townmap' }, canvas, h('div', { class: 'maphud' }, h('span', { class: 'chip', id: 'mapwhere' }, ''), mapBtn), placeBar, pad, veil);
     MV = new HMMapView(canvas, {
       spriteBase: 'sprites/map/',
       onStep: (x, y) => send({ t: 'map.step', x, y }),
@@ -728,7 +751,7 @@
     const t = S.map.traveling;
     if (!t) return;
     // keep the name card up long enough to read, then lift the curtain
-    setTimeout(() => { S.map.traveling = null; if (MV) MV.paused = !!S.sheet; hideCurtain(); }, Math.max(0, 900 - (performance.now() - t.at)));
+    setTimeout(() => { S.map.traveling = null; if (MV) MV.paused = !!S.sheet || !!(S.battle && !S.battle.over); hideCurtain(); }, Math.max(0, 900 - (performance.now() - t.at)));
   }
   // Doors: a short fade with the building's name, then what's inside opens.
   function enterPlace(m) {
@@ -758,7 +781,10 @@
     const mv = mapView();
     // The places that used to be listed under the map are in the side panel ("What's here").
     const view = h('div', { class: 'townwrap' }, mapEl);
-    mv.paused = !!S.sheet;
+    const fighting = !!(S.battle && !S.battle.over);
+    mv.paused = !!S.sheet || fighting;
+    if (fighting) { mv.held.clear(); if (mv.hero) mv.hero.path = []; }
+    const veil = mapEl.querySelector('#fightveil'); if (veil) veil.hidden = !fighting;
     requestAnimationFrame(() => { mv.resize(); mv.start(); updatePlaceBar(); });
     return view;
   }
@@ -772,11 +798,17 @@
     return h('div', null,
       h('h2', null, 'Beyond the gate'),
       h('p', { class: 'muted' }, 'Pick a place to hunt. Each search finds one creature.' + (S.me.energy && S.me.energy.cost.fight ? ` A hunt costs ${S.me.energy.cost.fight} energy; mining, fishing and crafting cost ${S.me.energy.cost.gather} per try.` : '')),
-      h('div', { class: 'list' }, S.content.zones.map(z => {
-        const locked = S.me.level < z.minLevel;
-        return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, h('b', null, z.name), h('span', { class: 'muted small' }, locked ? `Requires level ${z.minLevel}` : `${z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ` : ''}${z.blurb}`), gatherInfo(z, locked)),
-          h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, title: S.me.energy && S.me.energy.cost.fight ? `Costs ${S.me.energy.cost.fight} energy` : null, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt')));
+      h('div', { class: 'zones' }, S.content.zones.map(z => {
+        const locked = S.me.level < z.minLevel, lv = S.me.level;
+        const fit = !locked && z.levels && lv >= z.levels[0] && lv <= z.levels[1];
+        const easy = !locked && z.levels && lv > z.levels[1] + 3;
+        return h('div', { class: `zone biome-${z.biome || 'fen'}` + (locked ? ' locked' : '') + (fit ? ' fit' : '') + (easy ? ' easy' : '') },
+          h('div', { class: 'zband', 'aria-hidden': 'true' }),
+          h('div', { class: 'meta' },
+            h('div', { class: 'zhead' }, h('b', null, z.name), fit ? h('span', { class: 'zbadge' }, 'Your level') : easy ? h('span', { class: 'zbadge dim' }, 'Easy now') : null),
+            h('span', { class: 'zlv' }, locked ? `Opens at level ${z.minLevel}` : z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ${capw(z.biome || '')}` : capw(z.biome || '')),
+            locked ? null : h('span', { class: 'muted small' }, z.blurb), gatherInfo(z, locked)),
+          h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, title: S.me.energy && S.me.energy.cost.fight ? `Costs ${S.me.energy.cost.fight} energy` : null, onclick: () => send({ t: 'fight.start', zone: z.id }) }, locked ? 'Locked' : 'Hunt')));
       })),
       S.me.hp <= 0 ? h('p', { class: 'muted', style: 'margin-top:12px' }, "You're knocked out. Rest at the inn first.") : null);
   }
@@ -793,16 +825,18 @@
     if (!list) return { ready: R.spotsPerZone, total: R.spotsPerZone };
     return { ready: list.filter(s => s.left > 0 || (s.refillAt && Date.now() >= s.refillAt)).length, total: R.spotsPerZone };
   }
+  const hasTool = kind => Object.entries(S.me.inventory || {}).some(([id, n]) => { const it = item(id); return n > 0 && it.type === 'tool' && it.tool === kind; });
   function gatherInfo(z, locked) {
     const g = gatherHere(z);
     if (!g || locked) return null;
     const low = S.me.job.level < g.jobLevel, sp = spotsReady(z.id, g.kind);
+    if (!hasTool(g.kind)) return h('span', { class: 'muted small gather-info' }, `Buy a ${g.kind === 'mining' ? 'pickaxe' : 'fishing rod'} from the trader to start.`);
     return h('span', { class: 'muted small gather-info' }, low ? `${GATHER_KIND[g.kind].spot} need ${S.me.job.name} level ${g.jobLevel}` : `${GATHER_KIND[g.kind].spot} ready: ${sp.ready}/${sp.total}`);
   }
   function gatherButton(z, locked) {
     const g = gatherHere(z);
-    if (!g) return null;
-    const off = locked || S.me.hp <= 0 || S.me.job.level < g.jobLevel;
+    if (!g || locked) return null;
+    const off = S.me.hp <= 0 || S.me.job.level < g.jobLevel || !hasTool(g.kind);
     return h('span', { class: 'btnrow', style: 'display:inline-flex;gap:6px' },
       h('button', { class: 'btn sm', disabled: off, onclick: () => send({ t: 'gather.start', zone: z.id }) }, GATHER_KIND[g.kind].verb),
       h('button', { class: 'btn sm', disabled: off, title: 'Quick mode: the simple tap bar, with a smaller bonus', onclick: () => send({ t: 'gather.start', zone: z.id, quick: true }) }, 'Quick'));
@@ -922,6 +956,9 @@
   // Space plays the minigame on PC (and doesn't scroll the page)
   function gatherKey(e, down) {
     const g = S.gather;
+    if (down && e.key === 'Enter' && !e.repeat && g && g.result && !g.game.brew && !g.game.smith && S.sheet === 'gather' && !e.target.closest('input,textarea,select')) {
+      e.preventDefault(); send({ t: 'gather.start', zone: g.game.zone }); return;
+    }
     if (e.code !== 'Space' || !g || g.sent || g.result || S.sheet !== 'gather') return;
     e.preventDefault();
     if (e.repeat) return;
@@ -965,9 +1002,8 @@
       S.me.job ? bar('xp', S.me.job.xp, S.me.job.xpNext, `${S.me.job.name} level ${S.me.job.level}`) : null,
       h('p', { class: 'muted small' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
       h('div', { class: 'btnrow', style: 'margin-top:12px' },
-        h('button', { class: 'btn', onclick: () => { S.gather = null; close(); } }, 'Done'),
-        h('button', { class: 'btn', onclick: () => send({ t: 'gather.start', zone: g.game.zone, quick: true }) }, 'Quick'),
-        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again`)));
+        h('button', { class: 'btn', title: 'Quick mode: the simple tap bar, with a smaller bonus', onclick: () => send({ t: 'gather.start', zone: g.game.zone, quick: true }) }, 'Quick'),
+        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again (Enter)`)));
   }
   function gatherVerdict(r) {
     const b = t => h('b', { class: 'gold' }, t + ' ');
@@ -1156,62 +1192,195 @@
     return h('p', { class: 'small', style: 'margin-top:8px' }, h('b', { class: 'gold' }, item(e.id).name), e.fights > 0 ? ` · ${e.fights} fights left` : ' · wears off at your next fight');
   }
 
+  // ---------- battle screen (Lantern & Wood v2 layout) ----------
+  // A painted scene (hero left, creatures right, nameplates, turn order), a result card when it ends,
+  // and an action bar with keys: Space/A attack, 1-0 skills, I item, E tame, G guard, F flee, Tab next target.
+  const SKILL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+  const BIOME_OF = id => ((S.content && S.content.zones.find(z => z.id === id)) || {}).biome || 'fen';
+  const battleItems = () => Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat && !item(id).elixir);
+  const RESULT_TEXT = {
+    victory: ['Victory!', 'The way is clear.'], tamed: ['Tamed!', 'A new companion joins you.'], escaped: ['It got away', 'The creature slipped off into the wild.'],
+    fled: ['You got away', 'You live to fight another day.'], defeat: ['Defeated', 'You were carried back to rest.'],
+  };
+  // why a skill can't be pressed right now (short label), or ''
+  function skillWait(sk) {
+    const b = S.battle, round = b.round || 1, readyAt = b.readyAt || {};
+    if (sk.once && (b.used || []).includes(sk.id)) return 'Used';
+    if (round < (sk.fromRound || 1)) return `R${sk.fromRound}`;
+    if (round < (readyAt[sk.id] || 0)) return `${readyAt[sk.id] - round}`;
+    if (S.me.mp < sk.mp) return 'MP';
+    return '';
+  }
+  function useSkill(sk) {
+    const b = S.battle; if (!b || !b.yourTurn || skillWait(sk)) return;
+    const mate = b.group && S.ally && b.party.find(a => a.name === S.ally);
+    const onMate = !!mate && sk.target === 'self' && !!(sk.heal || sk.cleanse || sk.ally) && (!mate.down || !!sk.revive);
+    act({ type: 'skill', skill: sk.id, target: S.target, ally: onMate ? mate.name : undefined });
+  }
+  function cycleTarget(dir = 1) {
+    const live = (S.battle && S.battle.foes.filter(f => f.hp > 0)) || [];
+    if (live.length < 2) return;
+    const i = live.findIndex(f => f.key === S.target);
+    S.target = live[(i + dir + live.length) % live.length].key; render();
+  }
+  function battleRewards(b) {
+    const out = [];
+    for (const line of b.log) {
+      let m;
+      if ((m = /^Victory! \+(\d+) XP, \+(\d+) gold/.exec(line))) { out.push(['xp', `+${m[1]} XP`], ['gold', `+${m[2]} gold`]); }
+      else if ((m = /^Found: (.*)\.$/.exec(line))) m[1].split(', ').forEach(t => out.push(['loot', t]));
+      else if ((m = /short (\d+) gold and (\d+) XP/.exec(line))) out.push(['lost', `-${m[1]} gold`], ['lost', `-${m[2]} XP`]);
+      else if (/^You reached level/.test(line)) out.push(['level', line.replace(/^You reached /, '').replace(/[.!].*$/, '!').replace(/^l/, 'L')]);
+    }
+    return out;
+  }
+  function logClass(line) {
+    if (/^(Victory|You reached level|Your path deepens)/.test(line)) return 'good';
+    if (/^Found:|joins you|tamed/i.test(line)) return 'loot';
+    if (/^Critical/.test(line)) return 'crit';
+    if (/hits you|You take|you for \d|fallen|You fall|knocked out/.test(line)) return 'hurt';
+    if (/recover|mends|heal/i.test(line)) return 'heal';
+    if (/^You /.test(line)) return 'mine';
+    return '';
+  }
   function battleView() {
     const b = S.battle, m = S.me;
     const live = b.foes.filter(f => f.hp > 0);
     if (!live.find(f => f.key === S.target)) S.target = live[0] && live[0].key;
-    const consumables = Object.entries(m.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat);
     const pills = fx => fx.map(e => h('span', { class: 'pill fx' + (e.bad ? ' bad' : ' good'), title: S.content.effects[e.id].desc }, `${e.name} ${e.turns}`));
-    const foeCard = f => h('div', { class: 'card foe-mini' + (f.hp <= 0 ? ' down' : '') + (f.key === S.target && !b.over ? ' targeted' : ''),
-      role: f.hp > 0 ? 'button' : null, tabindex: f.hp > 0 ? 0 : null, 'aria-pressed': f.key === S.target,
-      onclick: f.hp > 0 ? () => { S.target = f.key; render(); } : null },
-      h('div', { class: 'portrait' + (f.boss ? ' boss' : '') }, f.name[0]),
-      h('div', { class: 'foe-info' },
-        h('div', { class: 'row' }, h('b', null, f.name), f.rank && f.rank !== 'normal' ? h('span', { class: 'pill' + (f.rank === 'boss' ? ' fx bad' : '') }, f.rank === 'boss' ? 'Boss' : 'Elite') : null, h('span', { class: 'muted small' }, `Lv ${f.level}`)),
-        bar('hp', f.hp, f.maxHp, f.hp > 0 ? 'HP' : 'Defeated'),
-        f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null));
-    // group fights: one small card per player, with whose turn it is
-    // tap a teammate to aim heals, revives and items at them (tap yourself to clear)
+    const plateBar = (kind, cur, max) => h('div', { class: `pbar ${kind}` }, h('i', { style: `width:${max > 0 ? Math.max(0, Math.min(100, cur / max * 100)) : 0}%` }), h('span', null, `${Math.max(0, cur)} / ${max}`));
+    const foeEl = f => h('div', { class: 'bfoe' + (f.hp <= 0 ? ' down' : '') + (f.key === S.target && !b.over ? ' targeted' : '') + (f.boss || f.rank === 'boss' ? ' boss' : f.rank === 'elite' ? ' elite' : ''),
+      'data-unit': `foe:${f.key}`, role: f.hp > 0 && !b.over ? 'button' : null, tabindex: f.hp > 0 && !b.over ? 0 : null, 'aria-pressed': f.key === S.target, 'aria-label': `${f.name}, level ${f.level}, ${f.hp} of ${f.maxHp} HP`,
+      onclick: f.hp > 0 && !b.over ? () => { S.target = f.key; render(); } : null },
+      h('div', { class: 'plate' },
+        h('div', { class: 'pl-head' }, h('b', null, f.name), h('span', null, `Lv ${f.level}`),
+          f.rank && f.rank !== 'normal' ? h('span', { class: 'rank ' + f.rank }, f.rank === 'boss' ? 'Boss' : 'Elite') : null),
+        plateBar('hp', f.hp, f.maxHp),
+        f.effects.length ? h('div', { class: 'fxrow' }, pills(f.effects)) : null),
+      h('div', { class: 'body' }, h('span', null, f.name[0]), f.key === S.target && !b.over && live.length > 1 ? h('i', { class: 'aim', 'aria-hidden': 'true' }) : null));
+    // group fights: one small card per player; tap a teammate to aim heals, revives and items at them
     if (b.group && S.ally && !b.party.some(a => a.name === S.ally && !a.left)) S.ally = null;
     const allyCard = a => h('div', { class: 'card ally-mini' + (a.down ? ' fallen' : '') + (a.left ? ' down' : '') + (a.turn ? ' targeted' : '') + (S.ally === a.name ? ' chosen' : ''),
-      role: a.left ? null : 'button', tabindex: a.left ? null : 0, 'aria-pressed': S.ally === a.name,
+      'data-unit': a.you ? 'me' : `ally:${a.name}`, role: a.left ? null : 'button', tabindex: a.left ? null : 0, 'aria-pressed': S.ally === a.name,
       onclick: a.left ? null : () => { S.ally = a.you || S.ally === a.name ? null : a.name; render(); } },
       h('div', { class: 'row' }, h('b', null, a.you ? `${a.name} (you)` : a.name), h('span', { class: 'muted small' }, a.left ? 'Left' : a.down ? 'Down' : `Lv ${a.level}`)),
-      bar('hp', a.hp, a.maxHp, 'HP'),
+      plateBar('hp', a.hp, a.maxHp),
       a.pet ? h('span', { class: 'muted small' }, a.pet.down ? `${a.pet.name}: knocked out` : `${a.pet.name} ${a.pet.hp}/${a.pet.maxHp}`) : null,
       a.effects.length && !a.you ? h('div', { class: 'fxrow' }, pills(a.effects)) : null);
-    return h('div', null,
-      live.length > 1 && !b.over ? h('p', { class: 'muted small' }, 'Tap a creature to target it.') : null,
-      h('div', { class: 'foes' }, b.foes.map(foeCard)),
+    const order = (b.next || []).slice(0, 5);
+    const banner = b.over ? null
+      : b.aiPlays ? h('div', { class: 'bbanner wait' }, 'The party AI plays your turns')
+      : b.yourTurn ? h('div', { class: 'bbanner' }, h('b', null, 'Your turn'), h('span', null, S.ally ? `Heals and items go to ${S.ally}` : live.length > 1 ? 'Pick a target, then an action' : 'Choose an action'))
+      : h('div', { class: 'bbanner wait' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), b.turnOf ? `${b.turnOf}'s turn` : 'The creatures move...');
+    const res = b.over && (RESULT_TEXT[b.result] || RESULT_TEXT.escaped);
+    const rewards = b.over ? battleRewards(b) : [];
+    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` },
+      h('div', { class: 'bsky', 'aria-hidden': 'true' }), h('div', { class: 'bhills', 'aria-hidden': 'true' }), h('div', { class: 'bground', 'aria-hidden': 'true' }),
+      h('div', { class: 'border' }, h('span', { class: 'bround' }, `Round ${b.round}`),
+        order.length && !b.over ? [h('span', { class: 'olabel' }, 'Next'), order.map((n, i) => [i ? h('span', { class: 'ochev', 'aria-hidden': 'true' }, '›') : null,
+          h('span', { class: 'ochip' + (n === 'You' ? ' you' : b.group && b.party.some(a => a.name === n) ? ' ally' : '') }, n)])] : null),
+      h('div', { class: 'bfoes n' + Math.min(b.foes.length, 4) }, b.foes.map(foeEl)),
+      h('div', { class: 'bme' },
+      h('div', { class: 'bhero', 'data-unit': 'me' },
+        b.pet ? h('div', { class: 'bpet' + (b.pet.down ? ' down' : ''), 'data-unit': 'pet', title: b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp} HP` }, ico('paw')) : null,
+        raceSprite(m.race, 'bsprite')),
+      h('div', { class: 'plate me' },
+        h('div', { class: 'pl-head' }, h('b', null, m.name), h('span', null, `Lv ${m.level} ${m.title}`)),
+        plateBar('hp', m.hp, m.stats.hp), plateBar('mp', m.mp, m.stats.mp),
+        h('div', { class: 'fxrow' },
+          m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
+          m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
+          m.race === 'automaton' ? h('span', { class: 'pill' }, `Charge ${b.me.charge}/3`) : null,
+          b.pet ? h('span', { class: 'pill' + (b.pet.down ? ' fx bad' : '') }, b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp}`) : null,
+          b.spirit ? h('span', { class: 'pill fx good' }, 'Spirit beast') : null,
+          pills(b.me.effects)))),
+      banner,
+      res ? h('div', { class: 'bresult ' + b.result },
+        h('h2', null, res[0]), h('p', null, res[1]),
+        rewards.length ? h('div', { class: 'rewards' }, rewards.map(([k, t]) => h('span', { class: 'rw ' + k }, t))) : null,
+        h('div', { class: 'btnrow' },
+          h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town', h('kbd', null, 'Esc')),
+          b.place ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0 || b.result === 'defeat', onclick: huntAgain }, 'Hunt again', h('kbd', null, 'Enter'))),
+        m.hp > 0 && m.hp < m.stats.hp * 0.35 && !b.place ? h('p', { class: 'muted small', style: 'margin:8px 0 0' }, 'Your health is low. A Marsh Tonic or a bed at the inn would help.') : null) : null);
+    const can = b.yourTurn && !b.over;
+    const items = battleItems();
+    const tile = (label, key, icon, fn, opts = {}) => h('button', { class: 'atile' + (opts.cls ? ' ' + opts.cls : ''), disabled: !can || opts.off, title: opts.title || `${label} (${key})`, onclick: fn },
+      ico(icon), h('span', null, label), h('kbd', null, key), opts.badge != null ? h('em', null, String(opts.badge)) : null);
+    const skillTile = (sk, i) => {
+      const w = skillWait(sk);
+      return h('button', { class: 'stile' + (w ? ' wait' : ''), disabled: !can || !!w, onclick: () => useSkill(sk),
+        title: `${sk.name}: ${sk.desc} (${sk.mp} MP${sk.once ? ', once per fight' : sk.cd ? `, cooldown ${sk.cd}` : ''}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})` },
+        h('b', null, sk.name), h('span', null, `${sk.mp} MP`), i < SKILL_KEYS.length ? h('kbd', null, SKILL_KEYS[i]) : null,
+        w ? h('i', { class: 'cd' }, w === 'MP' ? 'No MP' : w === 'Used' ? 'Used' : w.startsWith('R') ? `Round ${w.slice(1)}` : `${w} turn${w === '1' ? '' : 's'}`) : null);
+    };
+    const bar = b.over ? null : h('div', { class: 'abar' },
+      h('button', { class: 'attack', disabled: !can, title: 'Attack (Space or A)', onclick: () => act({ type: 'attack', target: S.target }) }, ico('explore'), h('span', null, 'Attack'), h('kbd', null, 'Space')),
+      h('div', { class: 'atiles' },
+        tile('Item', 'I', 'potion', () => { S.sheet = 'battleItems'; render(); }, { off: !items.length, badge: items.reduce((a, [, n]) => a + n, 0) || null }),
+        tile('Tame', 'E', 'paw', () => act({ type: 'tame', target: S.target }), { title: 'Tame (E): weaken it first for a better chance' }),
+        tile('Guard', 'G', 'gear', () => act({ type: 'guard' }), { title: 'Guard (G): take much less damage for 2 turns' }),
+        b.pet && b.pet.together && !b.pet.down ? tile('Together', 'C', 'heart', () => act({ type: 'together', target: S.target }), { cls: 'gold', title: 'Together (C): bond 10 combo with your companion, once per fight' }) : null,
+        tile('Flee', 'F', 'out', () => act({ type: 'flee' }), { cls: 'flee' })),
+      h('div', { class: 'stiles' }, m.skills.length ? m.skills.map(skillTile) : h('p', { class: 'muted small' }, 'No skills yet.')));
+    return h('div', { class: 'battle' },
+      scene,
       b.group ? h('div', { class: 'party-strip' }, b.party.map(allyCard)) : null,
-      b.group && !b.over ? h('p', { class: 'muted small' }, S.ally ? `Heals and items go to ${S.ally}. Tap them again to aim at yourself.` : 'Tap a teammate to heal or revive them.') : null,
-      h('div', { class: 'turnbar small' },
-        h('span', { class: 'muted' }, `Round ${b.round} · `),
-        b.over ? h('span', null, 'Fight over') : b.aiPlays ? h('span', { title: 'Outside clan battles, the party AI plays the partner who joined' }, 'The party AI plays your turns') : b.yourTurn ? h('b', { class: 'gold' }, 'Your turn') : b.turnOf ? h('span', null, `${b.turnOf}'s turn`) : h('span', null, '...'),
-        b.next && b.next.length && !b.over ? h('span', { class: 'muted' }, `  ·  Next: ${b.next.slice(0, 4).join(', ')}`) : null),
-      h('div', { class: 'fxrow' },
-        m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
-        m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
-        m.race === 'automaton' ? h('span', { class: 'pill' }, `Charge ${b.me.charge}/3`) : null,
-        b.pet ? h('span', { class: 'pill' + (b.pet.down ? ' fx bad' : '') }, b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp} HP`) : null,
-        b.spirit ? h('span', { class: 'pill fx good' }, 'Spirit beast') : null,
-        pills(b.me.effects)),
-      h('div', { class: 'log', id: 'blog' }, b.log.map(line => h('p', null, line))),
-      b.over
-        ? h('div', { class: 'btnrow dock' },
-            h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town'),
-            b.place ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0 || b.result === 'defeat', onclick: () => { send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); } }, 'Hunt again'))
-        : h('div', { class: 'actions-grid dock' },
-            h('button', { class: 'btn primary', disabled: !b.yourTurn, onclick: () => act({ type: 'attack', target: S.target }) }, 'Attack'),
-            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => { S.sheet = 'skills'; render(); } }, `Skills (${m.skills.length})`),
-            h('button', { class: 'btn', disabled: !b.yourTurn || !consumables.length, onclick: () => { S.sheet = 'battleItems'; render(); } }, 'Item'),
-            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'tame', target: S.target }) }, 'Tame'),
-            h('button', { class: 'btn', disabled: !b.yourTurn, title: 'Brace: take much less damage for 2 turns (good against a big wind-up)', onclick: () => act({ type: 'guard' }) }, 'Guard'),
-            b.pet && b.pet.together && !b.pet.down ? h('button', { class: 'btn primary', disabled: !b.yourTurn, title: 'Bond 10 combo with your companion, once per fight', onclick: () => act({ type: 'together', target: S.target }) }, 'Together') : null,
-            h('button', { class: 'btn', disabled: !b.yourTurn, onclick: () => act({ type: 'flee' }) }, 'Flee')));
+      bar);
+  }
+  function huntAgain() { const b = S.battle; if (!b || b.place || S.me.hp <= 0 || b.result === 'defeat') return; send({ t: 'fight.leave' }); send({ t: 'fight.start', zone: b.zone }); }
+  // The fight's keys. Only on the battle screen, never while typing or with a window open.
+  addEventListener('keydown', e => {
+    const b = S.battle;
+    if (!b || S.tab !== 'explore' || S.sheet || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target; if (t && t.closest && t.closest('input, textarea, select')) return;
+    if (b.over) {
+      if (e.code === 'Enter' && !e.repeat) { e.preventDefault(); huntAgain(); }
+      else if (e.code === 'Escape') { e.preventDefault(); send({ t: 'fight.leave' }); S.tab = 'town'; }
+      return;
+    }
+    if (e.code === 'Tab') { e.preventDefault(); cycleTarget(e.shiftKey ? -1 : 1); return; }
+    if (e.repeat || !b.yourTurn) return;
+    const k = e.key.toLowerCase(), si = SKILL_KEYS.indexOf(e.key);
+    if (si >= 0) { const sk = S.me.skills[si]; if (sk) { e.preventDefault(); useSkill(sk); } return; }
+    if (e.code === 'Space' || k === 'a') { e.preventDefault(); act({ type: 'attack', target: S.target }); }
+    else if (k === 'i' && battleItems().length) { e.preventDefault(); S.sheet = 'battleItems'; render(); }
+    else if (k === 'e') { e.preventDefault(); act({ type: 'tame', target: S.target }); }
+    else if (k === 'g') { e.preventDefault(); act({ type: 'guard' }); }
+    else if (k === 'f') { e.preventDefault(); act({ type: 'flee' }); }
+    else if (k === 'c' && b.pet && b.pet.together && !b.pet.down) { e.preventDefault(); act({ type: 'together', target: S.target }); }
+  });
+  // Floating numbers: compare HP before and after each update and float the change over whoever it hit.
+  function battleFx(prev, prevMe) {
+    const b = S.battle;
+    if (!b || !prev || prev.zone !== b.zone || b.round < prev.round || !S.me || S.tab !== 'explore') return;
+    const pops = [];
+    for (const f of b.foes) { const o = prev.foes.find(x => x.key === f.key); if (o && o.hp !== f.hp) pops.push([`foe:${f.key}`, f.hp - o.hp]); }
+    if (prevMe && prevMe.hp !== S.me.hp) pops.push(['me', S.me.hp - prevMe.hp]);
+    if (b.pet && prev.pet && b.pet.hp !== prev.pet.hp) pops.push(['pet', b.pet.hp - prev.pet.hp]);
+    if (b.group && prev.party) for (const a of b.party) { const o = prev.party.find(x => x.name === a.name); if (o && !a.you && o.hp !== a.hp) pops.push([`ally:${a.name}`, a.hp - o.hp]); }
+    const crit = b.log.slice(-6).some(l => /^Critical/.test(l));
+    pops.forEach(([unit, d], i) => setTimeout(() => {
+      const el = document.querySelector(`[data-unit="${CSS.escape(unit)}"]`); if (!el) return;
+      const r = (el.querySelector('.body, .bsprite') || el).getBoundingClientRect();
+      const pop = h('div', { class: 'pop' + (d > 0 ? ' heal' : unit === 'me' || unit.startsWith('ally') ? ' ouch' : crit && unit.startsWith('foe') ? ' crit' : '') }, d > 0 ? `+${d}` : String(d));
+      pop.style.left = `${r.left + r.width / 2 + (Math.random() * 24 - 12)}px`; pop.style.top = `${r.top + Math.min(r.height * 0.35, 60)}px`;
+      document.body.append(pop); setTimeout(() => pop.remove(), 1100);
+      if (d < 0) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+    }, unit.startsWith('foe') ? 0 : 280 + i * 40));
+  }
+  // Outside a fight this is a read-only list of what you know and what's coming.
+  function skillBook() {
+    const m = S.me;
+    return h('div', null, h('h2', null, 'Skills'),
+      h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
+      h('div', { class: 'list' }, m.skills.map((sk, i) => h('div', { class: 'item' },
+        h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`)),
+        i < SKILL_KEYS.length ? h('kbd', { title: 'Key in a fight' }, SKILL_KEYS[i]) : null))),
+      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null);
   }
   function skillsSheet(close) {
     const m = S.me;
+    if (!S.battle || S.battle.over) return skillBook();
     const b = S.battle, round = b.round || 1, readyAt = b.readyAt || {};
     // why a skill can't be pressed right now (short label for the button), or ''
     const wait = sk => {
@@ -1244,7 +1413,7 @@
         id ? itemName(id) : h('b', null, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null),
         id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null);
     };
-    return h('div', null,
+    return h('div', { class: 'herocols' }, h('div', null,
       h('div', { class: 'hero-card' }, raceSprite(m.race, 'hero'),
         h('div', null, h('h2', null, m.name),
           h('p', { class: 'muted' }, `Level ${m.level} ${raceName(m.race)} ${m.title}`), h('p', { class: 'muted small' }, `${m.wins} victories`))),
@@ -1252,18 +1421,19 @@
       growthCards(),
       jobSection(),
       S.me.job ? null : elixirLine(),
-      h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
+      h('div', { class: 'section-title', id: 'statsec' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
       statAllocator(),
-      h('div', { class: 'section-title' }, 'Skills'),
-      h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
-      m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
-      h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
-      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + m.upcomingSkills.map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'In a fight'),
       h('div', { class: 'stats' }, stat('hp', 'Max HP'), stat('mp', 'Max MP'), stat('atk', 'Attack'), stat('matk', 'Spell power'),
         stat('def', s.armor != null ? `Defense (${s.armor} armor)` : 'Defense'), stat('mdef', s.ward != null ? `Ward (${s.ward} class)` : 'Magic defense'), stat('spd', 'Speed'),
         h('div', { class: 'stat' }, h('b', null, pct(s.dodge)), h('span', null, 'Dodge')),
-        h('div', { class: 'stat' }, h('b', null, pct(s.crit)), h('span', null, 'Critical'))),
+        h('div', { class: 'stat' }, h('b', null, pct(s.crit)), h('span', null, 'Critical')))),
+      h('div', null,
+      h('div', { class: 'section-title', style: 'margin-top:0' }, 'Skills'),
+      h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
+      m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
+      h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
+      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'Equipped'),
       h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
       h('div', { class: 'section-title' }, 'Companion with you'),
@@ -1290,8 +1460,9 @@
           h('div', { class: 'meta' }, h('b', null, `${S.content.monsters[e.id].name} egg`), h('span', { class: 'muted small' }, left > 0 ? `Hatches in ${Math.ceil(left / 60000)} min` : 'Ready to hatch!')),
           h('div', { class: 'actions' }, m.breeder ? h('button', { class: 'btn sm primary', disabled: left > 0, onclick: () => send({ t: 'stable.hatch', eid: e.eid }) }, 'Hatch') : h('span', { class: 'muted small' }, 'Needs a Breeder')));
       }))] : null,
-      h('button', { class: 'btn block', style: 'margin-top:24px', onclick: switchChar }, 'Switch character'),
-      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
+      h('div', { class: 'btnrow', style: 'margin-top:24px' },
+        h('button', { class: 'btn', onclick: switchChar }, 'Switch character'),
+        h('button', { class: 'btn', onclick: logout }, 'Sign out'))));
   }
 
   // ---------- growth: stat points, class, path ----------
@@ -1313,7 +1484,7 @@
     const spent = R.keys.some(k => m.alloc[k]);
     const hasDraught = (m.inventory[S.content.rules.resetItem] || 0) > 0;
     return h('div', null,
-      h('div', { class: 'list' }, rows),
+      h('div', { class: 'list alloc' }, rows),
       pendingTotal() ? h('div', { class: 'btnrow', style: 'margin-top:8px' },
         h('button', { class: 'btn', onclick: () => { S.spend = {}; render(); } }, 'Undo'),
         h('button', { class: 'btn primary', onclick: () => { send({ t: 'stats.spend', alloc: S.spend }); S.spend = {}; } }, `Confirm ${pendingTotal()} points`)) : null,
@@ -1353,11 +1524,11 @@
     return h('div', null,
       h('div', { class: 'section-title' }, 'Choose your job'),
       h('p', { class: 'muted small' }, 'Pick carefully: a character keeps its job for good. To try another job, make another character.'),
-      J.list.map(x => h('div', { class: 'card' },
+      h('div', { class: 'growgrid' }, J.list.map(x => h('div', { class: 'card' },
         h('h3', null, x.name, x.exclusive ? h('span', { class: 'muted small' }, '  · only ' + x.noun + 's') : null),
         h('p', { class: 'muted small' }, x.blurb),
         h('p', { class: 'small' }, `Makes: ${x.makes}${bonusFor(x.id) ? ` · Your race gets +${J.raceBonusPct}% XP here.` : ''}`),
-        h('button', { class: 'btn sm primary', onclick: () => { S.sheet = { job: x.id }; render(); } }, `Become ${/^[AEIOU]/.test(x.noun) ? 'an' : 'a'} ${x.noun}`))));
+        h('button', { class: 'btn sm primary', onclick: () => { S.sheet = { job: x.id }; render(); } }, `Become ${/^[AEIOU]/.test(x.noun) ? 'an' : 'a'} ${x.noun}`)))));
   }
   function jobSheet(id, close) {
     const x = S.content.jobs.list.find(j => j.id === id);
@@ -1373,24 +1544,27 @@
 
   const STAT_HELP = { str: 'weapon damage', agi: 'speed, dodge, crits', int: 'spell power, mana', vit: 'health, energy cap', dex: 'defense, energy refill', spi: 'mana, magic defense, healing', luk: 'drops, taming, crits' };
   const focusText = f => Object.entries(f).sort((a, b) => b[1] - a[1]).map(([k]) => S.content.rules.stats.names[k]).join(', ');
+  const growthFacts = rows => h('dl', { class: 'gfacts' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  const skillChips = list => list.map(x => h('span', { class: 'gchip' }, x.name, h('small', null, ` Lv ${x.level}`)));
   function growthCards() {
     const m = S.me;
     if (m.canChooseClass) return h('div', null,
       h('div', { class: 'section-title' }, 'Choose your class'),
       h('p', { class: 'muted small' }, 'This is for good. Each class gives bonus stats now and at every promotion.'),
-      S.content.classes.map(k => h('div', { class: 'card' },
+      h('div', { class: 'growgrid' }, S.content.classes.map(k => h('div', { class: 'card' },
         h('h3', null, k.name), h('p', { class: 'muted small' }, k.blurb),
-        h('p', { class: 'small' }, `Bonus stats go to: ${focusText(k.focus)} · Your skills: ${m.classPreview[k.id].map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
-        h('button', { class: 'btn sm primary', onclick: () => send({ t: 'class.choose', cls: k.id }) }, `Become a ${k.name}`))));
+        growthFacts([['Bonus stats', focusText(k.focus)], ['Skills', skillChips(m.classPreview[k.id])]]),
+        h('button', { class: 'btn sm primary', onclick: () => askConfirm(`Become a ${k.name}? You can't change class later.`, `Become a ${k.name}`, () => send({ t: 'class.choose', cls: k.id })) }, `Become a ${k.name}`)))));
     if (m.canChoosePath) {
       const k = S.content.classes.find(c => c.id === m.cls);
       return h('div', null,
         h('div', { class: 'section-title' }, 'Choose your path'),
         h('p', { class: 'muted small' }, 'Your path decides your looks and titles at 25, 50, 75 and 100. You also get one free stat reset.'),
-        k.paths.map(pt => h('div', { class: 'card' },
+        h('div', { class: 'growgrid' }, k.paths.map(pt => h('div', { class: 'card' },
           h('h3', null, pt.name), h('p', { class: 'muted small' }, pt.blurb),
-          h('p', { class: 'small' }, `${(pt.raceForms[m.race] || pt.forms).join(' → ')} · Bonus stats: ${focusText(pt.focus)} · Skills: ${m.pathPreview[pt.id].map(x => `${x.name} (Lv ${x.level})`).join(', ')}`),
-          h('button', { class: 'btn sm primary', onclick: () => send({ t: 'path.choose', path: pt.id }) }, `Walk the ${pt.name} path`))));
+          growthFacts([['Titles', h('span', { class: 'forms' }, (pt.raceForms[m.race] || pt.forms).map((f, i) => [i ? h('span', { class: 'arrow' }, '→') : null, h('span', { class: 'gchip' }, f)]))],
+            ['Bonus stats', focusText(pt.focus)], ['Skills', skillChips(m.pathPreview[pt.id])]]),
+          h('button', { class: 'btn sm primary', onclick: () => askConfirm(`Walk the ${pt.name} path? You can't change path later.`, `Walk the ${pt.name} path`, () => send({ t: 'path.choose', path: pt.id })) }, `Walk the ${pt.name} path`)))));
     }
     return null;
   }
@@ -1399,8 +1573,13 @@
   function bagView() {
     const m = S.me;
     const entries = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type) || (item(b[0]).level || 0) - (item(a[0]).level || 0));
+    const worn = slot => { const id = m.equipment[slot];
+      return h('div', { class: 'worn' + (id ? '' : ' empty') }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
+        id ? itemName(id) : h('b', { class: 'muted' }, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null,
+        id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null); };
     return h('div', null,
-      h('h2', null, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
+      h('h2', null, 'Gear'), h('div', { class: 'wornrow' }, EQUIP_SLOTS.map(worn)),
+      h('h2', { style: 'margin-top:18px' }, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
         const it = item(id);
         const canUse = (it.type === 'consumable' && !it.tame && !it.morsel && !it.treat) || it.type === 'scroll';
@@ -1417,9 +1596,9 @@
   // ---------- social: chat, players, market, clan ----------
   function socialView() {
     const sub = (id, label, onOpen) => h('button', { 'aria-pressed': S.socialTab === id, onclick: () => { S.socialTab = id; onOpen && onOpen(); render(); } }, label);
-    const body = { chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView, staff: staffView }[S.socialTab]();
+    const body = ({ chat: chatView, players: playersView, party: partyView, market: marketView, clan: clanView, staff: staffView }[S.socialTab] || chatView)();
     return h('div', null,
-      h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online ${S.online.length}`), sub('party', S.party ? `Party ${S.party.members.length}` : 'Party'),
+      h('div', { class: 'seg' }, sub('chat', 'Chat'), sub('players', `Online (${S.online.length})`), sub('party', S.party ? `Party (${S.party.members.length})` : 'Party'),
         sub('market', 'Trading post', () => send({ t: 'market.browse' })), sub('clan', 'Clan', () => send({ t: 'clan.list' })),
         S.staff ? sub('staff', 'Staff') : null),
       body);
@@ -1452,7 +1631,7 @@
   function playersView() {
     return h('div', { class: 'list' }, S.online.map(p => h('div', { class: 'item' },
       p.raceId ? h('div', { class: 'thumb' }, raceSprite(p.raceId)) : null,
-      h('div', { class: 'meta' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted small' }, ` [${p.clan}]`) : null),
+      h('div', { class: 'meta' }, h('b', null, p.name, p.clan ? h('span', { class: 'muted small' }, ` [${p.clan}]`) : null, p.name.toLowerCase() === S.me.name.toLowerCase() ? h('span', { class: 'muted small' }, ' (you)') : null),
         h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)),
       p.name.toLowerCase() === S.me.name.toLowerCase() ? null : h('div', { class: 'actions' },
         canInvite(p.name) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'party.invite', name: p.name }) }, 'Invite') : null,
@@ -1542,7 +1721,8 @@
     const P = S.party;
     if (!P) return h('div', null,
       h('p', { class: 'muted' }, 'Team up with up to 3 other players. When anyone in your party starts a fight, everyone on the same map who is free jumps in. Each of you takes your own turns.'),
-      h('p', { class: 'muted small' }, 'Invite someone from the Online list.'));
+      S.online.length > 1 ? [h('h3', null, 'Who\'s online'), playersView()]
+        : h('p', { class: 'muted small' }, 'No one else is online right now. Players you can invite show up here.'));
     const lead = P.leader === S.me.name;
     return h('div', null,
       h('p', { class: 'muted small' }, `Party of ${P.members.length}/${P.max}. Members on your map join your fights; the rest are marked away.`),
@@ -1570,7 +1750,7 @@
   function tradesView() {
     if (!S.tradesAsked) { S.tradesAsked = true; send({ t: 'trade.list' }); }
     const me = S.me.name.toLowerCase();
-    if (!S.trades.length) return null;
+    if (!S.trades.length) return [h('div', { class: 'section-title' }, 'Trade offers'), h('p', { class: 'muted small' }, 'No trade offers. To trade with someone, find them in the Online list and press Trade.')];
     return [h('div', { class: 'section-title' }, 'Trade offers'), h('div', { class: 'list' }, S.trades.map(t => {
       const incoming = t.recipient.toLowerCase() === me;
       return h('div', { class: 'item' },
@@ -1888,7 +2068,7 @@
       h('div', { class: 'section-title' }, 'Clan log'),
       K.log.length ? h('div', { class: 'log', style: 'max-height:220px' }, K.log.map(l => h('p', null, l.text))) : h('p', { class: 'muted' }, 'Nothing yet.'),
       h('button', { class: 'btn danger block', style: 'margin-top:12px', onclick: () => {
-        if (confirm(`Leave ${K.name}? You'll lose your Merit and must wait ${S.content.clan.cooldownDays} days to join another clan.`)) send({ t: 'clan.leave' });
+        askConfirm(`Leave ${K.name}? You'll lose your Merit and must wait ${S.content.clan.cooldownDays} days to join another clan.`, 'Leave the clan', () => send({ t: 'clan.leave' }));
       } }, 'Leave clan'));
   }
 
@@ -1934,8 +2114,8 @@
       leader && m.rank !== 'treasurer' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('treasurer') }, 'Make Treasurer (spends the treasury)') : null,
       leader && rankAtLeast(m.rank, 'officer') ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('member') }, 'Demote to Member') : null,
       rankAtLeast(K.me.rank, 'officer') && (K.loans || []).some(l => l.name === name) ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { send({ t: 'clan.armory.recall', name }); close(); } }, 'Recall their armory gear') : null,
-      leader ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { if (confirm(`Hand leadership of ${K.name} to ${name}?`)) { send({ t: 'clan.lead', name }); close(); } } }, 'Hand over leadership') : null,
-      h('button', { class: 'btn danger block', style: 'margin-top:8px', onclick: () => { if (confirm(`Remove ${name} from the clan?`)) { send({ t: 'clan.kick', name }); close(); } } }, 'Remove from clan'));
+      leader ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { askConfirm(`Hand leadership of ${K.name} to ${name}?`, 'Hand it over', () => send({ t: 'clan.lead', name })); } }, 'Hand over leadership') : null,
+      h('button', { class: 'btn danger block', style: 'margin-top:8px', onclick: () => { askConfirm(`Remove ${name} from the clan?`, 'Remove them', () => send({ t: 'clan.kick', name })); } }, 'Remove from clan'));
   }
 
   function clanCastle() {
@@ -2027,7 +2207,7 @@
         h('div', { class: 'actions' }, h('button', { class: 'btn sm danger', onclick: () => send({ t: 'clan.armory.recall', name: l.name }) }, 'Recall all')))))] : null,
       gear.length ? [h('div', { class: 'section-title' }, 'Give from your bag'), h('div', { class: 'list' }, gear.map(([id, n]) => h('div', { class: 'item' },
         h('div', { class: 'meta' }, h('b', null, `${item(id).name}${n > 1 ? ` ×${n}` : ''}`), h('span', { class: 'muted small' }, item(id).desc || '')),
-        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => { if (confirm(`Give ${item(id).name} to the clan armory? It will belong to the clan.`)) send({ t: 'clan.armory.give', item: id }); } }, 'Give')))))] : null);
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Give ${item(id).name} to the clan armory? It will belong to the clan.`, 'Give it', () => send({ t: 'clan.armory.give', item: id })); } }, 'Give')))))] : null);
   }
 
   function clanShop() {
@@ -2043,9 +2223,19 @@
   }
 
   // ---------- bottom sheets ----------
+  // An in-game "are you sure?" window (instead of the browser's grey confirm box).
+  function askConfirm(text, yes, fn) { const back = S.sheet; S.sheet = { confirm: { text, yes, fn, back } }; render(); }
+  function confirmSheet(c) {
+    const no = () => { S.sheet = c.back || null; render(); };
+    return h('div', null, h('h2', null, 'Are you sure?'), h('p', null, c.text),
+      h('div', { class: 'btnrow', style: 'margin-top:14px' }, h('button', { class: 'btn', onclick: no }, 'Cancel'),
+        h('button', { class: 'btn primary', onclick: () => { S.sheet = c.back || null; c.fn(); render(); } }, c.yes)));
+  }
+  function closeSheet() { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } if (S.sheet === 'gather' && S.gather && S.gather.result) S.gather = null; S.sheet = null; render(); }
   function sheetEl() {
-    const close = () => { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } S.sheet = null; render(); };
+    const close = closeSheet;
     let body;
+    const busy = S.battle && !S.battle.over && ['shop', 'bank'].includes(S.sheet) ? h('p', { class: 'busy' }, "You're in a fight. Finish it before you buy, sell or bank.") : null;
     if (S.sheet === 'shop') body = shopSheet();
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
     else if (S.sheet === 'skills') body = skillsSheet(close);
@@ -2068,9 +2258,11 @@
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
     else if (S.sheet.warning) body = h('div', null, h('p', { class: 'muted small' }, `A message from ${S.sheet.warning.from} of the Hollowmere staff`), h('h2', null, 'Warning'), h('p', null, S.sheet.warning.text));
     else if (S.sheet.partyInvite) body = partyInviteSheet(S.sheet.partyInvite, close);
+    else if (S.sheet.confirm) return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) { S.sheet = S.sheet.confirm.back || null; render(); } } },
+      h('div', { class: 'sheet small', role: 'alertdialog' }, confirmSheet(S.sheet.confirm)));
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
-      h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
+      h('div', { class: 'sheet', role: 'dialog' }, busy, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
   }
 
   // Bank: gold here is safe when you fall; a defeat takes 20% of the gold you carry.
@@ -2080,7 +2272,7 @@
     const val = () => Number(amt.value) || 0;
     return h('div', null, h('h2', null, S.bankName || 'The Bank'),
       h('p', { class: 'muted' }, `Gold in the bank is never lost. If you fall in a fight you lose ${loss}% of the gold you carry, so bank what you don't need on you.`),
-      h('div', { class: 'row', style: 'gap:16px;justify-content:flex-start' }, h('span', null, 'Carried: ', h('span', { class: 'gold' }, `${m.gold} g`)), h('span', null, 'In the bank: ', h('span', { class: 'gold' }, `${m.bank || 0} g`))),
+      h('div', { class: 'row', style: 'display:flex;gap:16px;justify-content:flex-start' }, h('span', null, 'Carried: ', h('span', { class: 'gold' }, `${m.gold} g`)), h('span', null, 'In the bank: ', h('span', { class: 'gold' }, `${m.bank || 0} g`))),
       h('label', null, 'Amount'), amt,
       h('div', { class: 'btnrow', style: 'margin-top:8px' },
         h('button', { class: 'btn sm primary', onclick: () => send({ t: 'bank.deposit', gold: val() }) }, 'Deposit'),
@@ -2091,9 +2283,12 @@
 
   function innSheet() {
     const m = S.me, cost = 2 * m.level;
+    const full = m.hp >= m.stats.hp && m.mp >= m.stats.mp, free = m.hp <= 0, fighting = !!(S.battle && !S.battle.over);
     return h('div', null, h('h2', null, S.innName || 'The Lantern Inn'),
-      h('p', { class: 'muted' }, m.hp <= 0 ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
-      h('button', { class: 'btn primary block', onclick: () => send({ t: 'town.rest' }) }, 'Rest'));
+      h('p', { class: 'muted' }, free ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
+      h('div', { class: 'innbars' }, bar('hp', m.hp, m.stats.hp, 'HP'), bar('mp', m.mp, m.stats.mp, 'MP')),
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: fighting || (full && !free) || (!free && m.gold < cost), onclick: () => send({ t: 'town.rest' }) },
+        fighting ? 'Finish your fight first' : full && !free ? "You're already rested" : !free && m.gold < cost ? `You need ${cost} gold` : free ? 'Rest (free)' : `Rest for ${cost} gold`));
   }
   // A pub: everyone inside can talk to each other, whatever clan they're in.
   // Only people in this building hear it.
@@ -2181,7 +2376,7 @@
         objectiveList(q),
         h('p', { class: 'small' }, q.ready ? `Go back to ${q.turnIn}${q.turnInMap ? ` in ${q.turnInMap}` : ''}.` : `Hand in to ${q.turnIn}${q.turnInMap ? ` (${q.turnInMap})` : ''}.`),
         rewardLine(q.rewards, null),
-        h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { if (confirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`)) send({ t: 'quest.abandon', id: q.id }); } }, 'Drop quest'))));
+        h('div', { class: 'qactions' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
     }
     if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
     return h('div', null, out);
@@ -2199,13 +2394,16 @@
     return h('div', null, h('h2', null, shopName), sh.blurb ? h('p', { class: 'muted small' }, sh.blurb) : null, h('p', { class: 'muted small' }, `You have ${S.me.gold} gold. Every shop buys anything from your Bag at ${Math.round(S.content.sellRate * 100)}%.`),
       h('div', { class: 'list' }, sh.items.map(iid => {
         const it = item(iid);
-        return h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(iid), h('span', { class: 'muted small', style: 'display:block' }, it.desc)),
-          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
+        const have = S.me.inventory[iid] || 0, stack = it.type === 'consumable';
+        return h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(iid), h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
+          h('div', { class: 'actions' },
+            stack ? h('button', { class: 'btn sm', disabled: S.me.gold < it.price * 5, title: `Buy 5 for ${it.price * 5} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 5, shop: id }) }, '×5') : null,
+            h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
       })));
   }
 
   function battleItemsSheet(close) {
-    const list = Object.entries(S.me.inventory).filter(([id]) => item(id).type === 'consumable' && !item(id).treat && !item(id).elixir);
+    const list = battleItems();
     return h('div', null, h('h2', null, 'Use an item'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
       h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc)),
       h('div', { class: 'actions' }, (() => {
