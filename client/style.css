@@ -533,3 +533,25 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
     radial-gradient(ellipse 26% 55% at 78% 100%, var(--sky1) 98%, transparent 100%), radial-gradient(ellipse 18% 40% at 98% 100%, var(--sky1) 98%, transparent 100%); }
 .rw.lost { color: #f2a090; }
 .atile em { right: auto; left: -4px; }
+
+/* ================= before the game: sign in, characters, create ================= */
+.gate { width: 100%; margin: 0 auto; padding: 24px 20px 40px; }
+.gate.narrow { max-width: 480px; } .gate.wide { max-width: 1180px; }
+.gate .hero-title { padding: 56px 0 22px; }
+.gate .hero-title img { display: block; margin: 0 auto 10px; filter: drop-shadow(0 0 14px rgba(232,184,74,.35)); }
+.gate .hero-title h1 { font-size: 40px; letter-spacing: .14em; text-transform: uppercase; text-shadow: 0 2px 0 #3a260d, 0 0 18px rgba(232,184,74,.3); }
+.gate > .card { padding: 22px; border: 2px solid var(--trim); box-shadow: 0 0 0 1px #3a260d, 0 18px 50px rgba(0,0,0,.5); }
+.gate .item .thumb { margin-right: 0; }
+.gate.wide .race-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.gate.wide .race-grid .card { padding: 10px; cursor: pointer; transition: border-color .15s, transform .15s; }
+.gate.wide .race-grid .card:hover { border-color: var(--gold); transform: translateY(-2px); }
+.gate.wide .race-art { height: 150px; }
+.gate.wide .race-info p.small { font-size: 12.5px; }
+.namebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: flex-end; gap: 12px; margin-top: 14px; padding: 12px 14px; border-radius: 8px;
+  background: linear-gradient(#33251a, #1e150d); border: 1.5px solid var(--trim); box-shadow: 0 -10px 24px rgba(0,0,0,.5); }
+.namebar > div { flex: 1; } .namebar .section-title { margin: 0 0 6px; }
+.namebar .btn { min-width: 220px; min-height: 42px; }
+.gate.wide > .btn { width: auto; display: inline-block; margin-right: 8px; }
+#app > .gate { overflow-y: auto; }
+.race-art { background: radial-gradient(ellipse 34% 9% at 50% 95%, rgba(0,0,0,.5), transparent 100%), radial-gradient(circle at 50% 38%, #3b4634, #1b1712 72%); border: 1px solid #3d2c1c; }
+.card.pick[aria-pressed="true"] .race-art { background: radial-gradient(ellipse 34% 9% at 50% 95%, rgba(0,0,0,.5), transparent 100%), radial-gradient(circle at 50% 38%, #6a5a30, #1b1712 72%); }

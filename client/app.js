@@ -558,8 +558,8 @@
     }
     const flat = fields.filter(Boolean).flatMap(f => (f && f.el ? [f.label, f.el] : [f]));
     const form = h('form', { onsubmit: e => { e.preventDefault(); onsubmit(); } }, note, ...flat, submit, err, ...extra);
-    return h('div', { class: 'screen' },
-      h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'sub' }, 'A lamp-lit town. A drowned frontier. Other wanderers.')),
+    return h('div', { class: 'screen gate narrow' },
+      h('div', { class: 'hero-title' }, h('img', { src: 'icon.svg', alt: '', width: 56, height: 56 }), h('h1', null, 'Hollowmere'), h('p', { class: 'sub' }, 'A lamp-lit town. A drowned frontier. Other wanderers.')),
       h('div', { class: 'card' }, form));
   }
 
@@ -605,11 +605,12 @@
   function playChar(id) { S.charId = String(id); store('hm.char', S.charId); send({ t: 'char.play', id }); render(); }
   function charsScreen() {
     const room = S.chars.length < S.charsMax;
-    return h('div', { class: 'screen', style: 'padding-bottom:32px' },
+    return h('div', { class: 'screen gate narrow' },
       h('h1', { style: 'margin-top:20px' }, 'Your characters'),
       h('p', { class: 'muted' }, `An account holds up to ${S.charsMax} characters. Each keeps its own gold, items, companions and bank: nothing moves between them.`),
       h('div', { class: 'list' }, S.chars.map(c => h('div', { class: 'item' },
-        h('div', { class: 'meta' }, h('b', null, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
+        c.raceId ? h('div', { class: 'thumb' }, raceSprite(c.raceId)) : null,
+        h('div', { class: 'meta', style: 'flex:1' }, h('b', null, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
         h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => playChar(c.id) }, 'Play'))))),
       room ? h('button', { class: 'btn block', style: 'margin-top:16px', onclick: () => { S.creating = true; S.createPick = { race: null, name: '' }; render(); } }, `New character (${S.chars.length}/${S.charsMax})`)
         : h('p', { class: 'muted small', style: 'margin-top:16px' }, `All ${S.charsMax} slots are used.`),
@@ -622,20 +623,22 @@
   function createScreen() {
     const c = S.creation, pick = S.createPick;
     const fmtBonus = b => Object.entries(b).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${(c.statNames && c.statNames[k]) || k.toUpperCase()}`).join(', ');
-    const name = h('input', { value: pick.name, maxlength: 16, placeholder: 'Your name', autocapitalize: 'words',
-      oninput: e => { pick.name = e.target.value; } });
+    const begin = () => { if (!pick.race) return; S.charId = null; send({ t: 'char.create', name: pick.name, race: pick.race }); };
+    const name = h('input', { id: 'newname', value: pick.name, maxlength: 16, placeholder: 'Your name', autocapitalize: 'words',
+      oninput: e => { pick.name = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') begin(); } });
     const ready = pick.race;
-    return h('div', { class: 'screen', style: 'padding-bottom:32px' },
+    return h('div', { class: 'screen gate wide' },
       h('h1', { style: 'margin-top:20px' }, 'Who are you?'),
       h('p', { class: 'muted' }, `Pick your people. Everyone starts as a Novice and chooses a class at level ${c.classLevel || 10}.`),
       h('div', { class: 'section-title' }, 'People'),
       h('div', { class: 'race-grid' }, c.races.map(r => h('div', { class: 'card pick race', role: 'button', tabindex: 0, 'aria-pressed': pick.race === r.id,
-        onclick: () => { pick.race = r.id; render(); } },
+        onclick: () => { pick.race = r.id; render(); const n = document.getElementById('newname'); if (n && !n.value) n.focus(); },
+        onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick.race = r.id; render(); } } },
         h('div', { class: 'race-art' }, raceSprite(r.id)),
         h('div', { class: 'race-info' }, h('h3', null, r.name), h('p', { class: 'muted small' }, r.blurb), h('span', { class: 'pill' }, fmtBonus(r.bonus)), h('p', { class: 'small' }, h('b', null, r.signature), ` · ${r.passive} ${r.twist}`))))),
-      h('div', { class: 'section-title' }, 'Name'), name,
-      h('button', { class: 'btn primary block', style: 'margin-top:16px', disabled: !ready,
-        onclick: () => { S.charId = null; send({ t: 'char.create', name: pick.name, race: pick.race }); } }, ready ? 'Begin' : 'Pick a people'),
+      h('div', { class: 'namebar' },
+        h('div', null, h('div', { class: 'section-title' }, ready ? `Name your ${raceName(pick.race) || c.races.find(r => r.id === pick.race).name}` : 'Name'), name),
+        h('button', { class: 'btn primary', disabled: !ready, onclick: begin }, ready ? 'Begin' : 'Pick your people first')),
       S.chars && S.chars.length ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { S.creating = false; render(); } }, 'Back to your characters') : null,
       h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
   }
