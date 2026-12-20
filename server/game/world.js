@@ -22,6 +22,7 @@ const Party = require('./party');
 const { Staff } = require('./admin');
 const { CustomItems } = require('./custom-items');
 const Quests = require('./quests');
+const Bounties = require('./bounties');
 
 const CHAT_MAX = 200;
 const CHAT_HISTORY = 40;
@@ -177,6 +178,7 @@ class World {
       party: p.ch ? this.partyView(p) : null,
       staff: this.staff.view(p),
       quests: p.ch ? this.quests.journal(p.ch) : null,
+      bounties: p.ch ? Bounties.view(p.ch, this.now()) : null,
       questMarks: p.ch && p.ch.pos ? this.questMarks(p) : null,
       content: p.ch ? null : this.creationContent(),
       defs: p.ch ? defsFor([...Object.keys(p.ch.inventory || {}), ...Object.values(p.ch.equipment || {}).filter(Boolean)]) : {},
@@ -413,7 +415,7 @@ function arrivalPoint(map, from) {
   return map.spawn();
 }
 
-const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'bank.deposit', 'bank.withdraw', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip', 'quest.accept', 'quest.finish', 'npc.talk',
+const BLOCKED_IN_BATTLE = new Set(['map.step', 'map.use', 'fight.start', 'town.rest', 'stats.spend', 'stats.reset', 'class.choose', 'path.choose', 'job.choose', 'gather.start', 'gather.finish', 'brew.start', 'brew.finish', 'forge.start', 'forge.finish', 'refine.start', 'refine.finish', 'gem.fuse', 'gem.set', 'gem.mend', 'bank.deposit', 'bank.withdraw', 'masterwork.forge', 'masterwork.restore', 'forge.salvage', 'job.train', 'shop.buy', 'shop.sell', 'inv.equip', 'inv.unequip', 'quest.accept', 'quest.finish', 'npc.talk', 'bounty.claim',
   'pet.active', 'pet.release', 'pet.stance', 'pet.feed', 'stable.store', 'stable.take', 'stable.buy', 'stable.breed', 'stable.hatch', 'market.list', 'market.listPet', 'market.buy', 'market.cancel', 'trade.offer', 'trade.accept', 'clan.donate', 'clan.shop.buy', 'clan.rest', 'clan.vault.put', 'clan.vault.take', 'clan.armory.give', 'clan.armory.borrow', 'clan.armory.return', 'order.post', 'order.accept', 'order.cancel']);
 
 function int(v, min, max, label) {
@@ -778,6 +780,7 @@ const HANDLERS = {
     const got = [], lost = [];
     for (const [id, n] of Object.entries(res.items)) (C.addItem(p.ch, id, n) ? got : lost).push(`${n} × ${ITEMS[id].name}`);
     const log = C.gainJobXp(p.ch, res.xp);
+    if (got.length) for (const line of Bounties.gathered(p.ch, g.kind, now)) log.push(line);
     let ambush = null;
     if (this.rng() < Gather.GATHER.ambush) {
       try { p.battle = Combat.startBattle(p.ch, g.zone, this.rng); p.ch.zone = g.zone; this.clans.onBattleStart(p); ambush = p.battle.foes.map(f => f.name).join(', '); } catch (e) { if (!(e instanceof C.GameError)) throw e; }
@@ -1414,6 +1417,13 @@ const HANDLERS = {
     for (const l of lines) p.send({ t: 'toast', message: l });
     this.sendDialog(p, npc, q.dialog.done ? [{ quest: q.name, text: q.dialog.done, done: true }] : []);
   },
+  // ---- bounties (bounties.js): optional, random, small rewards ----
+  'bounty.take'(p, { id }) { p.send({ t: 'toast', message: Bounties.take(p.ch, id, this.now()) }); },
+  'bounty.drop'(p, { id }) { Bounties.drop(p.ch, id, this.now()); },
+  'bounty.claim'(p, { id }) {
+    const lines = Bounties.claim(p.ch, id, this.now());
+    p.send({ t: 'toast', message: lines.join(' ') });
+  },
   'quest.abandon'(p, { id }) {
     questCall(() => this.quests.abandon(p.ch, String(id || '')));
     p.send({ t: 'toast', message: 'Quest dropped. You can take it again from the same person.' });
@@ -1470,7 +1480,7 @@ World.prototype.fightOver = function (p, b, goldBefore) {
   const say = b.group ? line => { b.notes = b.notes || {}; (b.notes[p.ch.name] = b.notes[p.ch.name] || []).push(line); } : null;
   this.clans.onBattleEnd(p, goldBefore, { say, xpShare: u && u.xpShare != null ? u.xpShare : 1 });
   if (b.result !== 'victory') return;
-  const questNews = this.quests.victory(p.ch, b.defeated, this.rng);
+  const questNews = [...this.quests.victory(p.ch, b.defeated, this.rng), ...Bounties.victory(p.ch, b.defeated, this.now())];
   if (questNews.length) { if (say) questNews.forEach(say); p.send({ t: 'toast', message: questNews.join(' ') }); }
   for (const id of (u ? u.loot : b.loot) || []) {
     const sc = Scrolls.ITEMS[id];

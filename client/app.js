@@ -99,7 +99,7 @@
         if (m.me) S.creating = false;
         S.me = m.me; S.clan = m.clan; S.battle = m.battle; S.party = m.party || null; S.creation = m.content || S.creation;
         S.staff = m.staff || null; if (!S.staff && S.socialTab === 'staff') S.socialTab = 'chat';
-        S.quests = m.quests || null; S.questMarks = m.questMarks || null; if (MV) MV.setMarks(S.questMarks);
+        S.quests = m.quests || null; S.bounties = m.bounties || null; S.questMarks = m.questMarks || null; if (MV) MV.setMarks(S.questMarks);
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
         battleFx(wasBattle, wasMe);
@@ -2528,7 +2528,32 @@
     }
     if (J.active.length) out.push(h('p', { class: 'muted small' }, 'More work: look for a yellow ! over people in town. A green ? means someone is waiting for you.'));
     if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
+    out.push(...bountyBoard());
     return h('div', null, out);
+  }
+  // Bounties: a few random jobs a day for a little gold, XP and sometimes an item. Taking one is optional.
+  function bountyBoard() {
+    const B = S.bounties; if (!B || !B.list.length) return [];
+    const left = Math.max(0, B.resetsAt - Date.now()), hrs = Math.floor(left / 3_600_000), mins = Math.floor(left / 60_000) % 60;
+    const fighting = S.battle && !S.battle.over;
+    return [
+      h('h2', { class: 'section-title', style: 'margin-top:18px' }, 'Bounties'),
+      h('p', { class: 'muted small' }, `Optional jobs for a little extra. Take any you like; only kills after you take one count. New bounties in ${hrs ? `${hrs} h ` : ''}${mins} min.`),
+      h('div', { class: 'bounties' }, B.list.map(b => {
+        const done = b.taken && b.have >= b.count;
+        const r = b.reward;
+        return h('div', { class: 'card bounty' + (b.claimed ? ' claimed' : done ? ' ready' : b.taken ? ' taken' : '') },
+          h('div', { class: 'q-head' }, h('b', null, b.text), b.claimed ? h('span', { class: 'pill' }, 'Done') : done ? h('span', { class: 'pill q-ok' }, 'Ready') : null),
+          b.taken && !b.claimed ? h('div', { class: 'bprog' }, h('i', { style: `width:${Math.floor(100 * Math.min(b.have, b.count) / b.count)}%` }), h('span', null, `${Math.min(b.have, b.count)} / ${b.count}`)) : null,
+          h('div', { class: 'q-rewards' }, h('span', { class: 'muted small' }, 'Reward:'),
+            h('span', { class: 'pill q-rew' }, `${r.gold} g`), h('span', { class: 'pill q-rew' }, `${r.xp} XP`),
+            r.item ? h('span', { class: 'pill q-rew' }, `${r.item.qty} × ${r.itemName}`) : null),
+          b.claimed ? null : h('div', { class: 'qactions' },
+            !b.taken ? h('button', { class: 'btn sm primary', onclick: () => send({ t: 'bounty.take', id: b.id }) }, 'Take bounty')
+              : done ? h('button', { class: 'btn sm primary', disabled: fighting, title: fighting ? 'Finish your fight first' : '', onclick: () => send({ t: 'bounty.claim', id: b.id }) }, 'Claim reward')
+              : h('button', { class: 'btn sm', onclick: () => send({ t: 'bounty.drop', id: b.id }) }, 'Drop')));
+      })),
+    ];
   }
 
   function visitorSheet(v) {

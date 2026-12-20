@@ -771,3 +771,13 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .sheet-x:hover { background: #3a2817; color: #fff3d0; }
 .sheet > .busy { margin-right: 38px; }
 .item .actions .btn.price { min-width: 64px; }
+/* bounties on the Quests page */
+.bounties { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.bounty { display: flex; flex-direction: column; margin: 0; }
+.bounty .qactions { margin-top: auto; }
+.bounty.taken { border-color: #8a6a35; }
+.bounty.ready { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(232,184,74,.35) inset; }
+.bounty.claimed { opacity: .55; }
+.bprog { position: relative; height: 16px; border-radius: 8px; background: #1a120b; border: 1px solid #4a3620; overflow: hidden; margin: 6px 0 2px; }
+.bprog i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(#7fb35a, #4d7f33); }
+.bprog span { position: relative; display: block; text-align: center; font: 700 11px/14px var(--body); color: #fff; text-shadow: 0 1px 1px #000; }
