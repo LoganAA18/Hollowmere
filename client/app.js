@@ -1493,7 +1493,8 @@
       const id = m.equipment[slot];
       return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
         id ? itemName(id) : h('b', null, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null),
-        id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null);
+        id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove')
+          : Object.keys(m.inventory).some(i => item(i).type === slot) ? h('button', { class: 'btn sm', onclick: () => { S.bagFilter = 'gear'; goTab('bag'); } }, 'Pick from Bag') : null);
     };
     return h('div', { class: 'herocols' }, h('div', null,
       h('div', { class: 'hero-card' }, raceSprite(m.race, 'hero'),
