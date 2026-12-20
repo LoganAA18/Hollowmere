@@ -667,3 +667,15 @@ button.btn:disabled { cursor: not-allowed; filter: grayscale(.85); opacity: .55;
 @media (prefers-reduced-motion: reduce) { .bscene.over.enter .bresult, .bscene.over.enter::after { animation: none; } }
 /* keyboard users: a clear gold ring on whatever has focus (mouse clicks don't show it) */
 button:focus-visible, a:focus-visible, [role="button"]:focus-visible, .zone:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 2px; }
+/* bag: rarity stripe, filters, upgrade notes */
+.baghead { display: flex; align-items: baseline; gap: 12px; margin-top: 18px; }
+.baghead .warn { color: #ff9a7a; }
+.bagseg { margin: 4px 0 10px; }
+.bagseg button:disabled { opacity: .4; }
+.bagitem { border-left: 3px solid var(--rar, #6b5236) !important; }
+.upnote { display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 9px; vertical-align: 1px; }
+.upnote.up { color: #9fe0a6; background: rgba(63,107,69,.25); border: 1px solid #3f6b45; }
+.upnote.down { color: #e6a08a; background: rgba(120,50,35,.2); border: 1px solid #7a4030; }
+.bagitem .meta > div:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; }
+.bagseg { display: inline-flex; }
+.bagseg button { flex: none; padding: 4px 16px; }

@@ -1452,7 +1452,8 @@
       h('div', { class: 'section-title', style: 'margin-top:0' }, 'Skills'),
       h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
       m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
-      h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
+      h('div', { class: 'list' }, m.skills.map((sk, i) => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`)),
+        i < SKILL_KEYS.length ? h('kbd', { title: 'Key in a fight' }, SKILL_KEYS[i]) : null))),
       m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'Equipped'),
       h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
@@ -1590,27 +1591,51 @@
   }
 
   // ---------- bag ----------
+  // which bag filter an item falls under
+  const bagKind = it => EQUIP_SLOTS.includes(it.type) ? 'gear' : (it.type === 'consumable' || it.type === 'scroll') ? 'use' : 'mats';
+  const STAT_WORD = { atk: 'Attack', def: 'Defense', hp: 'HP', mp: 'MP', str: 'STR', dex: 'DEX', agi: 'AGI', int: 'INT', vit: 'VIT', spi: 'Spirit', luk: 'Luck', crit: 'Critical', dodge: 'Dodge' };
+  // one headline stat per slot, to say plainly whether a piece beats what you wear
+  function upgradeNote(id) {
+    const it = item(id); if (!EQUIP_SLOTS.includes(it.type) || !it.stats) return null;
+    const wornId = S.me.equipment[it.type], w = wornId ? item(wornId).stats || {} : {};
+    const key = it.type === 'weapon' ? 'atk' : it.type === 'armor' ? 'def' : Object.keys(it.stats).sort((a, b) => it.stats[b] - it.stats[a])[0];
+    const diff = (it.stats[key] || 0) - (w[key] || 0);
+    if (!diff) return null;
+    return { up: diff > 0, text: `${diff > 0 ? '▲ +' : '▼ '}${diff} ${STAT_WORD[key] || key}${wornId ? ' vs worn' : ''}` };
+  }
   function bagView() {
     const m = S.me;
-    const entries = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type) || (item(b[0]).level || 0) - (item(a[0]).level || 0));
-    const worn = slot => { const id = m.equipment[slot];
-      return h('div', { class: 'worn' + (id ? '' : ' empty') }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
-        id ? itemName(id) : h('b', { class: 'muted' }, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null,
+    const all = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type) || (item(b[0]).level || 0) - (item(a[0]).level || 0));
+    const counts = { all: all.length, gear: 0, use: 0, mats: 0 };
+    all.forEach(([id]) => counts[bagKind(item(id))]++);
+    const filter = counts[S.bagFilter] ? S.bagFilter : 'all';
+    const entries = filter === 'all' ? all : all.filter(([id]) => bagKind(item(id)) === filter);
+    const chip = (id, label) => h('button', { 'aria-pressed': filter === id, disabled: !counts[id], onclick: () => { S.bagFilter = id; render(); } }, `${label} ${counts[id]}`);
+    const worn = slot => { const id = m.equipment[slot], r = id && rarityOf(id);
+      return h('div', { class: 'worn' + (id ? '' : ' empty'), style: r ? `border-color:${r.color}` : null }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
+        id ? itemName(id) : h('b', { class: 'muted' }, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : h('span', { class: 'muted small' }, 'Equip one from your bag below.'),
         id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null); };
+    const full = all.length >= 40;
     return h('div', null,
       h('h2', null, 'Gear'), h('div', { class: 'wornrow' }, EQUIP_SLOTS.map(worn)),
-      h('h2', { style: 'margin-top:18px' }, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
+      h('div', { class: 'baghead' }, h('h2', null, 'Bag'), h('span', { class: 'muted' + (full ? ' warn' : '') }, full ? '40 of 40 slots used. Your bag is full.' : `${all.length} of 40 slots used`)),
+      all.length ? h('div', { class: 'seg bagseg' }, chip('all', 'All'), chip('gear', 'Gear'), chip('use', 'Usable'), chip('mats', 'Materials')) : null,
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
-        const it = item(id);
+        const it = item(id), r = rarityOf(id);
         const canUse = (it.type === 'consumable' && !it.tame && !it.morsel && !it.treat) || it.type === 'scroll';
         const canEquip = EQUIP_SLOTS.includes(it.type);
-        return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, itemName(id, n > 1 ? ` ×${n}` : ''), h('span', { class: 'muted small' }, it.desc)),
+        const tooLow = canEquip && it.level && m.level < it.level;
+        const up = canEquip && !tooLow ? upgradeNote(id) : null;
+        return h('div', { class: 'item bagitem', style: r ? `--rar:${r.color}` : null },
+          h('div', { class: 'meta' }, h('div', null, itemName(id, n > 1 ? ` ×${n}` : ''),
+            up ? h('span', { class: 'upnote ' + (up.up ? 'up' : 'down') }, up.text) : null,
+            tooLow ? h('span', { class: 'upnote down' }, `Needs Lv ${it.level}`) : null),
+            h('span', { class: 'muted small' }, it.desc)),
           h('div', { class: 'actions' },
             canUse ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.use', item: id }) }, it.elixir ? 'Drink' : it.type === 'scroll' ? 'Read' : 'Use') : null,
-            canEquip ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.equip', item: id }) }, 'Equip') : null,
+            canEquip ? h('button', { class: 'btn sm' + (up && up.up ? ' primary' : ''), disabled: tooLow, title: tooLow ? `You need level ${it.level}` : null, onclick: () => send({ t: 'inv.equip', item: id }) }, 'Equip') : null,
             h('button', { class: 'btn sm', onclick: () => { S.sheet = { listItem: id }; render(); } }, 'Sell')));
-      })) : h('p', { class: 'muted' }, 'Empty.'));
+      })) : h('p', { class: 'muted' }, 'Your bag is empty. Monsters drop gear and materials, and the shops sell supplies.'));
   }
 
   // ---------- social: chat, players, market, clan ----------
@@ -2398,6 +2423,7 @@
         rewardLine(q.rewards, null),
         h('div', { class: 'qactions' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
     }
+    if (J.active.length) out.push(h('p', { class: 'muted small' }, 'More work: look for a yellow ! over people in town. A green ? means someone is waiting for you.'));
     if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
     return h('div', null, out);
   }
