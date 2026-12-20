@@ -280,6 +280,24 @@
       requestAnimationFrame(this._frame);
     }
 
+    // walk next to an NPC by the shortest path, then talk to them
+    walkToNpc(n) {
+      const h = this.hero; if (!h || !n) return false;
+      if (this.overview) this.setOverview(false);
+      let best = null;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const sx = n.x + dx, sy = n.y + dy;
+        if (sx === h.x && sy === h.y) { best = []; break; }
+        if (this.blocked(sx, sy)) continue;
+        const p = this.map.findPath(h.x, h.y, sx, sy);
+        if (p && (!best || p.length < best.length)) best = p;
+      }
+      if (!best) return false;
+      if (!best.length) this._talk(n); else { h.path = best; this.pendingTalk = n; }
+      return true;
+    }
+    // people on this map with a quest mark over them: [{ npc, mark }]
+    markedNpcs() { return this.npcs.filter(n => this.marks[n.key]).map(n => ({ npc: n, mark: this.marks[n.key] })); }
     _tap(e) {
       if (!this.map || !this.hero || this.paused) return;
       const { x: tx, y: ty } = this._tileAt(e);
@@ -287,18 +305,7 @@
       if (this.overview) this.setOverview(false);
       // tapping an NPC (or the tile above their feet) walks next to them, then talks
       const n = this.npcs.find(n => n.x === tx && (n.y === ty || n.y === ty + 1));
-      if (n) {
-        let best = null;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const sx = n.x + dx, sy = n.y + dy;
-          if (sx === h.x && sy === h.y) { best = []; break; }
-          if (this.blocked(sx, sy)) continue;
-          const p = this.map.findPath(h.x, h.y, sx, sy);
-          if (p && (!best || p.length < best.length)) best = p;
-        }
-        if (best) { if (!best.length) this._talk(n); else { h.path = best; this.pendingTalk = n; } }
-        return;
-      }
+      if (n) { this.walkToNpc(n); return; }
       if (tx === h.x && ty === h.y && this.opts.onAction) { this.opts.onAction(); return; }
       const p = this.map.findPath(h.x, h.y, tx, ty);
       if (p) { h.path = p; this.pendingTalk = null; }

@@ -479,6 +479,16 @@
     return h('button', { class: 'where', id: 'wherebtn', onclick: () => goTab('town') }, ico('pin'),
       h('span', null, h('b', null, where), h('span', null, S.battle && !S.battle.over ? 'In a fight' : S.map.place ? S.map.place.name : 'Out and about')));
   }
+  // someone on this map has a quest mark: offer to walk you there ('?' hand-ins first, then the nearest '!')
+  function questGuide() {
+    if (!MV || !MV.markedNpcs || !MV.hero || (S.battle && !S.battle.over)) return null;
+    const list = MV.markedNpcs(); if (!list.length) return null;
+    const dist = n => Math.abs(n.x - MV.hero.x) + Math.abs(n.y - MV.hero.y);
+    list.sort((a, b) => (a.mark === '?' ? 0 : 1) - (b.mark === '?' ? 0 : 1) || dist(a.npc) - dist(b.npc));
+    const { npc, mark } = list[0];
+    return h('button', { class: 'go quest-go', onclick: () => MV.walkToNpc(npc) }, ico('quests'),
+      h('span', null, h('b', null, `Talk to ${npc.name}`), h('span', null, mark === '?' ? 'Waiting for you (green ?)' : 'Has work for you (yellow !)')));
+  }
   function herePanel() {
       const pl = S.map.place;
       const go = (icon, title, sub, fn, main) => h('button', { class: 'go' + (main ? ' main' : ''), onclick: fn }, ico(icon), h('span', null, h('b', null, title), h('span', null, sub)));
@@ -486,6 +496,7 @@
         pl ? h('p', { class: 'placeblurb' }, `You're at ${pl.name}.`) : h('p', { class: 'placeblurb' }, 'Walk with W A S D or the arrow keys, or click where you want to go. Walk onto a door to go in. Scroll the mouse wheel to zoom.'),
         h('div', { class: 'acts' },
           pl ? go('pin', pl.text || `Enter ${pl.name}`, 'Press Enter', () => send({ t: 'map.use' }), true) : null,
+          questGuide(),
           S.battle && !S.battle.over ? go('explore', 'Back to the fight', 'Your fight is waiting', () => goTab('explore'), true)
             : go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
           go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
