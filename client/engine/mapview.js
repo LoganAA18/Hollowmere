@@ -296,6 +296,22 @@
       if (!best.length) this._talk(n); else { h.path = best; this.pendingTalk = n; }
       return true;
     }
+    // walk onto a place's door (any open tile of it) by the shortest path; arriving opens it as usual
+    walkToPlace(o) {
+      const h = this.hero; if (!h || !o || !this.map) return false;
+      if (this.overview) this.setOverview(false);
+      const r = this.map.objectTiles(o);
+      if (h.x >= r.x && h.y >= r.y && h.x < r.x + r.w && h.y < r.y + r.h) { if (this.opts.onAction) this.opts.onAction(); return true; }
+      let best = null;
+      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+        if (this.blocked(x, y)) continue;
+        const p = this.map.findPath(h.x, h.y, x, y);
+        if (p && (!best || p.length < best.length)) best = p;
+      }
+      if (!best) return false;
+      h.path = best; this.pendingTalk = null;
+      return true;
+    }
     // people on this map with a quest mark over them: [{ npc, mark }]
     markedNpcs() { return this.npcs.filter(n => this.marks[n.key]).map(n => ({ npc: n, mark: this.marks[n.key] })); }
     _tap(e) {

@@ -499,10 +499,29 @@
           questGuide(),
           S.battle && !S.battle.over ? go('explore', 'Back to the fight', 'Your fight is waiting', () => goTab('explore'), true)
             : go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
-          go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
-          go('market', "Odd Marten's Stall", 'Supplies, and he buys anything', () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); }),
-          go('gear', 'Bank', `${S.me.bank || 0} g kept safe`, () => { S.bankName = null; S.sheet = 'bank'; render(); }),
+          ...(onHomeMap() ? [
+            go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
+            go('market', "Odd Marten's Stall", 'Supplies, and he buys anything', () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); }),
+            go('gear', 'Bank', `${S.me.bank || 0} g kept safe`, () => { S.bankName = null; S.sheet = 'bank'; render(); }),
+          ] : nearbyPlaces().map(({ o, icon, sub }) => go(icon, o.name, sub, () => { if (MV && !MV.walkToPlace(o)) toast("Can't find a way there from here.", true); }))),
           go('trade', 'Market Board', 'Buy from and sell to players', () => goTab('social', 'market'))));
+  }
+  // Reedhaven keeps its quick links (they open straight away). In other towns the panel lists
+  // that town's own inn, bank and nearest shops, and a click walks you to the door.
+  function onHomeMap() { return !S.map.obj || S.map.id === 'reedhaven'; }
+  function nearbyPlaces() {
+    if (!S.map.obj || !MV || !MV.map || !MV.hero) return [];
+    const pr = o => Object.fromEntries((o.properties || []).map(p => [p.name, p.value]));
+    const hx = MV.hero.x, hy = MV.hero.y, T = MV.map.tilewidth;
+    const dist = o => Math.abs(o.x / T - hx) + Math.abs(o.y / T - hy);
+    const here = S.map.place && S.map.place.name;
+    const all = MV.map.objects('place').filter(o => o.name !== here).map(o => ({ o, p: pr(o) }));
+    const pick = (test, n) => all.filter(test).sort((a, b) => dist(a.o) - dist(b.o)).slice(0, n);
+    const out = [];
+    for (const { o } of pick(x => x.p.action === 'inn', 1)) out.push({ o, icon: 'town', sub: 'Rest and recover · walk there' });
+    for (const { o } of pick(x => x.p.action === 'shop' && x.p.shop === 'bank', 1)) out.push({ o, icon: 'gear', sub: `${S.me.bank || 0} g kept safe · walk there` });
+    for (const { o } of pick(x => x.p.action === 'shop' && x.p.shop !== 'bank', 2)) out.push({ o, icon: 'market', sub: 'Shop · walk there' });
+    return out;
   }
   function sideChat() {
     const key = S.chatChannel;
