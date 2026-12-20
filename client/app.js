@@ -186,7 +186,7 @@
   let toastTimer;
   function toast(text, bad) {
     const t = document.getElementById('toast');
-    t.textContent = text; t.className = 'show' + (bad ? ' bad' : '') + (S.battle && !S.battle.over && S.tab === 'explore' ? ' top' : '');
+    t.textContent = text; t.className = 'show' + (bad ? ' bad' : '') + ((S.battle && !S.battle.over && S.tab === 'explore') || document.querySelector('.namebar') ? ' at-top' : '');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 2600);
   }
 
@@ -262,7 +262,7 @@
       if (focusedId === 'pubbox') { const box = document.getElementById('pubbox'); box && box.focus(); }
     }
     if (S.tab === 'explore' && S.battle) { const log = document.getElementById('blog'); if (log) log.scrollTop = log.scrollHeight; }
-    const tst = document.getElementById('toast'); if (tst) tst.classList.toggle('top', !!(S.battle && !S.battle.over && S.tab === 'explore'));
+    const tst = document.getElementById('toast'); if (tst) tst.classList.toggle('at-top', !!(S.battle && !S.battle.over && S.tab === 'explore'));
   }
 
   function renderTabs() {
@@ -629,7 +629,7 @@
     const c = S.creation, pick = S.createPick;
     const fmtBonus = b => Object.entries(b).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${(c.statNames && c.statNames[k]) || k.toUpperCase()}`).join(', ');
     const begin = () => { if (!pick.race) return; S.charId = null; send({ t: 'char.create', name: pick.name, race: pick.race }); };
-    const name = h('input', { id: 'newname', value: pick.name, maxlength: 16, placeholder: 'Your name', autocapitalize: 'words',
+    const name = h('input', { id: 'newname', value: pick.name, maxlength: 16, placeholder: 'Your name (3 to 16 letters, numbers or _)', autocapitalize: 'words',
       oninput: e => { pick.name = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') begin(); } });
     const ready = pick.race;
     return h('div', { class: 'screen gate wide' },
