@@ -83,6 +83,20 @@ function open(file) {
       author TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL);
   `);
 
+  // email sign-up and account recovery (added 2026-12-20). The email is stored
+  // encrypted (email_enc) with a keyed fingerprint (email_hash) for lookups; see
+  // accounts/vault.js. Accounts made before this have no email until the player adds one.
+  try { db.exec('ALTER TABLE users ADD COLUMN email_enc TEXT'); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE users ADD COLUMN email_hash TEXT'); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email_hash) WHERE email_hash IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS account_codes (
+      user_id INTEGER NOT NULL, purpose TEXT NOT NULL, code_hash TEXT NOT NULL,
+      expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL, data TEXT,
+      PRIMARY KEY (user_id, purpose));
+  `);
+
   const q = {
     quests: db.prepare('SELECT * FROM quests ORDER BY created, id'),
     insertQuest: db.prepare('INSERT INTO quests (id, data, author, created, updated) VALUES (?, ?, ?, ?, ?)'),
@@ -92,6 +106,18 @@ function open(file) {
     updateCustomItem: db.prepare('UPDATE custom_items SET data = ?, updated = ? WHERE id = ?'),
     retireCustomItem: db.prepare('UPDATE custom_items SET retired = ?, updated = ? WHERE id = ?'),
     insertUser: db.prepare('INSERT INTO users (username, salt, hash, created) VALUES (?, ?, ?, ?)'),
+    insertEmailUser: db.prepare('INSERT INTO users (username, salt, hash, created, email_enc, email_hash) VALUES (?, ?, ?, ?, ?, ?)'),
+    userByEmail: db.prepare('SELECT * FROM users WHERE email_hash = ?'),
+    deleteUser: db.prepare('DELETE FROM users WHERE id = ?'),
+    setEmail: db.prepare('UPDATE users SET email_enc = ?, email_hash = ?, email_verified = ? WHERE id = ?'),
+    setEmailVerified: db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?'),
+    setPassword: db.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?'),
+    codeFor: db.prepare('SELECT * FROM account_codes WHERE user_id = ? AND purpose = ?'),
+    putCode: db.prepare('INSERT OR REPLACE INTO account_codes (user_id, purpose, code_hash, expires, tries, sent, data) VALUES (?, ?, ?, ?, 0, ?, ?)'),
+    codeTried: db.prepare('UPDATE account_codes SET tries = tries + 1 WHERE user_id = ? AND purpose = ?'),
+    deleteCode: db.prepare('DELETE FROM account_codes WHERE user_id = ? AND purpose = ?'),
+    deleteCodesFor: db.prepare('DELETE FROM account_codes WHERE user_id = ?'),
+    deleteSessionsFor: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
     userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM users WHERE id = ?'),
     setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),

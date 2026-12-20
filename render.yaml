@@ -11,6 +11,14 @@ services:
         value: 22.13.0
       - key: DB_FILE
         value: /var/data/hollowmere.db
+      # account vault: encrypts stored emails (accounts/vault.js). Render makes a random value once.
+      - key: HOLLOWMERE_VAULT_KEY
+        generateValue: true
+      # account emails (sign-up codes, password resets) via Resend; fill these in on Render
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
     disk:
       name: hollowmere-data
       mountPath: /var/data

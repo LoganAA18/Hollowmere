@@ -126,13 +126,13 @@ test('bad input is refused with a clear message', () => {
 });
 
 test('the map editor and item editor pages are locked to admins', async () => {
-  const app = createServer({ dbFile: ':memory:' });
+  const app = createServer({ dbFile: ':memory:', mailer: { live: false, send: async () => {} } });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://localhost:${app.server.address().port}`;
   const post = (route, body, headers = {}) => fetch(`${base}/api/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   try {
-    const player = (await (await post('register', { username: 'Pat', password: 'password1' })).json()).token;
-    const admin = (await (await post('register', { username: 'Ada', password: 'password1' })).json()).token;
+    const player = (await (await post('verify', { username: 'Pat', code: (await (await post('register', { username: 'Pat', email: 'pat@example.com', password: 'password1' })).json()).devCode })).json()).token;
+    const admin = (await (await post('verify', { username: 'Ada', code: (await (await post('register', { username: 'Ada', email: 'ada@example.com', password: 'password1' })).json()).devCode })).json()).token;
     app.store.q.setRole.run('admin', app.store.q.userByName.get('Ada').id);
     const page = (p, token) => fetch(base + p, { headers: token ? { Cookie: `hm_token=${encodeURIComponent(token)}` } : {}, redirect: 'manual' });
     for (const p of ['/editor/', '/editor/editor.js', '/EDITOR/index.html', '/items/', '/items/items.js', '/play/', '/maps/../editor/']) {

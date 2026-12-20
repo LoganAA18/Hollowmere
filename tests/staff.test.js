@@ -185,12 +185,12 @@ test('teleport, goto and summon move players between maps', () => {
 });
 
 test('banned accounts cannot sign in', async () => {
-  const app = createServer({ dbFile: ':memory:' });
+  const app = createServer({ dbFile: ':memory:', mailer: { live: false, send: async () => {} } });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://localhost:${app.server.address().port}`;
   const post = (route, body) => fetch(`${base}/api/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
-    assert.equal((await post('register', { username: 'Trouble', password: 'password1' })).status, 200);
+    assert.equal((await post('register', { username: 'Trouble', email: 'trouble@example.com', password: 'password1' })).status, 200);
     const u = app.store.q.userByName.get('Trouble');
     app.store.q.setBan.run(-1, 'griefing', u.id);
     const r = await post('login', { username: 'Trouble', password: 'password1' });

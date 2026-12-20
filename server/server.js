@@ -6,16 +6,22 @@ const { WebSocketServer } = require('ws');
 const DB = require('./db');
 const { World } = require('./game/world');
 const { GameError } = require('./game/character');
+const Vault = require('./accounts/vault');
+const { createMailer } = require('./accounts/mailer');
+const { createAccounts } = require('./accounts/accounts');
 
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.tsj': 'application/json', '.tmj': 'application/json' };
 
-function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'hollowmere.db') } = {}) {
+function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'hollowmere.db'), mailer = createMailer(), onMail = null, env = process.env } = {}) {
   if (dbFile !== ':memory:') fs.mkdirSync(path.dirname(dbFile), { recursive: true });
   const store = DB.open(dbFile);
   const world = new World(store);
+  const vault = Vault.createVault(Vault.loadMasterKey({ dbFile, env }));
+  if (!mailer.live && (env.NODE_ENV === 'production' || env.RENDER)) console.warn('Hollowmere: no mail provider set (RESEND_API_KEY + MAIL_FROM). Sign-up codes show on screen and password resets cannot reach players.');
+  const accounts = createAccounts({ store, vault, mailer, staff: world.staff, issue: id => issue(id), onMail });
   const ticker = setInterval(() => world.tick(), 1000); // group fight turn timer
   ticker.unref();
   const attempts = new Map(); // ip -> { n, reset }
@@ -46,23 +52,8 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
     if (rateLimited(req.socket.remoteAddress)) return json(res, 429, { error: 'Too many tries. Wait a minute.' });
     let body;
     try { body = await readBody(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
-    const username = String(body.username || '').trim();
-    const password = String(body.password || '');
-    if (route === 'register') {
-      if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return json(res, 400, { error: 'Usernames are 3 to 20 letters, numbers or underscores.' });
-      if (password.length < 8 || password.length > 200) return json(res, 400, { error: 'Passwords need at least 8 characters.' });
-      if (store.q.userByName.get(username)) return json(res, 409, { error: 'That username is taken.' });
-      const { salt, hash } = DB.hashPassword(password);
-      const r = store.q.insertUser.run(username, salt, hash, Date.now());
-      return json(res, 200, issue(Number(r.lastInsertRowid)));
-    }
-    if (route === 'login') {
-      const u = store.q.userByName.get(username);
-      if (!u || !DB.checkPassword(password, u.salt, u.hash)) return json(res, 401, { error: 'Wrong username or password.' });
-      const ban = world.staff.banOf(u.id);
-      if (ban) return json(res, 403, { error: world.staff.banText(ban) });
-      return json(res, 200, issue(u.id));
-    }
+    const done = accounts.handle(route, body);
+    if (done) return json(res, done.status, done.body);
     if (route === 'logout') {
       if (body.token) store.q.deleteSession.run(DB.hashToken(body.token));
       return json(res, 200, { ok: true });
