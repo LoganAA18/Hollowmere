@@ -186,7 +186,7 @@
   let toastTimer;
   function toast(text, bad) {
     const t = document.getElementById('toast');
-    t.textContent = text; t.className = 'show' + (bad ? ' bad' : '');
+    t.textContent = text; t.className = 'show' + (bad ? ' bad' : '') + (S.battle && !S.battle.over && S.tab === 'explore' ? ' top' : '');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 2600);
   }
 
@@ -482,6 +482,7 @@
     if (!S.me || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     // Escape closes the open window (even from inside its text boxes), or leaves the chat box.
     if (e.code === 'Escape') {
+      if (S.sheet && S.sheet.confirm) { e.preventDefault(); S.sheet = S.sheet.confirm.back || null; render(); return; }
       if (S.sheet && !S.gather) { e.preventDefault(); closeSheet(); return; }
       if (document.activeElement && document.activeElement.closest('input, textarea')) { document.activeElement.blur(); return; }
     }
@@ -2057,7 +2058,7 @@
       h('div', { class: 'section-title' }, 'Clan log'),
       K.log.length ? h('div', { class: 'log', style: 'max-height:220px' }, K.log.map(l => h('p', null, l.text))) : h('p', { class: 'muted' }, 'Nothing yet.'),
       h('button', { class: 'btn danger block', style: 'margin-top:12px', onclick: () => {
-        if (confirm(`Leave ${K.name}? You'll lose your Merit and must wait ${S.content.clan.cooldownDays} days to join another clan.`)) send({ t: 'clan.leave' });
+        askConfirm(`Leave ${K.name}? You'll lose your Merit and must wait ${S.content.clan.cooldownDays} days to join another clan.`, 'Leave the clan', () => send({ t: 'clan.leave' }));
       } }, 'Leave clan'));
   }
 
@@ -2103,8 +2104,8 @@
       leader && m.rank !== 'treasurer' ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('treasurer') }, 'Make Treasurer (spends the treasury)') : null,
       leader && rankAtLeast(m.rank, 'officer') ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => setRank('member') }, 'Demote to Member') : null,
       rankAtLeast(K.me.rank, 'officer') && (K.loans || []).some(l => l.name === name) ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { send({ t: 'clan.armory.recall', name }); close(); } }, 'Recall their armory gear') : null,
-      leader ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { if (confirm(`Hand leadership of ${K.name} to ${name}?`)) { send({ t: 'clan.lead', name }); close(); } } }, 'Hand over leadership') : null,
-      h('button', { class: 'btn danger block', style: 'margin-top:8px', onclick: () => { if (confirm(`Remove ${name} from the clan?`)) { send({ t: 'clan.kick', name }); close(); } } }, 'Remove from clan'));
+      leader ? h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => { askConfirm(`Hand leadership of ${K.name} to ${name}?`, 'Hand it over', () => send({ t: 'clan.lead', name })); } }, 'Hand over leadership') : null,
+      h('button', { class: 'btn danger block', style: 'margin-top:8px', onclick: () => { askConfirm(`Remove ${name} from the clan?`, 'Remove them', () => send({ t: 'clan.kick', name })); } }, 'Remove from clan'));
   }
 
   function clanCastle() {
@@ -2196,7 +2197,7 @@
         h('div', { class: 'actions' }, h('button', { class: 'btn sm danger', onclick: () => send({ t: 'clan.armory.recall', name: l.name }) }, 'Recall all')))))] : null,
       gear.length ? [h('div', { class: 'section-title' }, 'Give from your bag'), h('div', { class: 'list' }, gear.map(([id, n]) => h('div', { class: 'item' },
         h('div', { class: 'meta' }, h('b', null, `${item(id).name}${n > 1 ? ` ×${n}` : ''}`), h('span', { class: 'muted small' }, item(id).desc || '')),
-        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => { if (confirm(`Give ${item(id).name} to the clan armory? It will belong to the clan.`)) send({ t: 'clan.armory.give', item: id }); } }, 'Give')))))] : null);
+        h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Give ${item(id).name} to the clan armory? It will belong to the clan.`, 'Give it', () => send({ t: 'clan.armory.give', item: id })); } }, 'Give')))))] : null);
   }
 
   function clanShop() {
@@ -2212,10 +2213,19 @@
   }
 
   // ---------- bottom sheets ----------
+  // An in-game "are you sure?" window (instead of the browser's grey confirm box).
+  function askConfirm(text, yes, fn) { const back = S.sheet; S.sheet = { confirm: { text, yes, fn, back } }; render(); }
+  function confirmSheet(c) {
+    const no = () => { S.sheet = c.back || null; render(); };
+    return h('div', null, h('h2', null, 'Are you sure?'), h('p', null, c.text),
+      h('div', { class: 'btnrow', style: 'margin-top:14px' }, h('button', { class: 'btn', onclick: no }, 'Cancel'),
+        h('button', { class: 'btn primary', onclick: () => { S.sheet = c.back || null; c.fn(); render(); } }, c.yes)));
+  }
   function closeSheet() { if (S.sheet === 'pub') { send({ t: 'pub.leave' }); S.pub = null; } S.sheet = null; render(); }
   function sheetEl() {
     const close = closeSheet;
     let body;
+    const busy = S.battle && !S.battle.over && ['shop', 'bank'].includes(S.sheet) ? h('p', { class: 'busy' }, "You're in a fight. Finish it before you buy, sell or bank.") : null;
     if (S.sheet === 'shop') body = shopSheet();
     else if (S.sheet === 'battleItems') body = battleItemsSheet(close);
     else if (S.sheet === 'skills') body = skillsSheet(close);
@@ -2238,9 +2248,11 @@
     else if (S.sheet.visitor) body = visitorSheet(S.sheet.visitor);
     else if (S.sheet.warning) body = h('div', null, h('p', { class: 'muted small' }, `A message from ${S.sheet.warning.from} of the Hollowmere staff`), h('h2', null, 'Warning'), h('p', null, S.sheet.warning.text));
     else if (S.sheet.partyInvite) body = partyInviteSheet(S.sheet.partyInvite, close);
+    else if (S.sheet.confirm) return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) { S.sheet = S.sheet.confirm.back || null; render(); } } },
+      h('div', { class: 'sheet small', role: 'alertdialog' }, confirmSheet(S.sheet.confirm)));
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
-      h('div', { class: 'sheet', role: 'dialog' }, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
+      h('div', { class: 'sheet', role: 'dialog' }, busy, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
   }
 
   // Bank: gold here is safe when you fall; a defeat takes 20% of the gold you carry.
@@ -2261,9 +2273,12 @@
 
   function innSheet() {
     const m = S.me, cost = 2 * m.level;
+    const full = m.hp >= m.stats.hp && m.mp >= m.stats.mp, free = m.hp <= 0, fighting = !!(S.battle && !S.battle.over);
     return h('div', null, h('h2', null, S.innName || 'The Lantern Inn'),
-      h('p', { class: 'muted' }, m.hp <= 0 ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
-      h('button', { class: 'btn primary block', onclick: () => send({ t: 'town.rest' }) }, 'Rest'));
+      h('p', { class: 'muted' }, free ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
+      h('div', { class: 'innbars' }, bar('hp', m.hp, m.stats.hp, 'HP'), bar('mp', m.mp, m.stats.mp, 'MP')),
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: fighting || (full && !free) || (!free && m.gold < cost), onclick: () => send({ t: 'town.rest' }) },
+        fighting ? 'Finish your fight first' : full && !free ? "You're already rested" : !free && m.gold < cost ? `You need ${cost} gold` : free ? 'Rest (free)' : `Rest for ${cost} gold`));
   }
   // A pub: everyone inside can talk to each other, whatever clan they're in.
   // Only people in this building hear it.
@@ -2351,7 +2366,7 @@
         objectiveList(q),
         h('p', { class: 'small' }, q.ready ? `Go back to ${q.turnIn}${q.turnInMap ? ` in ${q.turnInMap}` : ''}.` : `Hand in to ${q.turnIn}${q.turnInMap ? ` (${q.turnInMap})` : ''}.`),
         rewardLine(q.rewards, null),
-        h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { if (confirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`)) send({ t: 'quest.abandon', id: q.id }); } }, 'Drop quest'))));
+        h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
     }
     if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
     return h('div', null, out);
@@ -2369,8 +2384,11 @@
     return h('div', null, h('h2', null, shopName), sh.blurb ? h('p', { class: 'muted small' }, sh.blurb) : null, h('p', { class: 'muted small' }, `You have ${S.me.gold} gold. Every shop buys anything from your Bag at ${Math.round(S.content.sellRate * 100)}%.`),
       h('div', { class: 'list' }, sh.items.map(iid => {
         const it = item(iid);
-        return h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(iid), h('span', { class: 'muted small', style: 'display:block' }, it.desc)),
-          h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
+        const have = S.me.inventory[iid] || 0, stack = it.type === 'consumable';
+        return h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(iid), h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
+          h('div', { class: 'actions' },
+            stack ? h('button', { class: 'btn sm', disabled: S.me.gold < it.price * 5, title: `Buy 5 for ${it.price * 5} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 5, shop: id }) }, '×5') : null,
+            h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
       })));
   }
 

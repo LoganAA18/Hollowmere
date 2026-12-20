@@ -601,3 +601,13 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .bfoes { top: 104px; bottom: 6%; }
 @media (min-height: 1000px) and (min-width: 1700px) { .bsprite { margin-top: 125px; } }
 @media (min-height: 1000px) and (min-width: 1700px) { .bme .bpet { margin-right: 66px; } .bme { left: 7%; } }
+.sheet.small { max-width: 440px; }
+.innbars { display: grid; gap: 6px; margin-top: 6px; }
+/* loading and reconnecting */
+.conn { background: linear-gradient(#8e2f22, #6e2018); border-bottom: 1.5px solid #d9654f; font: 700 13px var(--body); letter-spacing: .04em; }
+#app > .hero-title { margin: auto; padding: 0; }
+#app > .hero-title h1 { font-size: 40px; letter-spacing: .14em; text-transform: uppercase; }
+#app > .hero-title p::after { content: ''; display: block; width: 26px; height: 26px; margin: 14px auto 0; border-radius: 50%; border: 3px solid #5a4226; border-top-color: var(--gold); animation: spin .9s linear infinite; }
+.busy { margin: -4px 0 12px; padding: 8px 12px; border-radius: 6px; background: #4a1d16; border: 1px solid #a04a36; color: #ffd9cf; font-size: 14px; }
+/* during a fight, toasts sit under the header so they never cover the action bar */
+#toast.top { bottom: auto; top: 76px; }
