@@ -62,6 +62,7 @@ don't re-ask settled questions or undo them.
 | `server/game/pubs.js` | pub rooms with local chat |
 | `server/game/energy.js` | one energy bar for fights and jobs |
 | `server/game/quests.js` | quests; `quests-starter.json` seeds 5 starter quests |
+| `server/game/bounties.js` | optional daily random bounties (Logan 2026-12-20: little gold, small XP or items) |
 | `server/game/admin.js`, `custom-items.js` | staff roles, bans/mutes, dev kit, custom items |
 | `server/game/maps.js` | positions, walking, doors, travel between maps |
 | `client/app.js`, `style.css`, `index.html` | the game client |
