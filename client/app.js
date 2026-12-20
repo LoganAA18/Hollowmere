@@ -230,6 +230,10 @@
   function render() {
     const focusedId = document.activeElement && document.activeElement.id;
     const focusedChat = focusedId === 'chatbox';
+    // any other text box you were typing in: find it again after the redraw by id or placeholder
+    const fe = document.activeElement, typing = fe && /^(INPUT|TEXTAREA)$/.test(fe.tagName) && !/^(checkbox|radio|button|submit)$/.test(fe.type) ? fe : null;
+    const typingKey = typing && (typing.id ? '#' + typing.id : typing.placeholder ? `${typing.tagName.toLowerCase()}[placeholder="${CSS.escape(typing.placeholder)}"]` : null);
+    const typingSel = typing && typing.selectionStart != null ? [typing.selectionStart, typing.selectionEnd] : null;
     // read scroll spots before the old page is removed, so a re-render never jumps you back to the top
     const keepScroll = (document.querySelector('.desk-main') || {}).scrollTop || 0;
     const sideBox = document.getElementById('sidemsgs'), sideAtBottom = !sideBox || sideBox.scrollHeight - sideBox.scrollTop - sideBox.clientHeight < 40;
@@ -265,6 +269,10 @@
       if (focusedId === 'pubbox') { const box = document.getElementById('pubbox'); box && box.focus(); }
     }
     if (S.tab === 'explore' && S.battle) { const log = document.getElementById('blog'); if (log) log.scrollTop = log.scrollHeight; }
+    if (typingKey && !['#chatbox', '#sidechatbox', '#pubbox'].includes(typingKey) && document.activeElement === document.body) {
+      const again = document.querySelector(typingKey);
+      if (again && !again.disabled) { again.focus({ preventScroll: true }); if (typingSel && again.setSelectionRange) try { again.setSelectionRange(...typingSel); } catch (e) { /* not a text type */ } }
+    }
     const tst = document.getElementById('toast'); if (tst) tst.classList.toggle('at-top', !!(S.battle && !S.battle.over && S.tab === 'explore'));
   }
 
