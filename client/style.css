@@ -738,4 +738,13 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   20% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -60%); } }
 @media (prefers-reduced-motion: reduce) { .lvlup { animation: none; } }
 .go.quest-go { border-color: #8a7a3a; background: linear-gradient(#3a3216, #241f0e); }
-.go.quest-go svg { color: #f2c84b; }
+.go.quest-go svg { stroke: #f2c84b; }
+.online-pill { white-space: nowrap; }
+/* short screens (720-800px tall): tighter "What's here" so the chat box stays on screen */
+@media (max-height: 800px) {
+  .placeblurb { display: none; }
+  .acts { gap: 5px; }
+  .go { padding: 5px 10px; }
+  .go svg { width: 20px; height: 20px; }
+  .sidechat { min-height: 150px; }
+}
