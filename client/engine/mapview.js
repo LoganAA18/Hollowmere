@@ -31,6 +31,13 @@
 
       canvas.style.touchAction = 'none';
       canvas.addEventListener('pointerdown', e => this._tap(e));
+      // hover: outline the tile under the mouse, and a hand cursor over people you can talk to
+      canvas.addEventListener('pointermove', e => {
+        if (!this.map || e.pointerType === 'touch') return;
+        const t = this._tileAt(e); this.hover = t;
+        canvas.style.cursor = this.npcs.some(n => n.x === t.x && (n.y === t.y || n.y === t.y + 1)) ? 'pointer' : '';
+      });
+      canvas.addEventListener('pointerleave', () => { this.hover = null; canvas.style.cursor = ''; });
       // mouse wheel zooms in whole steps (pixel art stays crisp)
       this.zoom = Number((typeof localStorage !== 'undefined' && localStorage.getItem('hm.zoom')) || 0) || null;
       canvas.addEventListener('wheel', e => {
@@ -100,7 +107,8 @@
       // whole-pixel scale steps keep pixel art crisp
       this.scale = this.zoom || Math.max(1, Math.round(Math.min(this.W, this.H) / (this.opts.tilesAcross * T)));
       if (this.overview) this.scale = Math.min(this.W / (this.map.width * T), this.H / (this.map.height * T));
-      this.ctx.imageSmoothingEnabled = false;
+      // the whole-map view shrinks the art: smooth it there, or nearest-pixel sampling leaves dark seams
+      this.ctx.imageSmoothingEnabled = !!this.overview && this.scale < 1;
     }
 
     // ---------- camera & drawing ----------
@@ -176,7 +184,20 @@
       for (const n of this.npcs) if (near(n)) this._label(n, cam, '#e2c47e');
       for (const n of this.npcs) if (this.marks[n.key]) this._mark(n, cam, this.marks[n.key], now, near(n));
       for (const p of this.players.values()) this._label(p, cam, '#a9c9e8');
+      if (this.hover && !this.overview && !(h && h.path.length) && !this.paused) {
+        ctx.strokeStyle = 'rgba(255,240,200,.28)'; ctx.lineWidth = Math.max(1, s);
+        ctx.strokeRect(this.hover.x * T * s - cam.x + s, this.hover.y * T * s - cam.y + s, (T - 2) * s, (T - 2) * s);
+      }
+      if (this.nope && now < this.nope.until) {
+        const x = this.nope.x * T * s - cam.x, y = this.nope.y * T * s - cam.y, m = 8 * s;
+        ctx.globalAlpha = Math.min(1, (this.nope.until - now) / 200);
+        ctx.strokeStyle = '#e0604a'; ctx.lineWidth = 2 * s; ctx.beginPath();
+        ctx.moveTo(x + m, y + m); ctx.lineTo(x + T * s - m, y + T * s - m); ctx.moveTo(x + T * s - m, y + m); ctx.lineTo(x + m, y + T * s - m); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       if (h && h.path.length) {
+        ctx.fillStyle = 'rgba(226,196,126,.55)';
+        for (const st of h.path.slice(0, -1)) { ctx.beginPath(); ctx.arc((st.x + .5) * T * s - cam.x, (st.y + .5) * T * s - cam.y, 2 * s, 0, Math.PI * 2); ctx.fill(); }
         const g = h.path[h.path.length - 1];
         ctx.strokeStyle = 'rgba(226,196,126,.9)'; ctx.lineWidth = Math.max(1, s);
         ctx.strokeRect(g.x * T * s - cam.x + 2 * s, g.y * T * s - cam.y + 2 * s, (T - 4) * s, (T - 4) * s);
@@ -245,8 +266,7 @@
 
     _tap(e) {
       if (!this.map || !this.hero || this.paused) return;
-      const dpr = window.devicePixelRatio || 1, cam = this.camera(), T = this.map.tilewidth, r = this.canvas.getBoundingClientRect();
-      const tx = Math.floor(((e.clientX - r.left) * dpr + cam.x) / this.scale / T), ty = Math.floor(((e.clientY - r.top) * dpr + cam.y) / this.scale / T);
+      const { x: tx, y: ty } = this._tileAt(e);
       const h = this.hero;
       if (this.overview) this.setOverview(false);
       // tapping an NPC (or the tile above their feet) walks next to them, then talks
@@ -266,6 +286,11 @@
       if (tx === h.x && ty === h.y && this.opts.onAction) { this.opts.onAction(); return; }
       const p = this.map.findPath(h.x, h.y, tx, ty);
       if (p) { h.path = p; this.pendingTalk = null; }
+      else this.nope = { x: tx, y: ty, until: performance.now() + 700 };   // can't get there: a brief red mark
+    }
+    _tileAt(e) {
+      const dpr = window.devicePixelRatio || 1, cam = this.camera(), T = this.map.tilewidth, r = this.canvas.getBoundingClientRect();
+      return { x: Math.floor(((e.clientX - r.left) * dpr + cam.x) / this.scale / T), y: Math.floor(((e.clientY - r.top) * dpr + cam.y) / this.scale / T) };
     }
   }
 

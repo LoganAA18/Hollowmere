@@ -266,8 +266,10 @@
       const m = ts.margin || 0, sp = ts.spacing || 0;
       const sx = m + (r.id % info.columns) * (ts.tilewidth + sp);
       const sy = m + Math.floor(r.id / info.columns) * (ts.tileheight + sp);
-      const x0 = Math.round(dx), x1 = Math.round(dx + ts.tilewidth * scale);
-      const y1 = Math.round(dyBottom), y0 = Math.round(dyBottom - ts.tileheight * scale);
+      // the tiny nudge keeps float error from rounding a shared edge two ways (a 1px seam at fractional zoom)
+      const R = v => Math.round(v + 1e-6);
+      const x0 = R(dx), x1 = R(dx + ts.tilewidth * scale);
+      const y1 = R(dyBottom), y0 = R(dyBottom - ts.tileheight * scale);
       const w = x1 - x0, h = y1 - y0;
       if (r.flipH || r.flipV) {
         ctx.save();
