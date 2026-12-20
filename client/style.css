@@ -555,3 +555,12 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 #app > .gate { overflow-y: auto; }
 .race-art { background: radial-gradient(ellipse 34% 9% at 50% 95%, rgba(0,0,0,.5), transparent 100%), radial-gradient(circle at 50% 38%, #3b4634, #1b1712 72%); border: 1px solid #3d2c1c; }
 .card.pick[aria-pressed="true"] .race-art { background: radial-gradient(ellipse 34% 9% at 50% 95%, rgba(0,0,0,.5), transparent 100%), radial-gradient(circle at 50% 38%, #6a5a30, #1b1712 72%); }
+/* hero: two columns on a wide screen */
+.herocols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.herocols .stats { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 1439px) { .herocols { grid-template-columns: 1fr; } .alloc { grid-template-columns: 1fr 1fr; } }
+/* bag: what you wear */
+.wornrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.worn { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px; background: linear-gradient(#2e2117, #21170f); border: 1.5px solid #8a6a3a; min-height: 74px; }
+.worn.empty { border-style: dashed; opacity: .75; }
+.worn .btn { align-self: flex-start; margin-top: 6px; }

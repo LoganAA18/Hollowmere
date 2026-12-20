@@ -1391,7 +1391,7 @@
         id ? itemName(id) : h('b', null, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null),
         id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null);
     };
-    return h('div', null,
+    return h('div', { class: 'herocols' }, h('div', null,
       h('div', { class: 'hero-card' }, raceSprite(m.race, 'hero'),
         h('div', null, h('h2', null, m.name),
           h('p', { class: 'muted' }, `Level ${m.level} ${raceName(m.race)} ${m.title}`), h('p', { class: 'muted small' }, `${m.wins} victories`))),
@@ -1401,16 +1401,17 @@
       S.me.job ? null : elixirLine(),
       h('div', { class: 'section-title' }, m.points ? `Stats (${m.points - pendingTotal()} points to spend)` : 'Stats'),
       statAllocator(),
-      h('div', { class: 'section-title' }, 'Skills'),
-      h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
-      m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
-      h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
-      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'In a fight'),
       h('div', { class: 'stats' }, stat('hp', 'Max HP'), stat('mp', 'Max MP'), stat('atk', 'Attack'), stat('matk', 'Spell power'),
         stat('def', s.armor != null ? `Defense (${s.armor} armor)` : 'Defense'), stat('mdef', s.ward != null ? `Ward (${s.ward} class)` : 'Magic defense'), stat('spd', 'Speed'),
         h('div', { class: 'stat' }, h('b', null, pct(s.dodge)), h('span', null, 'Dodge')),
-        h('div', { class: 'stat' }, h('b', null, pct(s.crit)), h('span', null, 'Critical'))),
+        h('div', { class: 'stat' }, h('b', null, pct(s.crit)), h('span', null, 'Critical')))),
+      h('div', null,
+      h('div', { class: 'section-title', style: 'margin-top:0' }, 'Skills'),
+      h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
+      m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
+      h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
+      m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'Equipped'),
       h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
       h('div', { class: 'section-title' }, 'Companion with you'),
@@ -1437,8 +1438,9 @@
           h('div', { class: 'meta' }, h('b', null, `${S.content.monsters[e.id].name} egg`), h('span', { class: 'muted small' }, left > 0 ? `Hatches in ${Math.ceil(left / 60000)} min` : 'Ready to hatch!')),
           h('div', { class: 'actions' }, m.breeder ? h('button', { class: 'btn sm primary', disabled: left > 0, onclick: () => send({ t: 'stable.hatch', eid: e.eid }) }, 'Hatch') : h('span', { class: 'muted small' }, 'Needs a Breeder')));
       }))] : null,
-      h('button', { class: 'btn block', style: 'margin-top:24px', onclick: switchChar }, 'Switch character'),
-      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: logout }, 'Sign out'));
+      h('div', { class: 'btnrow', style: 'margin-top:24px' },
+        h('button', { class: 'btn', onclick: switchChar }, 'Switch character'),
+        h('button', { class: 'btn', onclick: logout }, 'Sign out'))));
   }
 
   // ---------- growth: stat points, class, path ----------
@@ -1460,7 +1462,7 @@
     const spent = R.keys.some(k => m.alloc[k]);
     const hasDraught = (m.inventory[S.content.rules.resetItem] || 0) > 0;
     return h('div', null,
-      h('div', { class: 'list' }, rows),
+      h('div', { class: 'list alloc' }, rows),
       pendingTotal() ? h('div', { class: 'btnrow', style: 'margin-top:8px' },
         h('button', { class: 'btn', onclick: () => { S.spend = {}; render(); } }, 'Undo'),
         h('button', { class: 'btn primary', onclick: () => { send({ t: 'stats.spend', alloc: S.spend }); S.spend = {}; } }, `Confirm ${pendingTotal()} points`)) : null,
@@ -1546,8 +1548,13 @@
   function bagView() {
     const m = S.me;
     const entries = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type) || (item(b[0]).level || 0) - (item(a[0]).level || 0));
+    const worn = slot => { const id = m.equipment[slot];
+      return h('div', { class: 'worn' + (id ? '' : ' empty') }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
+        id ? itemName(id) : h('b', { class: 'muted' }, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null,
+        id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null); };
     return h('div', null,
-      h('h2', null, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
+      h('h2', null, 'Gear'), h('div', { class: 'wornrow' }, EQUIP_SLOTS.map(worn)),
+      h('h2', { style: 'margin-top:18px' }, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
         const it = item(id);
         const canUse = (it.type === 'consumable' && !it.tame && !it.morsel && !it.treat) || it.type === 'scroll';
