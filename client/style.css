@@ -690,3 +690,9 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, .zone:focu
 .charcard .cname { font: 700 19px var(--head); color: var(--gold-hi); letter-spacing: .02em; }
 .charcard .btn kbd { margin-left: 8px; }
 .gate .card p.muted.small:only-child { margin: 0; }
+/* staff tab: console input and Run on one line, buttons spaced from the boxes */
+.staff-card .row { display: flex; align-items: center; gap: 6px; }
+.staff-card .row input, .staff-card .row select { width: auto; min-width: 0; }
+.staff-card .btnrow { margin-top: 10px; }
+@media (min-width: 1200px) { .staff-card .btnrow { grid-template-columns: repeat(3, 1fr); } }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
