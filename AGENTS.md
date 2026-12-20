@@ -20,8 +20,9 @@ don't re-ask settled questions or undo them.
   Space/A attack, 1-0 skills, I item, E tame, G guard, F flee, C Together,
   Tab/Shift+Tab target, Enter hunt again, Esc back to town. Mouse wheel zooms
   the town map. Use `askConfirm()` (in-game window), never browser `confirm()`.
-  Sound effects are synthesized in `client/engine/sfx.js` (`HMSfx.play(name)`);
-  they are placeholders until real sound art exists.
+  Sound effects (`HMSfx.play(name)` in `client/engine/sfx.js`) are recorded files in
+  `client/sfx/` made with ElevenLabs (Logan's call, 2026-12-20; see its README); a synthesized
+  stand-in plays for any name without a file.
 - **Online multiplayer from day one**: accounts, global/clan/pub chat, parties,
   clans, player trading. **All rules run on the server**; the client only shows
   state and sends commands.

@@ -1,5 +1,6 @@
-// Small sound effects made on the fly with Web Audio: no sound files to download.
-// HMSfx.play('hit') etc. Silent until the first click or key press (browsers require it),
+// Sound effects. Recorded effects (made with ElevenLabs, 2026-12-20) live in client/sfx/<name>.mp3
+// and load on the first click or key press; until one has loaded (or if it fails) a small
+// synthesized stand-in made with Web Audio plays instead. HMSfx.play('hit') etc. Silent until the first click or key press (browsers require it),
 // and when the player turns sound off (saved in localStorage 'hm.sound').
 (function (root) {
   let ctx = null, master = null, noiseBuf = null;
@@ -7,12 +8,34 @@
   let on = !store || store.getItem('hm.sound') !== 'off';
   const VOLUME = 0.22;
 
+  // recorded files and how loud each plays (files are peak-normalized; these balance them by ear)
+  const FILES = { hit: 0.55, crit: 0.6, hurt: 0.5, miss: 0.4, heal: 0.4, skill: 0.4, victory: 0.5, defeat: 0.5,
+    levelup: 0.55, coin: 0.45, bite: 0.5, clink: 0.45 };
+  const BASE = (typeof document !== 'undefined' && document.currentScript && document.currentScript.src)
+    ? new URL('../sfx/', document.currentScript.src).href : 'sfx/';
+  const buffers = {};
+  function load() {
+    if (typeof fetch === 'undefined') return;
+    for (const name of Object.keys(FILES)) {
+      fetch(BASE + name + '.mp3').then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status))
+        .then(a => ctx.decodeAudioData(a)).then(b => { buffers[name] = b; }).catch(() => { /* the synth stand-in stays */ });
+    }
+  }
+  function playFile(name) {
+    const b = buffers[name]; if (!b) return false;
+    const s = ctx.createBufferSource(), g = ctx.createGain();
+    s.buffer = b; g.gain.value = FILES[name] / VOLUME; // master already scales by VOLUME
+    s.connect(g); g.connect(master); s.start();
+    return true;
+  }
+
   function wake() {
     if (ctx || typeof AudioContext === 'undefined') return;
     ctx = new AudioContext();
     master = ctx.createGain(); master.gain.value = VOLUME; master.connect(ctx.destination);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    load();
   }
   if (typeof addEventListener !== 'undefined') {
     const first = () => { wake(); if (ctx && ctx.state === 'suspended') ctx.resume(); };
@@ -54,9 +77,9 @@
 
   root.HMSfx = {
     play(name) {
-      if (!on || !SOUNDS[name]) return;
+      if (!on || !(SOUNDS[name] || FILES[name])) return;
       wake(); if (!ctx || ctx.state !== 'running') return;
-      try { SOUNDS[name](); } catch (e) { /* never let a sound break the game */ }
+      try { if (!playFile(name)) SOUNDS[name](); } catch (e) { /* never let a sound break the game */ }
     },
     get on() { return on; },
     set on(v) { on = !!v; if (store) store.setItem('hm.sound', on ? 'on' : 'off'); if (on) this.play('coin'); },
