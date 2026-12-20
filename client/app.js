@@ -2458,12 +2458,13 @@
         const it = item(iid);
         const have = S.me.inventory[iid] || 0, stack = it.type === 'consumable';
         const up = upgradeNote(iid), low = it.level && S.me.level < it.level;
+        const ownTool = it.type === 'tool' && have > 0; // one tool is all you need
         return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('div', null, itemName(iid),
-            up && !low ? h('span', { class: 'upnote ' + (up.up ? 'up' : 'down') }, up.text) : null, low ? h('span', { class: 'upnote down' }, `Needs Lv ${it.level}`) : null),
+            up && !low ? h('span', { class: 'upnote ' + (up.up ? 'up' : 'down') }, up.text) : null, low ? h('span', { class: 'upnote down' }, `Needs Lv ${it.level}`) : null, ownTool ? h('span', { class: 'upnote up' }, 'You have one') : null),
           h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
           h('div', { class: 'actions' },
             stack ? h('button', { class: 'btn sm', disabled: S.me.gold < it.price * 5, title: `Buy 5 for ${it.price * 5} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 5, shop: id }) }, '×5') : null,
-            h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
+            h('button', { class: 'btn sm' + (ownTool ? '' : ' primary'), disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
       })));
   }
 
