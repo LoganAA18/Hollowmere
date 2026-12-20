@@ -676,6 +676,6 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, .zone:focu
 .upnote { display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 9px; vertical-align: 1px; }
 .upnote.up { color: #9fe0a6; background: rgba(63,107,69,.25); border: 1px solid #3f6b45; }
 .upnote.down { color: #e6a08a; background: rgba(120,50,35,.2); border: 1px solid #7a4030; }
-.bagitem .meta > div:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; }
+.meta > div:has(> .upnote) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; }
 .bagseg { display: inline-flex; }
 .bagseg button { flex: none; padding: 4px 16px; }

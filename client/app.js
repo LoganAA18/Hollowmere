@@ -354,7 +354,7 @@
   }
 
   function meter(kind, icon, cur, max, title) {
-    const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;
+    const pct = max > 0 ? Math.max(0, Math.min(100, cur >= max ? 100 : Math.floor((cur / max) * 100))) : 0;
     return h('div', { class: `meter ${kind}`, title },
       h('span', { class: 'mi' }, ico(icon)),
       h('div', { class: 'mt', role: 'meter', 'aria-label': title, 'aria-valuemin': 0, 'aria-valuemax': max, 'aria-valuenow': cur },
@@ -808,11 +808,11 @@
           h('div', { class: 'zband', 'aria-hidden': 'true' }),
           h('div', { class: 'meta' },
             h('div', { class: 'zhead' }, h('b', null, z.name), fit ? h('span', { class: 'zbadge' }, 'Your level') : easy ? h('span', { class: 'zbadge dim' }, 'Easy now') : null),
-            h('span', { class: 'zlv' }, locked ? `Opens at level ${z.minLevel}` : z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ${capw(z.biome || '')}` : capw(z.biome || '')),
+            h('span', { class: 'zlv' }, locked ? `Opens at level ${z.minLevel} · ${z.minLevel - lv} to go` : z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ${capw(z.biome || '')}` : capw(z.biome || '')),
             locked ? null : h('span', { class: 'muted small' }, z.blurb), gatherInfo(z, locked)),
           h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, title: S.me.energy && S.me.energy.cost.fight ? `Costs ${S.me.energy.cost.fight} energy` : null, onclick: () => send({ t: 'fight.start', zone: z.id }) }, locked ? 'Locked' : 'Hunt')));
       })),
-      S.me.hp <= 0 ? h('p', { class: 'muted', style: 'margin-top:12px' }, "You're knocked out. Rest at the inn first.") : null);
+      null);
   }
 
   // ---------- gathering (Mining, Fishing) ----------
@@ -1598,7 +1598,8 @@
   function upgradeNote(id) {
     const it = item(id); if (!EQUIP_SLOTS.includes(it.type) || !it.stats) return null;
     const wornId = S.me.equipment[it.type], w = wornId ? item(wornId).stats || {} : {};
-    const key = it.type === 'weapon' ? 'atk' : it.type === 'armor' ? 'def' : Object.keys(it.stats).sort((a, b) => it.stats[b] - it.stats[a])[0];
+    const main = it.type === 'weapon' ? 'atk' : it.type === 'armor' ? 'def' : null;
+    const key = main && (it.stats[main] || w[main]) ? main : Object.keys(it.stats).sort((a, b) => it.stats[b] - it.stats[a])[0];
     const diff = (it.stats[key] || 0) - (w[key] || 0);
     if (!diff) return null;
     return { up: diff > 0, text: `${diff > 0 ? '▲ +' : '▼ '}${diff} ${STAT_WORD[key] || key}${wornId ? ' vs worn' : ''}` };
@@ -1934,7 +1935,7 @@
         h('div', { class: 'meta' }, listingName(b), h('span', { class: 'muted small' }, `You bid ${b.amount} g · asking ${b.price} g · from ${b.seller}`)),
         h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'market.bidCancel', id: b.id }) }, 'Take back')))))] : null,
       h('div', { class: 'section-title' }, 'For sale'),
-      others.length ? h('div', { class: 'list' }, others.map(row)) : h('p', { class: 'muted' }, 'Nothing for sale right now.'),
+      others.length ? h('div', { class: 'list' }, others.map(row)) : h('p', { class: 'muted small' }, 'Nothing for sale right now. Be the first: open your Bag and press Sell.'),
       supplyView());
   }
   // Standing orders to buy ore, gems or fish at a set price each (gold held up front).
@@ -2332,6 +2333,8 @@
     return h('div', null, h('h2', null, S.innName || 'The Lantern Inn'),
       h('p', { class: 'muted' }, free ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
       h('div', { class: 'innbars' }, bar('hp', m.hp, m.stats.hp, 'HP'), bar('mp', m.mp, m.stats.mp, 'MP')),
+      !full && !free && !fighting && m.hp >= m.stats.hp * 0.95 && m.mp >= m.stats.mp * 0.95
+        ? h('p', { class: 'small', style: 'color:#e8b84a;margin:8px 0 0' }, `You're nearly rested: only ${m.stats.hp - m.hp} HP and ${m.stats.mp - m.mp} MP missing. That's full price for a small top-up.`) : null,
       h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: fighting || (full && !free) || (!free && m.gold < cost), onclick: () => send({ t: 'town.rest' }) },
         fighting ? 'Finish your fight first' : full && !free ? "You're already rested" : !free && m.gold < cost ? `You need ${cost} gold` : free ? 'Rest (free)' : `Rest for ${cost} gold`));
   }
@@ -2441,7 +2444,10 @@
       h('div', { class: 'list' }, sh.items.map(iid => {
         const it = item(iid);
         const have = S.me.inventory[iid] || 0, stack = it.type === 'consumable';
-        return h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(iid), h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
+        const up = upgradeNote(iid), low = it.level && S.me.level < it.level;
+        return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('div', null, itemName(iid),
+            up && !low ? h('span', { class: 'upnote ' + (up.up ? 'up' : 'down') }, up.text) : null, low ? h('span', { class: 'upnote down' }, `Needs Lv ${it.level}`) : null),
+          h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
           h('div', { class: 'actions' },
             stack ? h('button', { class: 'btn sm', disabled: S.me.gold < it.price * 5, title: `Buy 5 for ${it.price * 5} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 5, shop: id }) }, '×5') : null,
             h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
