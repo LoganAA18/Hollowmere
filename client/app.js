@@ -2532,7 +2532,7 @@
           h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
           h('div', { class: 'actions' },
             stack ? h('button', { class: 'btn sm', disabled: S.me.gold < it.price * 5, title: `Buy 5 for ${it.price * 5} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 5, shop: id }) }, '×5') : null,
-            h('button', { class: 'btn sm' + (ownTool ? '' : ' primary'), disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
+            h('button', { class: 'btn sm price' + (ownTool ? '' : ' primary'), disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
       })));
   }
 
