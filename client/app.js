@@ -472,7 +472,8 @@
       h('div', { class: 'ph' }, h('span', null, key === 'clan' ? `Clan chat` : 'World chat'),
         S.clan ? h('button', { class: 'linkish', onclick: () => { S.chatChannel = key === 'clan' ? 'global' : 'clan'; render(); } }, key === 'clan' ? 'World' : 'Clan') : null),
       h('div', { class: 'msgs', id: 'sidemsgs' }, S.chat[key].length ? S.chat[key].slice(-60).map(chatLine) : h('p', { class: 'muted small' }, 'No messages yet.')),
-      h('form', { onsubmit: ev => { ev.preventDefault(); const text = S.chatDraft.trim(); if (!text) return; send({ t: 'chat.send', channel: key, text }); S.chatDraft = ''; input.value = ''; } },
+      // Enter sends and hands the keys back to the game (Enter again to keep talking)
+      h('form', { onsubmit: ev => { ev.preventDefault(); const text = S.chatDraft.trim(); if (!text) { input.blur(); return; } send({ t: 'chat.send', channel: key, text }); S.chatDraft = ''; input.value = ''; input.blur(); } },
         input, h('button', { class: 'btn primary sm', type: 'submit' }, 'Send')));
   }
 
@@ -794,11 +795,17 @@
     return h('div', null,
       h('h2', null, 'Beyond the gate'),
       h('p', { class: 'muted' }, 'Pick a place to hunt. Each search finds one creature.' + (S.me.energy && S.me.energy.cost.fight ? ` A hunt costs ${S.me.energy.cost.fight} energy; mining, fishing and crafting cost ${S.me.energy.cost.gather} per try.` : '')),
-      h('div', { class: 'list' }, S.content.zones.map(z => {
-        const locked = S.me.level < z.minLevel;
-        return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, h('b', null, z.name), h('span', { class: 'muted small' }, locked ? `Requires level ${z.minLevel}` : `${z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ` : ''}${z.blurb}`), gatherInfo(z, locked)),
-          h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, title: S.me.energy && S.me.energy.cost.fight ? `Costs ${S.me.energy.cost.fight} energy` : null, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt')));
+      h('div', { class: 'zones' }, S.content.zones.map(z => {
+        const locked = S.me.level < z.minLevel, lv = S.me.level;
+        const fit = !locked && z.levels && lv >= z.levels[0] && lv <= z.levels[1];
+        const easy = !locked && z.levels && lv > z.levels[1] + 3;
+        return h('div', { class: `zone biome-${z.biome || 'fen'}` + (locked ? ' locked' : '') + (fit ? ' fit' : '') + (easy ? ' easy' : '') },
+          h('div', { class: 'zband', 'aria-hidden': 'true' }),
+          h('div', { class: 'meta' },
+            h('div', { class: 'zhead' }, h('b', null, z.name), fit ? h('span', { class: 'zbadge' }, 'Your level') : easy ? h('span', { class: 'zbadge dim' }, 'Easy now') : null),
+            h('span', { class: 'zlv' }, locked ? `Opens at level ${z.minLevel}` : z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ${capw(z.biome || '')}` : capw(z.biome || '')),
+            locked ? null : h('span', { class: 'muted small' }, z.blurb), gatherInfo(z, locked)),
+          h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, title: S.me.energy && S.me.energy.cost.fight ? `Costs ${S.me.energy.cost.fight} energy` : null, onclick: () => send({ t: 'fight.start', zone: z.id }) }, locked ? 'Locked' : 'Hunt')));
       })),
       S.me.hp <= 0 ? h('p', { class: 'muted', style: 'margin-top:12px' }, "You're knocked out. Rest at the inn first.") : null);
   }
@@ -1296,7 +1303,7 @@
       return h('button', { class: 'stile' + (w ? ' wait' : ''), disabled: !can || !!w, onclick: () => useSkill(sk),
         title: `${sk.name}: ${sk.desc} (${sk.mp} MP${sk.once ? ', once per fight' : sk.cd ? `, cooldown ${sk.cd}` : ''}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})` },
         h('b', null, sk.name), h('span', null, `${sk.mp} MP`), i < SKILL_KEYS.length ? h('kbd', null, SKILL_KEYS[i]) : null,
-        w ? h('i', { class: 'cd' }, w === 'MP' ? 'No MP' : w === 'Used' ? 'Used' : w.startsWith('R') ? `Round ${w.slice(1)}` : `${w}`) : null);
+        w ? h('i', { class: 'cd' }, w === 'MP' ? 'No MP' : w === 'Used' ? 'Used' : w.startsWith('R') ? `Round ${w.slice(1)}` : `${w} turn${w === '1' ? '' : 's'}`) : null);
     };
     const bar = b.over ? null : h('div', { class: 'abar' },
       h('button', { class: 'attack', disabled: !can, title: 'Attack (Space or A)', onclick: () => act({ type: 'attack', target: S.target }) }, ico('explore'), h('span', null, 'Attack'), h('kbd', null, 'Space')),
