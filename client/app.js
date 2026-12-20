@@ -103,6 +103,10 @@
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
         battleFx(wasBattle, wasMe);
+        if (wasMe && S.me && wasMe.name === S.me.name) {
+          if (S.me.level > wasMe.level) setTimeout(() => sfx().play('levelup'), 900);
+          else if (S.me.gold > wasMe.gold && !S.battle) sfx().play('coin');
+        }
         if (!wasMe && S.me) window.scrollTo(0, 0);
         break;
       }
@@ -308,6 +312,8 @@
 
   // ---------- PC layout: top menu, character panel, main view, side panel ----------
   // Built for a desktop window (mouse and keyboard). Letter keys switch pages: see DESK_MENU.
+  // sound effects (engine/sfx.js); a stub keeps the game working if the file is missing
+  const sfx = () => window.HMSfx || { play() {}, on: false };
   const DESK_ICONS = {
     town: 'M3 11 12 4l9 7M5 10v10h14V10M10 20v-5h4v5',
     explore: 'M4 20 15 9M14 4l6 6-3 1-4-4zM20 20 9 9M10 4 4 10l3 1 4-4z',
@@ -319,6 +325,8 @@
     clan: 'M5 3h14v9c0 5-7 9-7 9s-7-4-7-9zM12 7v9M8.5 10.5h7',
     party: 'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20c.6-3.4 3-5 6-5s5.4 1.6 6 5M14.5 15.2c.5-.1 1-.2 1.5-.2 3 0 5.4 1.6 6 5',
     trade: 'M4 8h13l-3-3M20 16H7l3 3',
+    sound: 'M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12',
+    mute: 'M4 9h4l5-4v14l-5-4H4zM16 9l6 6M22 9l-6 6',
     players: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
     stats: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z',
     skills: 'M13 2 5 14h6l-1 8 8-12h-6z',
@@ -360,6 +368,7 @@
       deskMenu(),
       h('div', { class: 'deskright' },
         h('span', { class: 'online-pill' }, h('i'), `${S.online.length} online`),
+        h('button', { class: 'roundbtn', title: sfx().on ? 'Sound on (click to mute)' : 'Sound off (click to turn on)', 'aria-label': 'Sound', 'aria-pressed': String(sfx().on), onclick: () => { sfx().on = !sfx().on; render(); } }, ico(sfx().on ? 'sound' : 'mute')),
         h('button', { class: 'roundbtn', title: 'Switch character', 'aria-label': 'Switch character', onclick: switchChar }, ico('players')),
         h('button', { class: 'roundbtn', title: 'Sign out', 'aria-label': 'Sign out', onclick: logout }, ico('out'))));
   }
@@ -910,7 +919,7 @@
         if (g.hook == null) {
           const bite = ms >= G.biteAt;
           if (fl) fl.classList.toggle('bite', bite);
-          if (note && bite) { note.textContent = 'Bite! Hook it now: click or press Space.'; note.classList.add('alert'); }
+          if (note && bite && !note.classList.contains('alert')) { note.textContent = 'Bite! Hook it now: click or press Space.'; note.classList.add('alert'); sfx().play('bite'); }
           return ms >= G.biteAt + G.hookMs; // missed the hook: the normal catch
         }
         // replay the same physics as the server, one step at a time
@@ -947,7 +956,7 @@
     g.tried.add(i);
     g.clicks.push({ i, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, t });
     const k = g.game.cracks[i];
-    if (Math.hypot(x - k.x, y - k.y) <= k.r * 1.2) g.hits.add(i);
+    if (Math.hypot(x - k.x, y - k.y) <= k.r * 1.2) { g.hits.add(i); sfx().play('clink'); }
     const note = document.getElementById('strike-note');
     if (note) note.textContent = `${g.hits.size} of ${g.game.cracks.length} cracks struck${g.hits.has(i) && k.gold ? ', and a glint of gem!' : '.'}`;
   }
@@ -1398,6 +1407,15 @@
     if (prevMe && prevMe.hp !== S.me.hp) slide('me', prevMe.hp, S.me.hp, S.me.stats.hp);
     // your own swing: a quick lunge toward the foes
     const lastPrev = prev.log[prev.log.length - 1], at = b.log.lastIndexOf(lastPrev), fresh = at >= 0 ? b.log.slice(at + 1) : b.log.slice(-4);
+    // sounds for what just happened, loudest first
+    const said = re => fresh.some(l => re.test(l));
+    if (said(/^Critical! You/)) sfx().play('crit');
+    else if (said(/^You use /)) sfx().play('skill');
+    else if (said(/^You hit/)) sfx().play('hit');
+    if (prevMe && S.me.hp < prevMe.hp) setTimeout(() => sfx().play('hurt'), 260);
+    else if (prevMe && S.me.hp > prevMe.hp) sfx().play('heal');
+    if (said(/dodges|misses|You dodge/)) setTimeout(() => sfx().play('miss'), 120);
+    if (b.result && !prev.result) setTimeout(() => sfx().play(b.result === 'victory' || b.result === 'tamed' ? 'victory' : b.result === 'defeat' ? 'defeat' : 'miss'), 450);
     if (fresh.some(l => /^(Critical! You|You hit|You use)/.test(l))) { const sp = document.querySelector('.bme .bsprite'); if (sp) { sp.classList.remove('lunge'); void sp.offsetWidth; sp.classList.add('lunge'); } }
     pops.forEach(([unit, d], i) => setTimeout(() => {
       const el = document.querySelector(`[data-unit="${CSS.escape(unit)}"]`); if (!el) return;
