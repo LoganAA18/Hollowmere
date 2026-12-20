@@ -1230,6 +1230,7 @@
       if ((m = /^Victory! \+(\d+) XP, \+(\d+) gold/.exec(line))) { out.push(['xp', `+${m[1]} XP`], ['gold', `+${m[2]} gold`]); }
       else if ((m = /^Found: (.*)\.$/.exec(line))) m[1].split(', ').forEach(t => out.push(['loot', t]));
       else if ((m = /short (\d+) gold and (\d+) XP/.exec(line))) { if (+m[1]) out.push(['lost', `-${m[1]} gold`]); if (+m[2]) out.push(['lost', `-${m[2]} XP`]); }
+      else if ((m = /^The (.+?) bows its head\. It joins \w+! \((\w+), Lv (\d+)\)/.exec(line))) { out.push(['loot', `${m[1]} · Lv ${m[3]} ${m[2]}`]); if (/stable/.test(line)) out.push(['xp', 'Sent to your stable']); }
       else if (/^You reached level/.test(line)) out.push(['level', line.replace(/^You reached /, '').replace(/[.!].*$/, '!').replace(/^l/, 'L')]);
     }
     return out;
