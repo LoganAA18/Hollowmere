@@ -31,6 +31,13 @@
 
       canvas.style.touchAction = 'none';
       canvas.addEventListener('pointerdown', e => this._tap(e));
+      // hover: outline the tile under the mouse, and a hand cursor over people you can talk to
+      canvas.addEventListener('pointermove', e => {
+        if (!this.map || e.pointerType === 'touch') return;
+        const t = this._tileAt(e); this.hover = t;
+        canvas.style.cursor = this.npcs.some(n => n.x === t.x && (n.y === t.y || n.y === t.y + 1)) || (this.map.placeAt && this.map.placeAt(t.x, t.y)) ? 'pointer' : '';
+      });
+      canvas.addEventListener('pointerleave', () => { this.hover = null; canvas.style.cursor = ''; });
       // mouse wheel zooms in whole steps (pixel art stays crisp)
       this.zoom = Number((typeof localStorage !== 'undefined' && localStorage.getItem('hm.zoom')) || 0) || null;
       canvas.addEventListener('wheel', e => {
@@ -100,7 +107,8 @@
       // whole-pixel scale steps keep pixel art crisp
       this.scale = this.zoom || Math.max(1, Math.round(Math.min(this.W, this.H) / (this.opts.tilesAcross * T)));
       if (this.overview) this.scale = Math.min(this.W / (this.map.width * T), this.H / (this.map.height * T));
-      this.ctx.imageSmoothingEnabled = false;
+      // the whole-map view shrinks the art: smooth it there, or nearest-pixel sampling leaves dark seams
+      this.ctx.imageSmoothingEnabled = !!this.overview && this.scale < 1;
     }
 
     // ---------- camera & drawing ----------
@@ -134,10 +142,21 @@
       const ctx = this.ctx, T = this.map.tilewidth, s = this.scale, k = window.devicePixelRatio || 1;
       const bx = (a.px + .5) * T * s - cam.x, by = (a.py + 1) * T * s - cam.y - (this.overview ? 40 : 68) * s;
       const text = a.clan ? `${a.name} [${a.clan}]` : a.name;
-      ctx.font = `${12 * k}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `500 ${13 * k}px "Alegreya Sans", Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const w = ctx.measureText(text).width + 10 * k;
       ctx.fillStyle = 'rgba(27,26,23,.85)'; ctx.fillRect(bx - w / 2, by - 9 * k, w, 18 * k);
       ctx.fillStyle = color; ctx.fillText(text, bx, by);
+      ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    }
+
+    _tag(tx, ty, text, cam) {
+      const ctx = this.ctx, T = this.map.tilewidth, s = this.scale, k = window.devicePixelRatio || 1;
+      const bx = (tx + .5) * T * s - cam.x, by = ty * T * s - cam.y - 12 * k;
+      ctx.font = `700 ${13 * k}px "Alegreya Sans", Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const w = ctx.measureText(text).width + 14 * k;
+      ctx.fillStyle = 'rgba(27,20,12,.92)'; ctx.fillRect(bx - w / 2, by - 10 * k, w, 20 * k);
+      ctx.strokeStyle = '#c99a45'; ctx.lineWidth = k; ctx.strokeRect(bx - w / 2 + .5, by - 10 * k + .5, w - 1, 20 * k - 1);
+      ctx.fillStyle = '#f3d58c'; ctx.fillText(text, bx, by + k);
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     }
 
@@ -149,7 +168,7 @@
       const r = 10 * k;
       ctx.fillStyle = 'rgba(27,26,23,.9)'; ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
       ctx.lineWidth = 2 * k; ctx.strokeStyle = m === '?' ? '#8fd18b' : '#f2c84b'; ctx.stroke();
-      ctx.font = `bold ${15 * k}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `bold ${15 * k}px "Alegreya Sans", Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = m === '?' ? '#8fd18b' : '#f2c84b'; ctx.fillText(m, bx, by + k);
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     }
@@ -173,10 +192,28 @@
       for (const l of over) map.drawLayer(ctx, l, x0, y0, x1, y1, -cam.x, -cam.y, s);
       const h = this.hero;
       const near = a => this.overview || !h || Math.abs(a.x - h.x) + Math.abs(a.y - h.y) <= 3;
-      for (const n of this.npcs) if (near(n)) this._label(n, cam, '#e2c47e');
-      for (const n of this.npcs) if (this.marks[n.key]) this._mark(n, cam, this.marks[n.key], now, near(n));
+      const hv = this.hover && !this.overview ? this.hover : null;
+      const pointed = n => hv && n.x === hv.x && (n.y === hv.y || n.y === hv.y + 1);
+      for (const n of this.npcs) if (near(n) || pointed(n)) this._label(n, cam, '#e2c47e');
+      for (const n of this.npcs) if (this.marks[n.key]) this._mark(n, cam, this.marks[n.key], now, near(n) || pointed(n));
+      // pointing at a door or place shows its name over the spot
+      const place = hv && this.map.placeAt ? this.map.placeAt(hv.x, hv.y) : null;
+      if (place) this._tag(hv.x, hv.y, place.name, cam);
       for (const p of this.players.values()) this._label(p, cam, '#a9c9e8');
+      if (this.hover && !this.overview && !(h && h.path.length) && !this.paused) {
+        ctx.strokeStyle = 'rgba(255,240,200,.28)'; ctx.lineWidth = Math.max(1, s);
+        ctx.strokeRect(this.hover.x * T * s - cam.x + s, this.hover.y * T * s - cam.y + s, (T - 2) * s, (T - 2) * s);
+      }
+      if (this.nope && now < this.nope.until) {
+        const x = this.nope.x * T * s - cam.x, y = this.nope.y * T * s - cam.y, m = 8 * s;
+        ctx.globalAlpha = Math.min(1, (this.nope.until - now) / 200);
+        ctx.strokeStyle = '#e0604a'; ctx.lineWidth = 2 * s; ctx.beginPath();
+        ctx.moveTo(x + m, y + m); ctx.lineTo(x + T * s - m, y + T * s - m); ctx.moveTo(x + T * s - m, y + m); ctx.lineTo(x + m, y + T * s - m); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       if (h && h.path.length) {
+        ctx.fillStyle = 'rgba(226,196,126,.55)';
+        for (const st of h.path.slice(0, -1)) { ctx.beginPath(); ctx.arc((st.x + .5) * T * s - cam.x, (st.y + .5) * T * s - cam.y, 2 * s, 0, Math.PI * 2); ctx.fill(); }
         const g = h.path[h.path.length - 1];
         ctx.strokeStyle = 'rgba(226,196,126,.9)'; ctx.lineWidth = Math.max(1, s);
         ctx.strokeRect(g.x * T * s - cam.x + 2 * s, g.y * T * s - cam.y + 2 * s, (T - 4) * s, (T - 4) * s);
@@ -243,29 +280,56 @@
       requestAnimationFrame(this._frame);
     }
 
+    // walk next to an NPC by the shortest path, then talk to them
+    walkToNpc(n) {
+      const h = this.hero; if (!h || !n) return false;
+      if (this.overview) this.setOverview(false);
+      let best = null;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const sx = n.x + dx, sy = n.y + dy;
+        if (sx === h.x && sy === h.y) { best = []; break; }
+        if (this.blocked(sx, sy)) continue;
+        const p = this.map.findPath(h.x, h.y, sx, sy);
+        if (p && (!best || p.length < best.length)) best = p;
+      }
+      if (!best) return false;
+      if (!best.length) this._talk(n); else { h.path = best; this.pendingTalk = n; }
+      return true;
+    }
+    // walk onto a place's door (any open tile of it) by the shortest path; arriving opens it as usual
+    walkToPlace(o) {
+      const h = this.hero; if (!h || !o || !this.map) return false;
+      if (this.overview) this.setOverview(false);
+      const r = this.map.objectTiles(o);
+      if (h.x >= r.x && h.y >= r.y && h.x < r.x + r.w && h.y < r.y + r.h) { if (this.opts.onAction) this.opts.onAction(); return true; }
+      let best = null;
+      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+        if (this.blocked(x, y)) continue;
+        const p = this.map.findPath(h.x, h.y, x, y);
+        if (p && (!best || p.length < best.length)) best = p;
+      }
+      if (!best) return false;
+      h.path = best; this.pendingTalk = null;
+      return true;
+    }
+    // people on this map with a quest mark over them: [{ npc, mark }]
+    markedNpcs() { return this.npcs.filter(n => this.marks[n.key]).map(n => ({ npc: n, mark: this.marks[n.key] })); }
     _tap(e) {
       if (!this.map || !this.hero || this.paused) return;
-      const dpr = window.devicePixelRatio || 1, cam = this.camera(), T = this.map.tilewidth, r = this.canvas.getBoundingClientRect();
-      const tx = Math.floor(((e.clientX - r.left) * dpr + cam.x) / this.scale / T), ty = Math.floor(((e.clientY - r.top) * dpr + cam.y) / this.scale / T);
+      const { x: tx, y: ty } = this._tileAt(e);
       const h = this.hero;
       if (this.overview) this.setOverview(false);
       // tapping an NPC (or the tile above their feet) walks next to them, then talks
       const n = this.npcs.find(n => n.x === tx && (n.y === ty || n.y === ty + 1));
-      if (n) {
-        let best = null;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const sx = n.x + dx, sy = n.y + dy;
-          if (sx === h.x && sy === h.y) { best = []; break; }
-          if (this.blocked(sx, sy)) continue;
-          const p = this.map.findPath(h.x, h.y, sx, sy);
-          if (p && (!best || p.length < best.length)) best = p;
-        }
-        if (best) { if (!best.length) this._talk(n); else { h.path = best; this.pendingTalk = n; } }
-        return;
-      }
+      if (n) { this.walkToNpc(n); return; }
       if (tx === h.x && ty === h.y && this.opts.onAction) { this.opts.onAction(); return; }
       const p = this.map.findPath(h.x, h.y, tx, ty);
       if (p) { h.path = p; this.pendingTalk = null; }
+      else this.nope = { x: tx, y: ty, until: performance.now() + 700 };   // can't get there: a brief red mark
+    }
+    _tileAt(e) {
+      const dpr = window.devicePixelRatio || 1, cam = this.camera(), T = this.map.tilewidth, r = this.canvas.getBoundingClientRect();
+      return { x: Math.floor(((e.clientX - r.left) * dpr + cam.x) / this.scale / T), y: Math.floor(((e.clientY - r.top) * dpr + cam.y) / this.scale / T) };
     }
   }
 

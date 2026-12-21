@@ -135,7 +135,7 @@ const DEFEAT = { goldLoss: 0.20, xpLoss: 0.05 };
 
 // Places where you can rest. You wake at the last one you used after losing a fight.
 const REST_SPOTS = {
-  reedhaven_inn: { name: 'the Wick & Willow Inn', town: 'Reedhaven' },
+  reedhaven_inn: { name: 'the Lantern Inn', town: 'Reedhaven' },
 };
 const DEFAULT_REST_SPOT = 'reedhaven_inn';
 

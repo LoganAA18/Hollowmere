@@ -13,7 +13,7 @@ const { createAccounts } = require('./accounts/accounts');
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.tsj': 'application/json', '.tmj': 'application/json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
+  '.tsj': 'application/json', '.tmj': 'application/json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.mp3': 'audio/mpeg' };
 
 function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'hollowmere.db'), mailer = createMailer(), onMail = null, env = process.env } = {}) {
   if (dbFile !== ':memory:') fs.mkdirSync(path.dirname(dbFile), { recursive: true });
@@ -85,8 +85,12 @@ function createServer({ dbFile = process.env.DB_FILE || path.join(__dirname, '..
   }
   function staffOnlyPage(res) {
     res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(`<!doctype html><meta charset="utf-8"><title>Staff only</title><body style="font:16px system-ui;background:#1b1a17;color:#eee;display:grid;place-items:center;height:100vh;margin:0">
-<div style="max-width:28em;text-align:center"><h1>Staff only</h1><p>This tool is for Hollowmere admins. Sign in to the game with an admin account, then open it again from the Staff tab.</p><p><a style="color:#e3c341" href="/">Go to the game</a></p></div>`);
+    res.end(`<!doctype html><meta charset="utf-8"><title>Staff only</title>
+<style>@font-face{font-family:Cinzel;font-weight:700;src:url(/fonts/Cinzel-700.woff2) format('woff2')}@font-face{font-family:'Alegreya Sans';font-weight:400;src:url(/fonts/AlegreyaSans-400.woff2) format('woff2')}
+body{margin:0;height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 30%,#2a1d12,#120c08 70%);color:#e8dcc0;font:17px 'Alegreya Sans',system-ui,sans-serif}
+.box{max-width:28em;text-align:center;padding:28px 32px;border-radius:10px;background:linear-gradient(#2e2117,#1b130c);border:2px solid #b8893a;box-shadow:0 0 0 5px #241910,0 0 0 6px #6b5236,0 20px 50px rgba(0,0,0,.7)}
+h1{font:700 30px Cinzel,serif;color:#f3cf75;margin:0 0 10px;letter-spacing:.04em}a{display:inline-block;margin-top:8px;padding:10px 22px;border-radius:6px;color:#2a1a08;text-decoration:none;font-weight:700;background:linear-gradient(#f3cf75,#c9953a);border:1.5px solid #5b3d17}</style>
+<div class="box"><h1>Staff only</h1><p>This tool is for Hollowmere admins. Sign in to the game with an admin account, then open it again from the Staff tab.</p><a href="/">Go to the game</a></div>`);
   }
 
   function issue(userId) {

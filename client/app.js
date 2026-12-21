@@ -99,10 +99,20 @@
         if (m.me) S.creating = false;
         S.me = m.me; S.clan = m.clan; S.battle = m.battle; S.party = m.party || null; S.creation = m.content || S.creation;
         S.staff = m.staff || null; if (!S.staff && S.socialTab === 'staff') S.socialTab = 'chat';
-        S.quests = m.quests || null; S.questMarks = m.questMarks || null; if (MV) MV.setMarks(S.questMarks);
+        S.quests = m.quests || null; S.bounties = m.bounties || null; S.questMarks = m.questMarks || null; if (MV) MV.setMarks(S.questMarks);
         if (m.battle && !wasBattle) S.tab = 'explore';
         render();
         battleFx(wasBattle, wasMe);
+        if (wasMe && S.me && wasMe.name === S.me.name) {
+          if (S.me.level > wasMe.level) setTimeout(() => {
+            sfx().play('levelup');
+            // a short gold banner over everything; clicks pass through it
+            const pts = S.me.points - (wasMe.points || 0);
+            const el = h('div', { class: 'lvlup', 'aria-live': 'polite' }, h('small', null, 'Level up'), h('b', null, `Level ${S.me.level}`), pts > 0 ? h('span', null, `+${pts} stat points to spend`) : null);
+            document.body.append(el); setTimeout(() => el.remove(), 2800);
+          }, 900);
+          else if (S.me.gold > wasMe.gold && !S.battle) sfx().play('coin');
+        }
         if (!wasMe && S.me) window.scrollTo(0, 0);
         break;
       }
@@ -230,6 +240,15 @@
   function render() {
     const focusedId = document.activeElement && document.activeElement.id;
     const focusedChat = focusedId === 'chatbox';
+    // any other text box you were typing in: find it again after the redraw by id or placeholder
+    const fe = document.activeElement, typing = fe && /^(INPUT|TEXTAREA)$/.test(fe.tagName) && !/^(checkbox|radio|button|submit)$/.test(fe.type) ? fe : null;
+    const typingKey = typing && (typing.id ? '#' + typing.id : typing.placeholder ? `${typing.tagName.toLowerCase()}[placeholder="${CSS.escape(typing.placeholder)}"]` : null);
+    const typingSel = typing && typing.selectionStart != null ? [typing.selectionStart, typing.selectionEnd] : null;
+    // read scroll spots before the old page is removed, so a re-render never jumps you back to the top
+    const keepScroll = (document.querySelector('.desk-main') || {}).scrollTop || 0;
+    const sideBox = document.getElementById('sidemsgs'), sideAtBottom = !sideBox || sideBox.scrollHeight - sideBox.scrollTop - sideBox.clientHeight < 40;
+    const charBox = document.querySelector('.charpanel'), charScroll = charBox ? charBox.scrollTop : 0;
+    const sheetBox = document.querySelector('.sheet'), sheetScroll = sheetBox ? sheetBox.scrollTop : 0, sheetWas = S.sheet;
     app.replaceChildren();
     if (!S.token) return app.append(authScreen());
     if (!S.connected && !S.me) return app.append(h('div', { class: 'hero-title' }, h('h1', null, 'Hollowmere'), h('p', { class: 'muted' }, 'Connecting...')));
@@ -241,15 +260,13 @@
       return;
     }
     if (!S.content) return;
-    const keepScroll = (document.querySelector('.desk-main') || {}).scrollTop || 0;
-    const sideBox = document.getElementById('sidemsgs'), sideAtBottom = !sideBox || sideBox.scrollHeight - sideBox.scrollTop - sideBox.clientHeight < 40;
-    const charBox = document.querySelector('.charpanel'), charScroll = charBox ? charBox.scrollTop : 0;
     const screen = h('main', { class: 'screen desk-main' + (S.tab === 'town' ? ' is-town' : '') });
     const views = { town: townView, explore: exploreView, hero: heroView, quests: questsView, bag: bagView, social: socialView };
     screen.append(views[S.tab]());
     app.append(h('div', { class: 'desk' }, deskHeader(), h('div', { class: 'deskbody' }, charPanel(), screen, sidePanel())));
     if (S.sheet) app.append(sheetEl());
     screen.scrollTop = keepScroll;
+    const sh = document.querySelector('.sheet'); if (sh && sheetScroll && S.sheet === sheetWas) sh.scrollTop = sheetScroll;
     const cp = document.querySelector('.charpanel'); if (cp) cp.scrollTop = charScroll;
     const sb = document.getElementById('sidemsgs'); if (sb && sideAtBottom) sb.scrollTop = sb.scrollHeight;
     if (focusedId === 'sidechatbox') { const box = document.getElementById('sidechatbox'); if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }
@@ -262,6 +279,10 @@
       if (focusedId === 'pubbox') { const box = document.getElementById('pubbox'); box && box.focus(); }
     }
     if (S.tab === 'explore' && S.battle) { const log = document.getElementById('blog'); if (log) log.scrollTop = log.scrollHeight; }
+    if (typingKey && !['#chatbox', '#sidechatbox', '#pubbox'].includes(typingKey) && document.activeElement === document.body) {
+      const again = document.querySelector(typingKey);
+      if (again && !again.disabled) { again.focus({ preventScroll: true }); if (typingSel && again.setSelectionRange) try { again.setSelectionRange(...typingSel); } catch (e) { /* not a text type */ } }
+    }
     const tst = document.getElementById('toast'); if (tst) tst.classList.toggle('at-top', !!(S.battle && !S.battle.over && S.tab === 'explore'));
   }
 
@@ -297,6 +318,8 @@
 
   // ---------- PC layout: top menu, character panel, main view, side panel ----------
   // Built for a desktop window (mouse and keyboard). Letter keys switch pages: see DESK_MENU.
+  // sound effects (engine/sfx.js); a stub keeps the game working if the file is missing
+  const sfx = () => window.HMSfx || { play() {}, on: false };
   const DESK_ICONS = {
     town: 'M3 11 12 4l9 7M5 10v10h14V10M10 20v-5h4v5',
     explore: 'M4 20 15 9M14 4l6 6-3 1-4-4zM20 20 9 9M10 4 4 10l3 1 4-4z',
@@ -308,6 +331,8 @@
     clan: 'M5 3h14v9c0 5-7 9-7 9s-7-4-7-9zM12 7v9M8.5 10.5h7',
     party: 'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20c.6-3.4 3-5 6-5s5.4 1.6 6 5M14.5 15.2c.5-.1 1-.2 1.5-.2 3 0 5.4 1.6 6 5',
     trade: 'M4 8h13l-3-3M20 16H7l3 3',
+    sound: 'M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12',
+    mute: 'M4 9h4l5-4v14l-5-4H4zM16 9l6 6M22 9l-6 6',
     players: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
     stats: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z',
     skills: 'M13 2 5 14h6l-1 8 8-12h-6z',
@@ -330,7 +355,7 @@
     if (social) { S.socialTab = social; if (social === 'market') send({ t: 'market.browse' }); if (social === 'clan') send({ t: 'clan.list' }); }
     if (id === 'social' && S.socialTab === 'chat') S.unread = false;
     render();
-    const c = document.querySelector('.desk-main'); if (c) c.scrollTop = 0;
+    const c = document.querySelector('.desk-main'); if (c) { c.scrollTop = 0; c.classList.add('tabin'); }
   }
 
   function deskMenu() {
@@ -349,12 +374,13 @@
       deskMenu(),
       h('div', { class: 'deskright' },
         h('span', { class: 'online-pill' }, h('i'), `${S.online.length} online`),
+        h('button', { class: 'roundbtn', title: sfx().on ? 'Sound on (M to mute)' : 'Sound off (M to turn on)', 'aria-label': 'Sound', 'aria-pressed': String(sfx().on), onclick: () => { sfx().on = !sfx().on; render(); } }, ico(sfx().on ? 'sound' : 'mute')),
         h('button', { class: 'roundbtn', title: 'Switch character', 'aria-label': 'Switch character', onclick: switchChar }, ico('players')),
         h('button', { class: 'roundbtn', title: 'Sign out', 'aria-label': 'Sign out', onclick: logout }, ico('out'))));
   }
 
   function meter(kind, icon, cur, max, title) {
-    const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;
+    const pct = max > 0 ? Math.max(0, Math.min(100, cur >= max ? 100 : Math.floor((cur / max) * 100))) : 0;
     return h('div', { class: `meter ${kind}`, title },
       h('span', { class: 'mi' }, ico(icon)),
       h('div', { class: 'mt', role: 'meter', 'aria-label': title, 'aria-valuemin': 0, 'aria-valuemax': max, 'aria-valuenow': cur },
@@ -453,6 +479,16 @@
     return h('button', { class: 'where', id: 'wherebtn', onclick: () => goTab('town') }, ico('pin'),
       h('span', null, h('b', null, where), h('span', null, S.battle && !S.battle.over ? 'In a fight' : S.map.place ? S.map.place.name : 'Out and about')));
   }
+  // someone on this map has a quest mark: offer to walk you there ('?' hand-ins first, then the nearest '!')
+  function questGuide() {
+    if (!MV || !MV.markedNpcs || !MV.hero || (S.battle && !S.battle.over)) return null;
+    const list = MV.markedNpcs(); if (!list.length) return null;
+    const dist = n => Math.abs(n.x - MV.hero.x) + Math.abs(n.y - MV.hero.y);
+    list.sort((a, b) => (a.mark === '?' ? 0 : 1) - (b.mark === '?' ? 0 : 1) || dist(a.npc) - dist(b.npc));
+    const { npc, mark } = list[0];
+    return h('button', { class: 'go quest-go', onclick: () => MV.walkToNpc(npc) }, ico('quests'),
+      h('span', null, h('b', null, `Talk to ${npc.name}`), h('span', null, mark === '?' ? 'Waiting for you (green ?)' : 'Has work for you (yellow !)')));
+  }
   function herePanel() {
       const pl = S.map.place;
       const go = (icon, title, sub, fn, main) => h('button', { class: 'go' + (main ? ' main' : ''), onclick: fn }, ico(icon), h('span', null, h('b', null, title), h('span', null, sub)));
@@ -460,12 +496,32 @@
         pl ? h('p', { class: 'placeblurb' }, `You're at ${pl.name}.`) : h('p', { class: 'placeblurb' }, 'Walk with W A S D or the arrow keys, or click where you want to go. Walk onto a door to go in. Scroll the mouse wheel to zoom.'),
         h('div', { class: 'acts' },
           pl ? go('pin', pl.text || `Enter ${pl.name}`, 'Press Enter', () => send({ t: 'map.use' }), true) : null,
+          questGuide(),
           S.battle && !S.battle.over ? go('explore', 'Back to the fight', 'Your fight is waiting', () => goTab('explore'), true)
             : go('explore', 'Hunt beyond the gate', 'Pick a place to fight', () => goTab('explore'), !pl),
-          go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
-          go('market', "Odd Marten's Stall", 'Supplies, and he buys anything', () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); }),
-          go('gear', 'Bank', `${S.me.bank || 0} g kept safe`, () => { S.bankName = null; S.sheet = 'bank'; render(); }),
+          ...(onHomeMap() ? [
+            go('town', 'The Lantern Inn', 'Rest and recover', () => { S.innName = null; S.sheet = 'inn'; render(); }),
+            go('market', "Odd Marten's Stall", 'Supplies, and he buys anything', () => { S.shopName = null; S.shopId = 'trader'; S.sheet = 'shop'; render(); }),
+            go('gear', 'Bank', `${S.me.bank || 0} g kept safe`, () => { S.bankName = null; S.sheet = 'bank'; render(); }),
+          ] : nearbyPlaces().map(({ o, icon, sub }) => go(icon, o.name, sub, () => { if (MV && !MV.walkToPlace(o)) toast("Can't find a way there from here.", true); }))),
           go('trade', 'Market Board', 'Buy from and sell to players', () => goTab('social', 'market'))));
+  }
+  // Reedhaven keeps its quick links (they open straight away). In other towns the panel lists
+  // that town's own inn, bank and nearest shops, and a click walks you to the door.
+  function onHomeMap() { return !S.map.obj || S.map.id === 'reedhaven'; }
+  function nearbyPlaces() {
+    if (!S.map.obj || !MV || !MV.map || !MV.hero) return [];
+    const pr = o => Object.fromEntries((o.properties || []).map(p => [p.name, p.value]));
+    const hx = MV.hero.x, hy = MV.hero.y, T = MV.map.tilewidth;
+    const dist = o => Math.abs(o.x / T - hx) + Math.abs(o.y / T - hy);
+    const here = S.map.place && S.map.place.name;
+    const all = MV.map.objects('place').filter(o => o.name !== here).map(o => ({ o, p: pr(o) }));
+    const pick = (test, n) => all.filter(test).sort((a, b) => dist(a.o) - dist(b.o)).slice(0, n);
+    const out = [];
+    for (const { o } of pick(x => x.p.action === 'inn', 1)) out.push({ o, icon: 'town', sub: 'Rest and recover · walk there' });
+    for (const { o } of pick(x => x.p.action === 'shop' && x.p.shop === 'bank', 1)) out.push({ o, icon: 'gear', sub: `${S.me.bank || 0} g kept safe · walk there` });
+    for (const { o } of pick(x => x.p.action === 'shop' && x.p.shop !== 'bank', 2)) out.push({ o, icon: 'market', sub: 'Shop · walk there' });
+    return out;
   }
   function sideChat() {
     const key = S.chatChannel;
@@ -492,6 +548,7 @@
     if (S.gather) return;
     const hit = DESK_MENU.find(([, , k]) => e.code === `Key${k}`);
     if (hit) { e.preventDefault(); goTab(hit[0]); return; }
+    if (e.code === 'KeyM') { e.preventDefault(); sfx().on = !sfx().on; toast(sfx().on ? 'Sound on.' : 'Sound off.'); render(); return; }
     if (e.code === 'Enter' && !(S.tab === 'town' && S.map.place) && !S.sheet && !(S.tab === 'explore' && S.battle)) { const box = document.getElementById('sidechatbox') || document.getElementById('chatbox'); if (box) { e.preventDefault(); box.focus(); } }
   });
 
@@ -561,7 +618,12 @@
         ' · ', linkBtn('Back to sign in', () => go('login'))));
       onsubmit = () => run(async () => signedIn((await api('reset', { email: info.login, code: c.el.value.trim(), password: p.el.value })).token));
     }
-    const flat = fields.filter(Boolean).flatMap(f => (f && f.el ? [f.label, f.el] : [f]));
+    // password boxes warn when Caps Lock is on
+    const capsHint = el => { const tip = h('p', { class: 'capsnote', hidden: true }, 'Caps Lock is on.');
+      const check = e => { if (e.getModifierState) tip.hidden = !e.getModifierState('CapsLock'); };
+      el.addEventListener('keydown', check); el.addEventListener('keyup', check); el.addEventListener('blur', () => { tip.hidden = true; });
+      return tip; };
+    const flat = fields.filter(Boolean).flatMap(f => (f && f.el ? (f.el.type === 'password' ? [f.label, f.el, capsHint(f.el)] : [f.label, f.el]) : [f]));
     const form = h('form', { onsubmit: e => { e.preventDefault(); onsubmit(); } }, note, ...flat, submit, err, ...extra);
     return h('div', { class: 'screen gate narrow' },
       h('div', { class: 'hero-title' }, h('img', { src: 'icon.svg', alt: '', width: 56, height: 56 }), h('h1', null, 'Hollowmere'), h('p', { class: 'sub' }, 'A lamp-lit town. A drowned frontier. Other wanderers.')),
@@ -610,13 +672,16 @@
   function playChar(id) { S.charId = String(id); store('hm.char', S.charId); send({ t: 'char.play', id }); render(); }
   function charsScreen() {
     const room = S.chars.length < S.charsMax;
+    // one character: put the Play button in focus so Enter starts the game
+    if (S.chars.length) requestAnimationFrame(() => { const b = document.querySelector('.charcard .btn'); if (b && document.activeElement === document.body) b.focus(); });
     return h('div', { class: 'screen gate narrow' },
-      h('h1', { style: 'margin-top:20px' }, 'Your characters'),
+      h('div', { class: 'hero-title small-brand' }, h('img', { src: 'icon.svg', alt: '', width: 44, height: 44 }), h('h1', null, 'Hollowmere')),
+      h('h2', null, 'Your characters'),
       h('p', { class: 'muted' }, `An account holds up to ${S.charsMax} characters. Each keeps its own gold, items, companions and bank: nothing moves between them.`),
-      h('div', { class: 'list' }, S.chars.map(c => h('div', { class: 'item' },
-        c.raceId ? h('div', { class: 'thumb' }, raceSprite(c.raceId)) : null,
-        h('div', { class: 'meta', style: 'flex:1' }, h('b', null, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
-        h('div', { class: 'actions' }, h('button', { class: 'btn sm primary', onclick: () => playChar(c.id) }, 'Play'))))),
+      h('div', { class: 'list' }, S.chars.map(c => h('div', { class: 'item charcard', onclick: e => { if (!e.target.closest('button')) playChar(c.id); } },
+        c.raceId ? h('div', { class: 'cportrait' }, raceSprite(c.raceId)) : null,
+        h('div', { class: 'meta', style: 'flex:1' }, h('b', { class: 'cname' }, c.name), h('span', { class: 'muted small' }, `Lv ${c.level} ${c.race} ${c.title}${c.job ? ` · ${c.job}` : ''}`)),
+        h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => playChar(c.id) }, 'Play', h('kbd', null, 'Enter')))))),
       room ? h('button', { class: 'btn block', style: 'margin-top:16px', onclick: () => { S.creating = true; S.createPick = { race: null, name: '' }; render(); } }, `New character (${S.chars.length}/${S.charsMax})`)
         : h('p', { class: 'muted small', style: 'margin-top:16px' }, `All ${S.charsMax} slots are used.`),
       accountCard(),
@@ -797,7 +862,15 @@
     if (S.battle) return battleView();
     return h('div', null,
       h('h2', null, 'Beyond the gate'),
+      S.me.hp <= 0 ? h('p', { class: 'busy' }, "You're too hurt to fight. Rest at the inn first.")
+        : noEnergy('fight') ? h('p', { class: 'busy' }, `You're out of energy for hunting. It comes back ${S.me.energy.perHour} an hour` + (S.me.energy.fullInMin ? ` (full in ${S.me.energy.fullInMin >= 60 ? `${Math.floor(S.me.energy.fullInMin / 60)}h ${S.me.energy.fullInMin % 60}m` : `${S.me.energy.fullInMin}m`}).` : '.')) : null,
       h('p', { class: 'muted' }, 'Pick a place to hunt. Each search finds one creature.' + (S.me.energy && S.me.energy.cost.fight ? ` A hunt costs ${S.me.energy.cost.fight} energy; mining, fishing and crafting cost ${S.me.energy.cost.gather} per try.` : '')),
+      (() => { // the best place for your level, so you don't have to scroll for it
+        const lv = S.me.level, z = S.content.zones.find(z => lv >= z.minLevel && z.levels && lv >= z.levels[0] && lv <= z.levels[1]);
+        if (!z) return null;
+        return h('div', { class: 'bestzone' }, h('span', null, 'Best for your level: ', h('b', null, z.name), h('span', { class: 'muted' }, ` · Lv ${z.levels[0]}-${z.levels[1]}`)),
+          h('button', { class: 'btn sm primary', disabled: S.me.hp <= 0, onclick: () => send({ t: 'fight.start', zone: z.id }) }, 'Hunt there'));
+      })(),
       h('div', { class: 'zones' }, S.content.zones.map(z => {
         const locked = S.me.level < z.minLevel, lv = S.me.level;
         const fit = !locked && z.levels && lv >= z.levels[0] && lv <= z.levels[1];
@@ -806,11 +879,11 @@
           h('div', { class: 'zband', 'aria-hidden': 'true' }),
           h('div', { class: 'meta' },
             h('div', { class: 'zhead' }, h('b', null, z.name), fit ? h('span', { class: 'zbadge' }, 'Your level') : easy ? h('span', { class: 'zbadge dim' }, 'Easy now') : null),
-            h('span', { class: 'zlv' }, locked ? `Opens at level ${z.minLevel}` : z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ${capw(z.biome || '')}` : capw(z.biome || '')),
+            h('span', { class: 'zlv' }, locked ? `Opens at level ${z.minLevel} · ${z.minLevel - lv} to go` : z.levels ? `Lv ${z.levels[0]}-${z.levels[1]} · ${capw(z.biome || '')}` : capw(z.biome || '')),
             locked ? null : h('span', { class: 'muted small' }, z.blurb), gatherInfo(z, locked)),
           h('div', { class: 'actions' }, gatherButton(z, locked), h('button', { class: 'btn sm primary', disabled: locked || S.me.hp <= 0, title: S.me.energy && S.me.energy.cost.fight ? `Costs ${S.me.energy.cost.fight} energy` : null, onclick: () => send({ t: 'fight.start', zone: z.id }) }, locked ? 'Locked' : 'Hunt')));
       })),
-      S.me.hp <= 0 ? h('p', { class: 'muted', style: 'margin-top:12px' }, "You're knocked out. Rest at the inn first.") : null);
+      null);
   }
 
   // ---------- gathering (Mining, Fishing) ----------
@@ -826,6 +899,7 @@
     return { ready: list.filter(s => s.left > 0 || (s.refillAt && Date.now() >= s.refillAt)).length, total: R.spotsPerZone };
   }
   const hasTool = kind => Object.entries(S.me.inventory || {}).some(([id, n]) => { const it = item(id); return n > 0 && it.type === 'tool' && it.tool === kind; });
+  const noEnergy = kind => { const e = S.me.energy; return !!(e && !e.free && e.cost && e.cost[kind] && e.now < e.cost[kind]); };
   function gatherInfo(z, locked) {
     const g = gatherHere(z);
     if (!g || locked) return null;
@@ -888,7 +962,7 @@
         if (g.hook == null) {
           const bite = ms >= G.biteAt;
           if (fl) fl.classList.toggle('bite', bite);
-          if (note && bite) note.textContent = 'Bite! Hook it now: click or press Space.';
+          if (note && bite && !note.classList.contains('alert')) { note.textContent = 'Bite! Hook it now: click or press Space.'; note.classList.add('alert'); sfx().play('bite'); }
           return ms >= G.biteAt + G.hookMs; // missed the hook: the normal catch
         }
         // replay the same physics as the server, one step at a time
@@ -907,7 +981,8 @@
         if (z) z.style.bottom = `${g.pos * 100}%`;
         if (fi) { fi.style.bottom = `${g.fish * 100}%`; fi.classList.toggle('in', g.fish >= g.pos && g.fish <= g.pos + G.zoneH); }
         if (m) m.style.width = `${(g.steps ? g.inside / g.steps : 0) * 100}%`;
-        if (note) note.textContent = 'Hold the mouse button or Space to lift the green zone. Let go to drop it. Keep the fish inside.';
+        if (note) { note.textContent = 'Hold the mouse button or Space to lift the green zone. Let go to drop it. Keep the fish inside.'; note.classList.remove('alert'); }
+        if (fl && !fl.classList.contains('hooked')) fl.classList.add('hooked');
         return ms >= end;
       },
       finish: g => { if (g.held != null) g.presses.push([g.held, null]); return { hook: g.hook, presses: g.presses }; },
@@ -924,7 +999,7 @@
     g.tried.add(i);
     g.clicks.push({ i, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, t });
     const k = g.game.cracks[i];
-    if (Math.hypot(x - k.x, y - k.y) <= k.r * 1.2) g.hits.add(i);
+    if (Math.hypot(x - k.x, y - k.y) <= k.r * 1.2) { g.hits.add(i); sfx().play('clink'); }
     const note = document.getElementById('strike-note');
     if (note) note.textContent = `${g.hits.size} of ${g.game.cracks.length} cracks struck${g.hits.has(i) && k.gold ? ', and a glint of gem!' : '.'}`;
   }
@@ -1000,10 +1075,10 @@
       r.finds.length ? h('p', { class: 'gold' }, `Rare find: ${r.finds.join(' and ')}!`) : null,
       h('p', { class: 'muted small' }, `+${r.xp} ${S.me.job ? S.me.job.name : ''} XP`),
       S.me.job ? bar('xp', S.me.job.xp, S.me.job.xpNext, `${S.me.job.name} level ${S.me.job.level}`) : null,
-      h('p', { class: 'muted small' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
+      h('p', { class: 'muted small', style: 'margin-top:8px' }, (sp => `${K.spot} ready here: ${sp.ready}/${sp.total}`)(spotsReady(g.game.zone, g.game.kind))),
       h('div', { class: 'btnrow', style: 'margin-top:12px' },
         h('button', { class: 'btn', title: 'Quick mode: the simple tap bar, with a smaller bonus', onclick: () => send({ t: 'gather.start', zone: g.game.zone, quick: true }) }, 'Quick'),
-        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again (Enter)`)));
+        h('button', { class: 'btn primary', onclick: () => send({ t: 'gather.start', zone: g.game.zone }) }, `${K.verb} again`, h('kbd', null, 'Enter'))));
   }
   function gatherVerdict(r) {
     const b = t => h('b', { class: 'gold' }, t + ' ');
@@ -1229,7 +1304,8 @@
       let m;
       if ((m = /^Victory! \+(\d+) XP, \+(\d+) gold/.exec(line))) { out.push(['xp', `+${m[1]} XP`], ['gold', `+${m[2]} gold`]); }
       else if ((m = /^Found: (.*)\.$/.exec(line))) m[1].split(', ').forEach(t => out.push(['loot', t]));
-      else if ((m = /short (\d+) gold and (\d+) XP/.exec(line))) out.push(['lost', `-${m[1]} gold`], ['lost', `-${m[2]} XP`]);
+      else if ((m = /short (\d+) gold and (\d+) XP/.exec(line))) { if (+m[1]) out.push(['lost', `-${m[1]} gold`]); if (+m[2]) out.push(['lost', `-${m[2]} XP`]); }
+      else if ((m = /^The (.+?) bows its head\. It joins \w+! \((\w+), Lv (\d+)\)/.exec(line))) { out.push(['loot', `${m[1]} · Lv ${m[3]} ${m[2]}`]); if (/stable/.test(line)) out.push(['xp', 'Sent to your stable']); }
       else if (/^You reached level/.test(line)) out.push(['level', line.replace(/^You reached /, '').replace(/[.!].*$/, '!').replace(/^l/, 'L')]);
     }
     return out;
@@ -1273,20 +1349,22 @@
       : b.yourTurn ? h('div', { class: 'bbanner' }, h('b', null, 'Your turn'), h('span', null, S.ally ? `Heals and items go to ${S.ally}` : live.length > 1 ? 'Pick a target, then an action' : 'Choose an action'))
       : h('div', { class: 'bbanner wait' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), b.turnOf ? `${b.turnOf}'s turn` : 'The creatures move...');
     const res = b.over && (RESULT_TEXT[b.result] || RESULT_TEXT.escaped);
+    // the result card animates in once, not again on every later redraw
+    const resKey = b.over ? `${b.zone}/${b.round}/${b.result}/${b.log.length}` : null, resFresh = resKey && S.resultSeen !== resKey; if (resKey) S.resultSeen = resKey;
     const rewards = b.over ? battleRewards(b) : [];
-    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` },
+    const scene = h('div', { class: `bscene biome-${BIOME_OF(b.zone)}` + (b.over ? ' over res-' + b.result + (resFresh ? ' enter' : '') : '') },
       h('div', { class: 'bsky', 'aria-hidden': 'true' }), h('div', { class: 'bhills', 'aria-hidden': 'true' }), h('div', { class: 'bground', 'aria-hidden': 'true' }),
       h('div', { class: 'border' }, h('span', { class: 'bround' }, `Round ${b.round}`),
         order.length && !b.over ? [h('span', { class: 'olabel' }, 'Next'), order.map((n, i) => [i ? h('span', { class: 'ochev', 'aria-hidden': 'true' }, '›') : null,
           h('span', { class: 'ochip' + (n === 'You' ? ' you' : b.group && b.party.some(a => a.name === n) ? ' ally' : '') }, n)])] : null),
       h('div', { class: 'bfoes n' + Math.min(b.foes.length, 4) }, b.foes.map(foeEl)),
-      h('div', { class: 'bme' },
+      h('div', { class: 'bme' + (b.result === 'defeat' ? ' fallen' : '') },
       h('div', { class: 'bhero', 'data-unit': 'me' },
         b.pet ? h('div', { class: 'bpet' + (b.pet.down ? ' down' : ''), 'data-unit': 'pet', title: b.pet.down ? `${b.pet.name}: knocked out` : `${b.pet.name} ${b.pet.hp}/${b.pet.maxHp} HP` }, ico('paw')) : null,
         raceSprite(m.race, 'bsprite')),
       h('div', { class: 'plate me' },
         h('div', { class: 'pl-head' }, h('b', null, m.name), h('span', null, `Lv ${m.level} ${m.title}`)),
-        plateBar('hp', m.hp, m.stats.hp), plateBar('mp', m.mp, m.stats.mp),
+        plateBar('hp', b.result === 'defeat' ? 0 : m.hp, m.stats.hp), plateBar('mp', b.result === 'defeat' ? 0 : m.mp, m.stats.mp), // after a defeat the server has already healed you at the inn
         h('div', { class: 'fxrow' },
           m.cls === 'warden' ? h('span', { class: 'pill' }, `Resolve ${b.me.resolve}/5`) : null,
           m.cls === 'duelist' ? h('span', { class: 'pill' }, `Combo ${b.me.combo}/5`) : null,
@@ -1299,8 +1377,9 @@
         h('h2', null, res[0]), h('p', null, res[1]),
         rewards.length ? h('div', { class: 'rewards' }, rewards.map(([k, t]) => h('span', { class: 'rw ' + k }, t))) : null,
         h('div', { class: 'btnrow' },
-          h('button', { class: 'btn', onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town', h('kbd', null, 'Esc')),
-          b.place ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0 || b.result === 'defeat', onclick: huntAgain }, 'Hunt again', h('kbd', null, 'Enter'))),
+          h('button', { class: 'btn' + (b.result === 'defeat' ? ' primary' : ''), onclick: () => { send({ t: 'fight.leave' }); S.tab = 'town'; } }, b.place ? 'Keep walking' : 'Back to town', h('kbd', null, 'Esc')),
+          b.place || b.result === 'defeat' ? null : h('button', { class: 'btn primary', disabled: m.hp <= 0, onclick: huntAgain }, 'Hunt again', h('kbd', null, 'Enter'))),
+        b.result === 'defeat' ? h('p', { class: 'muted small', style: 'margin:8px 0 0' }, 'Gold in the bank is never lost. Keep what you don\'t need there.') : null,
         m.hp > 0 && m.hp < m.stats.hp * 0.35 && !b.place ? h('p', { class: 'muted small', style: 'margin:8px 0 0' }, 'Your health is low. A Marsh Tonic or a bed at the inn would help.') : null) : null);
     const can = b.yourTurn && !b.over;
     const items = battleItems();
@@ -1308,7 +1387,7 @@
       ico(icon), h('span', null, label), h('kbd', null, key), opts.badge != null ? h('em', null, String(opts.badge)) : null);
     const skillTile = (sk, i) => {
       const w = skillWait(sk);
-      return h('button', { class: 'stile' + (w ? ' wait' : ''), disabled: !can || !!w, onclick: () => useSkill(sk),
+      return h('button', { class: 'stile' + (w ? ' wait' : '') + (sk.name.length > 13 ? ' long' : ''), disabled: !can || !!w, onclick: () => useSkill(sk),
         title: `${sk.name}: ${sk.desc} (${sk.mp} MP${sk.once ? ', once per fight' : sk.cd ? `, cooldown ${sk.cd}` : ''}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})` },
         h('b', null, sk.name), h('span', null, `${sk.mp} MP`), i < SKILL_KEYS.length ? h('kbd', null, SKILL_KEYS[i]) : null,
         w ? h('i', { class: 'cd' }, w === 'MP' ? 'No MP' : w === 'Used' ? 'Used' : w.startsWith('R') ? `Round ${w.slice(1)}` : `${w} turn${w === '1' ? '' : 's'}`) : null);
@@ -1334,8 +1413,8 @@
     if (!b || S.tab !== 'explore' || S.sheet || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target; if (t && t.closest && t.closest('input, textarea, select')) return;
     if (b.over) {
-      if (e.code === 'Enter' && !e.repeat) { e.preventDefault(); huntAgain(); }
-      else if (e.code === 'Escape') { e.preventDefault(); send({ t: 'fight.leave' }); S.tab = 'town'; }
+      if (e.code === 'Enter' && !e.repeat && b.result !== 'defeat') { e.preventDefault(); huntAgain(); }
+      else if (e.code === 'Escape' || (e.code === 'Enter' && b.result === 'defeat')) { e.preventDefault(); send({ t: 'fight.leave' }); S.tab = 'town'; }
       return;
     }
     if (e.code === 'Tab') { e.preventDefault(); cycleTarget(e.shiftKey ? -1 : 1); return; }
@@ -1359,6 +1438,28 @@
     if (b.pet && prev.pet && b.pet.hp !== prev.pet.hp) pops.push(['pet', b.pet.hp - prev.pet.hp]);
     if (b.group && prev.party) for (const a of b.party) { const o = prev.party.find(x => x.name === a.name); if (o && !a.you && o.hp !== a.hp) pops.push([`ally:${a.name}`, a.hp - o.hp]); }
     const crit = b.log.slice(-6).some(l => /^Critical/.test(l));
+    // HP bars: the DOM was rebuilt, so slide each changed bar from its old width and leave a fading trail for damage
+    const slide = (unit, was, now, max) => {
+      const el = document.querySelector(`[data-unit="${CSS.escape(unit)}"]`); if (!el || !max) return;
+      const bar = unit === 'me' ? document.querySelector('.plate.me .pbar.hp') : el.querySelector('.pbar.hp'); if (!bar) return;
+      const fill = bar.querySelector('i'), pct = v => `${Math.max(0, Math.min(100, v / max * 100))}%`;
+      if (now < was) { const trail = h('b', { class: 'trail', style: `width:${pct(was)}` }); bar.insertBefore(trail, fill); requestAnimationFrame(() => requestAnimationFrame(() => { trail.style.width = pct(now); })); setTimeout(() => trail.remove(), 1200); }
+      fill.style.transition = 'none'; fill.style.width = pct(was); void fill.offsetWidth; fill.style.transition = ''; fill.style.width = pct(now);
+    };
+    for (const f of b.foes) { const o = prev.foes.find(x => x.key === f.key); if (o && o.hp !== f.hp) slide(`foe:${f.key}`, o.hp, f.hp, f.maxHp); }
+    if (prevMe && prevMe.hp !== S.me.hp) slide('me', prevMe.hp, S.me.hp, S.me.stats.hp);
+    // your own swing: a quick lunge toward the foes
+    const lastPrev = prev.log[prev.log.length - 1], at = b.log.lastIndexOf(lastPrev), fresh = at >= 0 ? b.log.slice(at + 1) : b.log.slice(-4);
+    // sounds for what just happened, loudest first
+    const said = re => fresh.some(l => re.test(l));
+    if (said(/^Critical! You/)) sfx().play('crit');
+    else if (said(/^You use /)) sfx().play('skill');
+    else if (said(/^You hit/)) sfx().play('hit');
+    if (prevMe && S.me.hp < prevMe.hp) setTimeout(() => sfx().play('hurt'), 260);
+    else if (prevMe && S.me.hp > prevMe.hp) sfx().play('heal');
+    if (said(/dodges|misses|You dodge/)) setTimeout(() => sfx().play('miss'), 120);
+    if (b.result && !prev.result) setTimeout(() => sfx().play(b.result === 'victory' || b.result === 'tamed' ? 'victory' : b.result === 'defeat' ? 'defeat' : 'miss'), 450);
+    if (fresh.some(l => /^(Critical! You|You hit|You use)/.test(l))) { const sp = document.querySelector('.bme .bsprite'); if (sp) { sp.classList.remove('lunge'); void sp.offsetWidth; sp.classList.add('lunge'); } }
     pops.forEach(([unit, d], i) => setTimeout(() => {
       const el = document.querySelector(`[data-unit="${CSS.escape(unit)}"]`); if (!el) return;
       const r = (el.querySelector('.body, .bsprite') || el).getBoundingClientRect();
@@ -1411,7 +1512,8 @@
       const id = m.equipment[slot];
       return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
         id ? itemName(id) : h('b', null, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null),
-        id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null);
+        id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove')
+          : Object.keys(m.inventory).some(i => item(i).type === slot) ? h('button', { class: 'btn sm', onclick: () => { S.bagFilter = 'gear'; goTab('bag'); } }, 'Pick from Bag') : null);
     };
     return h('div', { class: 'herocols' }, h('div', null,
       h('div', { class: 'hero-card' }, raceSprite(m.race, 'hero'),
@@ -1432,7 +1534,8 @@
       h('div', { class: 'section-title', style: 'margin-top:0' }, 'Skills'),
       h('p', { class: 'muted small' }, `${m.raceKit.passive} ${m.raceKit.twist}`),
       m.pathPassive ? h('p', { class: 'muted small' }, h('b', null, `${m.pathPassive.name}: `), m.pathPassive.text) : null,
-      h('div', { class: 'list' }, m.skills.map(sk => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`))))),
+      h('div', { class: 'list' }, m.skills.map((sk, i) => h('div', { class: 'item' }, h('div', { class: 'meta' }, h('b', null, `${sk.name} · ${sk.mp} MP`), h('span', { class: 'muted small' }, `${sk.desc} (${sk.once ? 'once per fight' : sk.cd ? `cooldown ${sk.cd}` : 'no cooldown'}${sk.fromRound ? `, from round ${sk.fromRound}` : ''})`)),
+        i < SKILL_KEYS.length ? h('kbd', { title: 'Key in a fight' }, SKILL_KEYS[i]) : null))),
       m.upcomingSkills.length ? h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Coming up: ' + [...m.upcomingSkills].sort((a, b) => a.level - b.level).map(u => `${u.name} (Lv ${u.level})`).join(', ')) : null,
       h('div', { class: 'section-title' }, 'Equipped'),
       h('div', { class: 'list' }, eq('weapon'), eq('armor'), eq('charm')),
@@ -1476,10 +1579,11 @@
       const atCap = own >= R.cap;
       return h('div', { class: 'item' },
         h('div', { class: 'meta' }, h('b', null, `${R.names[k]}  ${m.stats[k] + add}`, add ? h('span', { class: 'gold' }, `  (+${add})`) : null),
-          h('span', { class: 'muted small' }, `${STAT_HELP[k]} · your points ${own}/${R.cap}${m.stats[k] + add > R.softCap ? ' · past soft cap' : ''}`)),
+          h('span', { class: 'muted small' }, `${STAT_HELP[k]} · ${own} of ${R.cap} max${m.stats[k] + add > R.softCap ? ' · past soft cap' : ''}`)),
         m.points ? h('div', { class: 'actions' },
           h('button', { class: 'btn sm', disabled: !add, 'aria-label': `Remove a point from ${R.names[k]}`, onclick: () => { S.spend[k] = add - 1; if (!S.spend[k]) delete S.spend[k]; render(); } }, '−'),
-          h('button', { class: 'btn sm', disabled: left <= 0 || atCap, 'aria-label': `Add a point to ${R.names[k]}`, onclick: () => { S.spend[k] = add + 1; render(); } }, '+')) : null);
+          h('button', { class: 'btn sm', disabled: left <= 0 || atCap, 'aria-label': `Add a point to ${R.names[k]}`, title: 'Shift-click adds 5', onclick: e => { S.spend[k] = add + Math.min(e.shiftKey ? 5 : 1, left, R.cap - own); render(); } }, '+'),
+          left >= 2 ? h('button', { class: 'btn sm', disabled: atCap, 'aria-label': `Add 5 points to ${R.names[k]}`, onclick: () => { S.spend[k] = add + Math.min(5, left, R.cap - own); render(); } }, '+5') : null) : null);
     });
     const spent = R.keys.some(k => m.alloc[k]);
     const hasDraught = (m.inventory[S.content.rules.resetItem] || 0) > 0;
@@ -1570,27 +1674,52 @@
   }
 
   // ---------- bag ----------
+  // which bag filter an item falls under
+  const bagKind = it => EQUIP_SLOTS.includes(it.type) ? 'gear' : (it.type === 'consumable' || it.type === 'scroll') ? 'use' : 'mats';
+  const STAT_WORD = { atk: 'Attack', def: 'Defense', hp: 'HP', mp: 'MP', str: 'STR', dex: 'DEX', agi: 'AGI', int: 'INT', vit: 'VIT', spi: 'Spirit', luk: 'Luck', crit: 'Critical', dodge: 'Dodge' };
+  // one headline stat per slot, to say plainly whether a piece beats what you wear
+  function upgradeNote(id) {
+    const it = item(id); if (!EQUIP_SLOTS.includes(it.type) || !it.stats) return null;
+    const wornId = S.me.equipment[it.type], w = wornId ? item(wornId).stats || {} : {};
+    const main = it.type === 'weapon' ? 'atk' : it.type === 'armor' ? 'def' : null;
+    const key = main && (it.stats[main] || w[main]) ? main : Object.keys(it.stats).sort((a, b) => it.stats[b] - it.stats[a])[0];
+    const diff = (it.stats[key] || 0) - (w[key] || 0);
+    if (!diff) return null;
+    return { up: diff > 0, text: `${diff > 0 ? '▲ +' : '▼ '}${diff} ${STAT_WORD[key] || key}${wornId ? ' vs worn' : ''}` };
+  }
   function bagView() {
     const m = S.me;
-    const entries = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type) || (item(b[0]).level || 0) - (item(a[0]).level || 0));
-    const worn = slot => { const id = m.equipment[slot];
-      return h('div', { class: 'worn' + (id ? '' : ' empty') }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
-        id ? itemName(id) : h('b', { class: 'muted' }, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : null,
+    const all = Object.entries(m.inventory).sort((a, b) => item(a[0]).type.localeCompare(item(b[0]).type) || (item(b[0]).level || 0) - (item(a[0]).level || 0));
+    const counts = { all: all.length, gear: 0, use: 0, mats: 0 };
+    all.forEach(([id]) => counts[bagKind(item(id))]++);
+    const filter = counts[S.bagFilter] ? S.bagFilter : 'all';
+    const entries = filter === 'all' ? all : all.filter(([id]) => bagKind(item(id)) === filter);
+    const chip = (id, label) => h('button', { 'aria-pressed': filter === id, disabled: !counts[id], onclick: () => { S.bagFilter = id; render(); } }, `${label} ${counts[id]}`);
+    const worn = slot => { const id = m.equipment[slot], r = id && rarityOf(id);
+      return h('div', { class: 'worn' + (id ? '' : ' empty'), style: r ? `border-color:${r.color}` : null }, h('span', { class: 'muted small' }, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot]),
+        id ? itemName(id) : h('b', { class: 'muted' }, 'Nothing'), id ? h('span', { class: 'muted small' }, item(id).desc) : h('span', { class: 'muted small' }, 'Equip one from your bag below.'),
         id ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.unequip', slot }) }, 'Remove') : null); };
+    const full = all.length >= 40;
     return h('div', null,
       h('h2', null, 'Gear'), h('div', { class: 'wornrow' }, EQUIP_SLOTS.map(worn)),
-      h('h2', { style: 'margin-top:18px' }, 'Bag'), h('p', { class: 'muted' }, `${entries.length} of 40 slots used`),
+      h('div', { class: 'baghead' }, h('h2', null, 'Bag'), h('span', { class: 'muted' + (full ? ' warn' : '') }, full ? '40 of 40 slots used. Your bag is full.' : `${all.length} of 40 slots used`)),
+      all.length ? h('div', { class: 'seg bagseg' }, chip('all', 'All'), chip('gear', 'Gear'), chip('use', 'Usable'), chip('mats', 'Materials')) : null,
       entries.length ? h('div', { class: 'list' }, entries.map(([id, n]) => {
-        const it = item(id);
+        const it = item(id), r = rarityOf(id);
         const canUse = (it.type === 'consumable' && !it.tame && !it.morsel && !it.treat) || it.type === 'scroll';
         const canEquip = EQUIP_SLOTS.includes(it.type);
-        return h('div', { class: 'item' },
-          h('div', { class: 'meta' }, itemName(id, n > 1 ? ` ×${n}` : ''), h('span', { class: 'muted small' }, it.desc)),
+        const tooLow = canEquip && it.level && m.level < it.level;
+        const up = canEquip && !tooLow ? upgradeNote(id) : null;
+        return h('div', { class: 'item bagitem', style: r ? `--rar:${r.color}` : null },
+          h('div', { class: 'meta' }, h('div', null, itemName(id, n > 1 ? ` ×${n}` : ''),
+            up ? h('span', { class: 'upnote ' + (up.up ? 'up' : 'down') }, up.text) : null,
+            tooLow ? h('span', { class: 'upnote down' }, `Needs Lv ${it.level}`) : null),
+            h('span', { class: 'muted small' }, it.desc)),
           h('div', { class: 'actions' },
             canUse ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.use', item: id }) }, it.elixir ? 'Drink' : it.type === 'scroll' ? 'Read' : 'Use') : null,
-            canEquip ? h('button', { class: 'btn sm', onclick: () => send({ t: 'inv.equip', item: id }) }, 'Equip') : null,
+            canEquip ? h('button', { class: 'btn sm' + (up && up.up ? ' primary' : ''), disabled: tooLow, title: tooLow ? `You need level ${it.level}` : null, onclick: () => send({ t: 'inv.equip', item: id }) }, 'Equip') : null,
             h('button', { class: 'btn sm', onclick: () => { S.sheet = { listItem: id }; render(); } }, 'Sell')));
-      })) : h('p', { class: 'muted' }, 'Empty.'));
+      })) : h('p', { class: 'muted' }, 'Your bag is empty. Monsters drop gear and materials, and the shops sell supplies.'));
   }
 
   // ---------- social: chat, players, market, clan ----------
@@ -1604,9 +1733,13 @@
       body);
   }
 
+  const chatTime = ts => { if (!ts) return null; const d = new Date(ts);
+    return h('time', { class: 'ct', datetime: d.toISOString(), title: d.toLocaleString() }, d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })); };
   function chatLine(msg) {
-    if (msg.name === '*') return h('p', { class: 'sys' }, msg.text);
-    return h('p', null, msg.badge ? h('span', { class: 'badge', title: 'Hollowmere staff' }, msg.badge) : null, h('b', null, msg.name), ' ', msg.text);
+    if (msg.name === '*') return h('p', { class: 'sys' }, chatTime(msg.ts), msg.text);
+    const me = S.me && S.me.name, mine = me && msg.name.toLowerCase() === me.toLowerCase();
+    const named = me && !mine && new RegExp(`\\b${me.replace(/[^\w]/g, '')}\\b`, 'i').test(msg.text);
+    return h('p', { class: (mine ? 'mine' : '') + (named ? ' mention' : '') }, chatTime(msg.ts), msg.badge ? h('span', { class: 'badge', title: 'Hollowmere staff' }, msg.badge) : null, h('b', null, msg.name), ' ', msg.text);
   }
   function appendChat(msg, boxId = 'msgs') {
     const box = document.getElementById(boxId); if (!box) return;
@@ -1635,7 +1768,8 @@
         h('span', { class: 'muted small' }, `Lv ${p.level} ${p.race} ${p.title}`)),
       p.name.toLowerCase() === S.me.name.toLowerCase() ? null : h('div', { class: 'actions' },
         canInvite(p.name) ? h('button', { class: 'btn sm', onclick: () => send({ t: 'party.invite', name: p.name }) }, 'Invite') : null,
-        h('button', { class: 'btn sm', onclick: () => { S.peek = null; send({ t: 'trade.peek', name: p.name }); S.sheet = { trade: p.name }; render(); } }, 'Trade')))));
+        h('button', { class: 'btn sm', onclick: () => { S.peek = null; send({ t: 'trade.peek', name: p.name }); S.sheet = { trade: p.name }; render(); } }, 'Trade')))),
+      S.online.length <= 1 ? h('p', { class: 'muted small', style: 'margin-top:4px' }, "You're the only one here right now. Other players show up as soon as they log in, with buttons to invite them to your party or trade.") : null);
   }
 
   // ---------- staff tools (moderators, admins, owner) ----------
@@ -1720,7 +1854,7 @@
   function partyView() {
     const P = S.party;
     if (!P) return h('div', null,
-      h('p', { class: 'muted' }, 'Team up with up to 3 other players. When anyone in your party starts a fight, everyone on the same map who is free jumps in. Each of you takes your own turns.'),
+      h('p', { class: 'muted' }, 'Team up with one other player. When either of you starts a fight, a partner on the same map who is free jumps in. The one who started plays their own turns; the party AI fights for the partner, so nobody waits.'),
       S.online.length > 1 ? [h('h3', null, 'Who\'s online'), playersView()]
         : h('p', { class: 'muted small' }, 'No one else is online right now. Players you can invite show up here.'));
     const lead = P.leader === S.me.name;
@@ -1889,7 +2023,7 @@
         h('div', { class: 'meta' }, listingName(b), h('span', { class: 'muted small' }, `You bid ${b.amount} g · asking ${b.price} g · from ${b.seller}`)),
         h('div', { class: 'actions' }, h('button', { class: 'btn sm', onclick: () => send({ t: 'market.bidCancel', id: b.id }) }, 'Take back')))))] : null,
       h('div', { class: 'section-title' }, 'For sale'),
-      others.length ? h('div', { class: 'list' }, others.map(row)) : h('p', { class: 'muted' }, 'Nothing for sale right now.'),
+      others.length ? h('div', { class: 'list' }, others.map(row)) : h('p', { class: 'muted small' }, 'Nothing for sale right now. Be the first: open your Bag and press Sell.'),
       supplyView());
   }
   // Standing orders to buy ore, gems or fish at a set price each (gold held up front).
@@ -1933,8 +2067,8 @@
     const TP = S.content.tradingPost;
     if (!TP.durations[S.listDur]) S.listDur = '1d';
     const fee = () => { const x = TP.durations[S.listDur]; return Math.max(x.min, Math.round((Number(priceInput.value) || 0) * x.rate)); };
-    const note = h('p', { class: 'muted small' });
-    const upd = () => { const p = Number(priceInput.value) || 0; note.textContent = `Listing fee ${fee()} g (not refunded). If it sells for ${p} g you get ${p - taxOf(p)} g after the ${Math.round(TP.tax * 100)}% tax.`; };
+    const note = h('p', { class: 'muted small', style: 'margin-top:8px' });
+    const upd = () => { const p = Number(priceInput.value) || 0; note.textContent = `Listing fee ${fee()} g (not refunded). If it sells for ${p} g you get ${p - taxOf(p)} g after the ${Math.round(TP.tax * 100)}% tax.` + (p && fee() >= p - taxOf(p) ? ' The fee is more than you would make: selling to the trader is better here.' : ''); };
     priceInput.addEventListener('input', upd); upd();
     // no re-render here, so a typed price stays put
     const row = h('div', { class: 'btnrow', style: 'flex-wrap:wrap;gap:6px' }, Object.entries(TP.durations).map(([id, x]) =>
@@ -2262,7 +2396,7 @@
       h('div', { class: 'sheet small', role: 'alertdialog' }, confirmSheet(S.sheet.confirm)));
     else if (S.sheet.info) body = h('div', null, h('h2', null, S.sheet.info), h('p', { class: 'muted' }, 'The doors are shut for now. This place opens in a later update.'));
     return h('div', { class: 'sheet-bg', onclick: e => { if (e.target === e.currentTarget) close(); } },
-      h('div', { class: 'sheet', role: 'dialog' }, busy, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
+      h('div', { class: 'sheet', role: 'dialog' }, h('button', { class: 'sheet-x', type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, '×'), busy, body, h('button', { class: 'btn block', style: 'margin-top:12px', onclick: close }, S.sheet === 'pub' ? 'Leave the pub' : 'Close')));
   }
 
   // Bank: gold here is safe when you fall; a defeat takes 20% of the gold you carry.
@@ -2287,6 +2421,8 @@
     return h('div', null, h('h2', null, S.innName || 'The Lantern Inn'),
       h('p', { class: 'muted' }, free ? 'The innkeeper patches you up for free.' : `A warm bed restores all HP and MP for ${cost} gold.`),
       h('div', { class: 'innbars' }, bar('hp', m.hp, m.stats.hp, 'HP'), bar('mp', m.mp, m.stats.mp, 'MP')),
+      !full && !free && !fighting && m.hp >= m.stats.hp * 0.95 && m.mp >= m.stats.mp * 0.95
+        ? h('p', { class: 'small', style: 'color:#e8b84a;margin:8px 0 0' }, `You're nearly rested: only ${m.stats.hp - m.hp} HP and ${m.stats.mp - m.mp} MP missing. That's full price for a small top-up.`) : null,
       h('button', { class: 'btn primary block', style: 'margin-top:12px', disabled: fighting || (full && !free) || (!free && m.gold < cost), onclick: () => send({ t: 'town.rest' }) },
         fighting ? 'Finish your fight first' : full && !free ? "You're already rested" : !free && m.gold < cost ? `You need ${cost} gold` : free ? 'Rest (free)' : `Rest for ${cost} gold`));
   }
@@ -2364,6 +2500,18 @@
     if (d.later.length) parts.push(h('div', { class: 'muted small', style: 'margin-top:8px' }, d.later.map(l => h('div', null, `${l.name}: ${l.why}`))));
     return h('div', null, parts);
   }
+  // who to see next for a quest, if they stand on this map: the hand-in when ready, else the first open talk/deliver step
+  function questNextNpc(q) {
+    let key = q.ready ? q.turnInKey : null;
+    if (!key) { const o = q.objectives.find(o => o.npc && !o.done && !o.locked && (o.type === 'talk' || o.type === 'deliver')); key = o && o.npc; }
+    if (!key || !MV || !MV.npcs || !S.map.id || !key.startsWith(S.map.id + '/')) return null;
+    const slug = key.slice(S.map.id.length + 1);
+    return MV.npcs.find(n => n.key === slug) || null;
+  }
+  function showMeBtn(q) {
+    const n = questNextNpc(q); if (!n || (S.battle && !S.battle.over)) return null;
+    return h('button', { class: 'btn sm primary', title: `Walk to ${n.name}`, onclick: () => { goTab('town'); requestAnimationFrame(() => MV.walkToNpc(n)); } }, `Take me to ${n.name}`);
+  }
   function questsView() {
     const J = S.quests || { active: [], done: 0, max: 20 };
     const out = [h('h2', { class: 'section-title' }, `Quest journal (${J.active.length}/${J.max})`)];
@@ -2376,10 +2524,36 @@
         objectiveList(q),
         h('p', { class: 'small' }, q.ready ? `Go back to ${q.turnIn}${q.turnInMap ? ` in ${q.turnInMap}` : ''}.` : `Hand in to ${q.turnIn}${q.turnInMap ? ` (${q.turnInMap})` : ''}.`),
         rewardLine(q.rewards, null),
-        h('div', { class: 'qactions' }, h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
+        h('div', { class: 'qactions' }, showMeBtn(q), h('button', { class: 'btn sm', onclick: () => { askConfirm(`Drop "${q.name}"? Progress is lost, but you can take it again.`, 'Drop quest', () => send({ t: 'quest.abandon', id: q.id })); } }, 'Drop quest'))));
     }
+    if (J.active.length) out.push(h('p', { class: 'muted small' }, 'More work: look for a yellow ! over people in town. A green ? means someone is waiting for you.'));
     if (J.done) out.push(h('p', { class: 'muted small' }, `Quests finished: ${J.done}.`));
+    out.push(...bountyBoard());
     return h('div', null, out);
+  }
+  // Bounties: a few random jobs a day for a little gold, XP and sometimes an item. Taking one is optional.
+  function bountyBoard() {
+    const B = S.bounties; if (!B || !B.list.length) return [];
+    const left = Math.max(0, B.resetsAt - Date.now()), hrs = Math.floor(left / 3_600_000), mins = Math.floor(left / 60_000) % 60;
+    const fighting = S.battle && !S.battle.over;
+    return [
+      h('h2', { class: 'section-title', style: 'margin-top:18px' }, 'Bounties'),
+      h('p', { class: 'muted small' }, `Optional jobs for a little extra. Take any you like; only kills after you take one count. New bounties in ${hrs ? `${hrs} h ` : ''}${mins} min.`),
+      h('div', { class: 'bounties' }, B.list.map(b => {
+        const done = b.taken && b.have >= b.count;
+        const r = b.reward;
+        return h('div', { class: 'card bounty' + (b.claimed ? ' claimed' : done ? ' ready' : b.taken ? ' taken' : '') },
+          h('div', { class: 'q-head' }, h('b', null, b.text), b.claimed ? h('span', { class: 'pill' }, 'Done') : done ? h('span', { class: 'pill q-ok' }, 'Ready') : null),
+          b.taken && !b.claimed ? h('div', { class: 'bprog' }, h('i', { style: `width:${Math.floor(100 * Math.min(b.have, b.count) / b.count)}%` }), h('span', null, `${Math.min(b.have, b.count)} / ${b.count}`)) : null,
+          h('div', { class: 'q-rewards' }, h('span', { class: 'muted small' }, 'Reward:'),
+            h('span', { class: 'pill q-rew' }, `${r.gold} g`), h('span', { class: 'pill q-rew' }, `${r.xp} XP`),
+            r.item ? h('span', { class: 'pill q-rew' }, `${r.item.qty} × ${r.itemName}`) : null),
+          b.claimed ? null : h('div', { class: 'qactions' },
+            !b.taken ? h('button', { class: 'btn sm primary', onclick: () => send({ t: 'bounty.take', id: b.id }) }, 'Take bounty')
+              : done ? h('button', { class: 'btn sm primary', disabled: fighting, title: fighting ? 'Finish your fight first' : '', onclick: () => send({ t: 'bounty.claim', id: b.id }) }, 'Claim reward')
+              : h('button', { class: 'btn sm', onclick: () => send({ t: 'bounty.drop', id: b.id }) }, 'Drop')));
+      })),
+    ];
   }
 
   function visitorSheet(v) {
@@ -2395,18 +2569,28 @@
       h('div', { class: 'list' }, sh.items.map(iid => {
         const it = item(iid);
         const have = S.me.inventory[iid] || 0, stack = it.type === 'consumable';
-        return h('div', { class: 'item' }, h('div', { class: 'meta' }, itemName(iid), h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
+        const up = upgradeNote(iid), low = it.level && S.me.level < it.level;
+        const ownTool = it.type === 'tool' && have > 0; // one tool is all you need
+        return h('div', { class: 'item' }, h('div', { class: 'meta' }, h('div', null, itemName(iid),
+            up && !low ? h('span', { class: 'upnote ' + (up.up ? 'up' : 'down') }, up.text) : null, low ? h('span', { class: 'upnote down' }, `Needs Lv ${it.level}`) : null, ownTool ? h('span', { class: 'upnote up' }, 'You have one') : null),
+          h('span', { class: 'muted small', style: 'display:block' }, it.desc, have ? ` · you have ${have}` : '')),
           h('div', { class: 'actions' },
             stack ? h('button', { class: 'btn sm', disabled: S.me.gold < it.price * 5, title: `Buy 5 for ${it.price * 5} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 5, shop: id }) }, '×5') : null,
-            h('button', { class: 'btn sm primary', disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
+            h('button', { class: 'btn sm price' + (ownTool ? '' : ' primary'), disabled: S.me.gold < it.price, title: S.me.gold < it.price ? `You need ${it.price - S.me.gold} more gold` : `Buy for ${it.price} gold`, onclick: () => send({ t: 'shop.buy', item: iid, qty: 1, shop: id }) }, `${it.price} g`)));
       })));
   }
 
+  addEventListener('keydown', e => {
+    if (S.sheet !== 'battleItems' || e.ctrlKey || e.metaKey || e.altKey || !/^Digit[1-9]$/.test(e.code)) return;
+    const btn = document.querySelectorAll('.sheet .list .item .actions button')[Number(e.code.slice(5)) - 1];
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  });
   function battleItemsSheet(close) {
     const list = battleItems();
-    return h('div', null, h('h2', null, 'Use an item'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
-      h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc)),
-      h('div', { class: 'actions' }, (() => {
+    return h('div', null, h('h2', null, 'Use an item'), list.length ? null : h('p', { class: 'muted' }, 'Nothing usable in your bag. Marsh Tonics from the trader heal you in a fight.'), h('div', { class: 'list' }, list.map(([id, n]) => h('div', { class: 'item' },
+      h('div', { class: 'meta' }, h('b', null, `${item(id).name} ×${n}`), h('span', { class: 'muted small' }, item(id).desc),
+        item(id).heal && S.me.hp >= S.me.stats.hp * 0.9 ? h('span', { class: 'small', style: 'display:block;color:#e8b84a' }, 'You are nearly at full health.') : null),
+      h('div', { class: 'actions' }, list.indexOf(list.find(x => x[0] === id)) < 9 ? h('kbd', { title: 'Press this key to use it' }, String(list.findIndex(x => x[0] === id) + 1)) : null, (() => {
         const b = S.battle, mate = b && b.group && S.ally && b.party.find(a => a.name === S.ally);
         const it = item(id), toMate = !!mate && ((it.revive && mate.down) || (it.heal && !mate.down));
         if (it.revive && !toMate) return h('button', { class: 'btn sm', disabled: true }, 'Pick a fallen friend');
@@ -2419,11 +2603,18 @@
     const it = item(id), have = S.me.inventory[id] || 0;
     if (!have) { setTimeout(close); return h('div'); }
     const npc = Math.max(1, Math.floor(it.price * S.content.sellRate));
-    const qty = h('input', { type: 'number', min: 1, max: have, value: 1, inputmode: 'numeric' });
-    const price = h('input', { type: 'number', min: 1, value: it.price * 1, inputmode: 'numeric' });
-    return h('div', null, h('h2', null, it.name), h('p', { class: 'muted small' }, `You have ${have}.`),
-      h('label', null, 'How many'), qty,
-      h('button', { class: 'btn block', style: 'margin-top:12px', onclick: () => send({ t: 'shop.sell', item: id, qty: Number(qty.value) }) }, `Sell to the trader (${npc} g each)`),
+    const r = rarityOf(id);
+    const n = () => Math.max(1, Math.min(have, Math.floor(Number(qty.value) || 1)));
+    const sellBtn = h('button', { class: 'btn block', style: 'margin-top:12px', onclick: () => send({ t: 'shop.sell', item: id, qty: n() }) });
+    let priceTyped = false; // until you type a price, the asking price follows the amount
+    const label = () => { if (!priceTyped && price) { price.value = it.price * n(); price.dispatchEvent(new Event('input')); } sellBtn.textContent = n() > 1 ? `Sell ${n()} to the trader for ${npc * n()} g (${npc} g each)` : `Sell to the trader for ${npc} g`; };
+    const qty = h('input', { type: 'number', min: 1, max: have, value: 1, inputmode: 'numeric', oninput: label });
+    const price = h('input', { type: 'number', min: 1, value: it.price * 1, inputmode: 'numeric', onkeydown: () => { priceTyped = true; } });
+    label();
+    return h('div', null, h('h2', r && !r.shadow ? { style: `color:${r.color}` } : null, it.name), h('p', { class: 'muted small' }, it.desc ? `${it.desc.replace(/\.$/, '')} · you have ${have}.` : `You have ${have}.`),
+      h('label', null, 'How many'), h('div', { class: 'row', style: 'display:flex;gap:6px;align-items:center' }, qty,
+        have > 1 ? h('button', { class: 'btn sm', type: 'button', style: 'flex:none;white-space:nowrap', onclick: () => { qty.value = have; label(); } }, `All ${have}`) : null),
+      sellBtn,
       h('div', { class: 'section-title' }, 'Or list at the trading post'),
       h('label', null, 'Asking price in gold (for all of them)'), price, durationPicker(price),
       h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: () => { send({ t: 'market.list', item: id, qty: Number(qty.value), price: Number(price.value), duration: S.listDur || '1d' }); close(); } }, 'List at the trading post'));

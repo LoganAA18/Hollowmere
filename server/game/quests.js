@@ -423,7 +423,7 @@ class Quests {
       turnInMap: turnIn ? (dir.maps.get(turnIn.map) || {}).name || turnIn.map : '', turnInKey: q.turnIn || q.giver,
       rewards: { xp: q.rewards.xp, gold: q.rewards.gold, items: q.rewards.items.map(r => ({ ...r, name: itemName(r.item), rarity: (D.ITEMS[r.item] || {}).rarity })), choice: q.rewards.choice.map(r => ({ ...r, name: itemName(r.item), rarity: (D.ITEMS[r.item] || {}).rarity })) },
       startItems: q.startItems.map(r => ({ ...r, name: itemName(r.item) })),
-      objectives: q.objectives.map((o, i) => ({ text: objectiveText(o, dir), need: need(o), type: o.type })),
+      objectives: q.objectives.map((o, i) => ({ text: objectiveText(o, dir), need: need(o), type: o.type, npc: o.npc || undefined })),
     };
     if (withProgress && st) {
       const cur = q.ordered ? current(ch, q, st) : -1;

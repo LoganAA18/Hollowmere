@@ -140,7 +140,7 @@ test('losing a fight costs gold and XP and wakes you at your rest spot', () => {
   assert.equal(ch.xp, 10 - Math.floor(C.xpForLevel(1) * 0.05));
   assert.equal(ch.level, 1);
   assert.equal(ch.hp, C.stats(ch).hp);
-  assert.ok(b.log.some(l => l.includes('Wick & Willow')));
+  assert.ok(b.log.some(l => l.includes('Lantern Inn')));
 });
 
 test('world: stat points, class choice and path choice over the network API', () => {

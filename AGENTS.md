@@ -16,10 +16,13 @@ don't re-ask settled questions or undo them.
   hosted server later. Mobile was dropped on 2026-12-19. UI work should target
   PC (about 1280x800 and up, side panels, hotkeys).
 - **Client keys** (client/app.js): T Town, X Fight, H Hero, Q Quests, B Bag,
-  O Social; Esc closes windows; Enter focuses chat (not in battle). Battle:
+  O Social; M sound on/off; Esc closes windows; Enter focuses chat (not in battle). Battle:
   Space/A attack, 1-0 skills, I item, E tame, G guard, F flee, C Together,
   Tab/Shift+Tab target, Enter hunt again, Esc back to town. Mouse wheel zooms
   the town map. Use `askConfirm()` (in-game window), never browser `confirm()`.
+  Sound effects (`HMSfx.play(name)` in `client/engine/sfx.js`) are recorded files in
+  `client/sfx/` made with ElevenLabs (Logan's call, 2026-12-20; see its README); a synthesized
+  stand-in plays for any name without a file.
 - **Online multiplayer from day one**: accounts, global/clan/pub chat, parties,
   clans, player trading. **All rules run on the server**; the client only shows
   state and sends commands.
@@ -59,6 +62,7 @@ don't re-ask settled questions or undo them.
 | `server/game/pubs.js` | pub rooms with local chat |
 | `server/game/energy.js` | one energy bar for fights and jobs |
 | `server/game/quests.js` | quests; `quests-starter.json` seeds 5 starter quests |
+| `server/game/bounties.js` | optional daily random bounties (Logan 2026-12-20: little gold, small XP or items) |
 | `server/game/admin.js`, `custom-items.js` | staff roles, bans/mutes, dev kit, custom items |
 | `server/game/maps.js` | positions, walking, doors, travel between maps |
 | `client/app.js`, `style.css`, `index.html` | the game client |
